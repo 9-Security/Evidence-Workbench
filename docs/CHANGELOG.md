@@ -15,6 +15,7 @@
 - **API 金鑰**：`AiApiKey`／`UploadApiKey` 以 DPAPI（目前使用者）加密存於 `config.ini`（`dpapi:` 前綴）；舊版明文仍可讀取，下次儲存時加密。解密失敗時保留原密文，Settings 新增 **Clear**。匯出設定改為序列化受保護內容，不再複製現場 `config.ini`。Settings 移除 `VirusTotalApiKey`。
 - **記憶體外部工具路徑**：只接受 `X:\...` 或 UNC `\\server\share\...`；拒絕相對、磁碟相對、根相對、加引號，以及 `\\?\`、`\\.\`（含 `\\?/`、`\\./`）裝置命名空間路徑。
 - **明文金鑰提醒**：`config.ini` 仍有明文 `AiApiKey`／`UploadApiKey` 或已停用的 `VirusTotalApiKey` 時，GUI 啟動會顯示提醒，log 記錄金鑰名稱（不含值）。工具刻意不在載入時自動加密，因為它常在受調查主機上執行（含 CLI 蒐證），DPAPI 會把金鑰綁定到該主機，也會改寫現場的 `config.ini`；請在自己的電腦上於 Settings 儲存以加密。
+- **DLL 搜尋順序說明與記錄**：`SetDefaultDllDirectories` 無法套用（系統不支援或呼叫失敗）時改寫入 log 警告，不再靜默略過；SQLite interop 預載失敗時，錯誤碼 `126` 會附上「找不到原生相依檔」的說明。SECURITY 與使用手冊補充此設定的副作用（EXE 旁的原生相依檔不再以名稱載入）、限制（無法保護 `Main` 之前載入的 DLL）與部署建議（從僅管理員可寫入的目錄執行）。
 - **CI**：第三方 Actions 以完整 commit SHA 釘選，工作流程權限為 `contents: read`，checkout 不保留憑證；self-test 結果檔可正確上傳。
 
 ### Fixed

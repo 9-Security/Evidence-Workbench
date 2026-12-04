@@ -60,6 +60,10 @@
 ### 4.1 已緩解
 
 - **CommandHelper**：allow-list 工具經 `ResolveSystemTool` 以 System32 絕對路徑執行；`RunCore`／`RunToFile` 以 `/d /v:off /s /c "…"` 停用 AutoRun／延遲展開；`cmd.exe` 子程序設定 `NoDefaultCurrentDirectoryInExePath=1`；`reg save` / `reg export` 直接呼叫 `reg.exe`；組件 `DefaultDllImportSearchPaths(System32)` + 啟動時 `SetDefaultDllDirectories`（可略過）。
+- **DLL 搜尋順序的效果與限制**：啟動時 `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` 讓以名稱載入的原生 DLL 只在 System32 搜尋。
+  - 副作用：程式目錄不再被搜尋，放在 EXE 旁的原生相依檔（例如 VC runtime）無法以名稱載入。SQLite interop 因此預載失敗時，log 會記錄錯誤碼，`126` 另附說明；請改用靜態連結 VC runtime 的 System.Data.SQLite 版本，或以系統層級安裝對應的 VC++ runtime。SQLite 功能停用時 GUI 仍可運作。
+  - 限制：它在 `Main` 開始後才生效，無法保護 Windows loader 與 CLR 在此之前已載入的 DLL（經典的「EXE 目錄 DLL 植入」）。系統不支援（Windows 7／Server 2008 R2 未安裝 KB2533623）或呼叫失敗時，維持預設搜尋順序並寫入 log 警告。
+  - 部署建議：從只有系統管理員可寫入的目錄執行（例如唯讀媒體或受 ACL 保護的資料夾），不要從下載資料夾、共用資料夾或受調查主機上一般使用者可寫入的位置執行；這才是防止 EXE 目錄植入的主要手段。
 - **出站 HTTP(S)**：`OutboundTlsHelper` 於 `WebRequest.Create` 前套用，排除 SSL3/TLS1.0/TLS1.1；若無法設定現代 TLS 則拒絕送出；`EndpointGovernance` 拒絕遠端 `http://`（loopback 以 `IPAddress.IsLoopback` 解析，含展開 `::1`；**不含** IPv4-mapped `::ffff:127.0.0.1`）；AI/Upload `AllowAutoRedirect=false`，3xx 不跟隨。
 - **SQLite**：拒絕 `System.Data.SQLite.dll.config` 與 `PreLoadSQLite_*`／`No_PreLoadSQLite` 覆寫；要求 Signed-Trusted 與最低組件版本；驗證用檔案鎖保持至程序結束；同步初始化；首次開連線後檢查程序內 `SQLite.Interop.dll`（空 allowlist 時任一已載入 interop 皆拒絕；mixed-mode 無獨立 interop 模組可接受）。此為降低 DLL 植入風險之閘門，**無法**保證已載入惡意原生碼未執行初始化程式碼。
 - **設定**：`Export` 序列化受 DPAPI 保護的內容至目的地（不需先寫回 live 檔）；解密失敗金鑰以 **Clear**（欄位仍空時）或輸入新值才變更；記憶體外部工具路徑須為 `X:\...` 或 UNC。

@@ -528,6 +528,8 @@ alias。`-analyze -` 由 stdin 讀取證據路徑。`-graph` 的 `maxDepth` 只�
 - 首次開啟連線後，程序內已載入的 `SQLite.Interop.dll` 必須符合本程序架構下已驗證的 interop 路徑（mixed-mode、無獨立 interop 模組時視為可接受）。
 - 拒絕原因會寫入 `logs/ir_collect.log`（`Logger.Warning`），並可能出現在 Summary 或案卷工作區的 Fact Store 載入／建置警告中。
 - 若無可信賴模組，SQLite 寫入會被略過；GUI 仍可運作（僅記憶體內 Fact Store）。
+- 以名稱載入的原生 DLL 只在 `System32` 搜尋（見 `docs/SECURITY.md`），放在 EXE 旁的 VC runtime 等原生相依檔不會被採用。請使用原生部分靜態連結 VC runtime 的 System.Data.SQLite 版本，或以系統層級安裝對應的 VC++ runtime。interop 預載失敗時，`logs/ir_collect.log` 會記錄 Windows 錯誤碼（`126` 表示找不到相依檔）。
+- 請從只有系統管理員可寫入的資料夾執行本工具；這是防止 EXE 旁 DLL 植入的主要手段，工具內的設定無法完全阻擋。
 
 ### 9.3 Persist Fact Store cache in Local AppData
 

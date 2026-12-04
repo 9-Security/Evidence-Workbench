@@ -889,7 +889,16 @@ namespace IR_Collect.Analysis.Correlation
                 string full = Path.GetFullPath(preload);
                 IntPtr h = LoadLibraryEx(full, IntPtr.Zero, LoadLibrarySearchFlagsAltered);
                 if (h == IntPtr.Zero)
-                    Logger.Warning("System.Data.SQLite: LoadLibraryEx preload failed for " + full + " (error " + Marshal.GetLastWin32Error() + ").");
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    // ERROR_MOD_NOT_FOUND usually means a native dependency of the interop (for example a VC
+                    // runtime placed next to the EXE) was not found, because DLLs loaded by name are searched
+                    // in System32 only (NativeDllSearchPolicy).
+                    string hint = error == 126
+                        ? " A native dependency was not found: use a statically linked System.Data.SQLite build or install its VC++ runtime system-wide."
+                        : "";
+                    Logger.Warning("System.Data.SQLite: LoadLibraryEx preload failed for " + full + " (error " + error + ")." + hint);
+                }
             }
             catch (Exception ex)
             {
