@@ -121,6 +121,7 @@ namespace IR_Collect
             this.config = new ConfigManager();
 
             this.FormClosing += MainForm_FormClosing;
+            this.Shown += (s, e) => ShowLegacyPlaintextSecretNotice();
 
             // --- Menu Strip ---
             MenuStrip menuStrip = new MenuStrip();
@@ -3228,6 +3229,21 @@ namespace IR_Collect
         private bool HasBackgroundViewLoadsInProgress()
         {
             return System.Threading.Interlocked.CompareExchange(ref _backgroundLoadWorkerCount, 0, 0) > 0;
+        }
+
+        /// <summary>Tells the analyst once per launch that config.ini still holds plaintext keys. Nothing is
+        /// written here: saving in Settings is the explicit step that encrypts them for this user and machine.</summary>
+        private void ShowLegacyPlaintextSecretNotice()
+        {
+            IList<string> keys = config != null ? config.GetLegacyPlaintextSecretKeys() : null;
+            if (keys == null || keys.Count == 0) return;
+            MessageBox.Show(this,
+                "config.ini stores these keys in plaintext: " + string.Join(", ", keys.ToArray()) + "." + Environment.NewLine + Environment.NewLine
+                    + "They have not been changed. To encrypt the API keys, open Advanced → Settings and click Save "
+                    + "on your own machine. Encryption ties them to the current Windows user and machine, so do not "
+                    + "save on a host you are investigating." + Environment.NewLine + Environment.NewLine
+                    + "VirusTotalApiKey is no longer used and is removed when you save.",
+                "Plaintext API keys in config.ini", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
