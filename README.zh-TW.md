@@ -88,7 +88,7 @@ UAC `hash_executables.{md5,sha1,sha256}` 與 `hash_running_processes.{md5,sha1,s
 
 ## 治理（v0.22+）
 
-**AI** 與 **ZIP 上傳** 各有 endpoint **allowlist**；**AI Analyze** 套用 **redaction profile**（`None`／`Basic`／`Strict`，預設 `Basic`），**僅**作用於即將送出的 JSON，**不**改寫已匯出之 Summary 檔或 ZIP 內文。**Collection mode profile**（`Standard`／`TriageFast`／`ForensicStrict`）在 **Advanced → Settings**，會寫入 `collection_coverage.json`。`ForensicStrict` 會分類預定輸出位置、要求明確風險確認（預設再做第二次確認）、強烈警示系統碟輸出，預設略過已啟用的外部記憶體採集／分析 handoff 並阻擋手動 **Deep Scan**（兩者可於 Settings 調整），且一律阻擋收集後 ZIP 上傳與程式內 **AI Analyze**；限制與 profile 略過項目都會寫入 coverage 與分析匯出。此模式**仍非**零足跡承諾。詳見 `docs/SECURITY.md`、`docs/USER_MANUAL.md`。
+**AI** 與 **ZIP 上傳** 各有 endpoint **allowlist**；端點須為 **https**（`http` 僅限 loopback），請求使用 TLS 1.2 且不跟隨重導向；AI／Upload API 金鑰以 Windows DPAPI 依目前使用者與電腦加密存於 `config.ini`（移到其他電腦或使用者後須重新輸入）。**AI Analyze** 套用 **redaction profile**（`None`／`Basic`／`Strict`，預設 `Basic`），**僅**作用於即將送出的 JSON，**不**改寫已匯出之 Summary 檔或 ZIP 內文。**Collection mode profile**（`Standard`／`TriageFast`／`ForensicStrict`）在 **Advanced → Settings**，會寫入 `collection_coverage.json`。`ForensicStrict` 會分類預定輸出位置、要求明確風險確認（預設再做第二次確認）、強烈警示系統碟輸出，預設略過已啟用的外部記憶體採集／分析 handoff 並阻擋手動 **Deep Scan**（兩者可於 Settings 調整），且一律阻擋收集後 ZIP 上傳與程式內 **AI Analyze**；限制與 profile 略過項目都會寫入 coverage 與分析匯出。此模式**仍非**零足跡承諾。詳見 `docs/SECURITY.md`、`docs/USER_MANUAL.md`。
 
 ## 一句話結論
 
