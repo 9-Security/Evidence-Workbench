@@ -7,11 +7,22 @@
 
 ## [Unreleased]
 
+### Security
+- **系統工具與 DLL 載入**：allow-list 內的系統工具一律以 `%SystemRoot%\System32` 絕對路徑執行；`cmd.exe` 包裝改為 `/d /v:off /s /c "…"`（停用 AutoRun 與延遲展開），子程序設定 `NoDefaultCurrentDirectoryInExePath=1`；`reg save`／`reg export` 直接執行 `reg.exe` 並依 argv 規則加引號。組件宣告 `DefaultDllImportSearchPaths(System32)`，啟動時 best-effort 呼叫 `SetDefaultDllDirectories`（不支援的系統略過）。
+- **出站 HTTP(S)**：AI／Upload 在建立請求前強制 TLS 1.2，無法設定時拒絕送出；不主動要求 TLS 1.3，避免作業系統不支援時握手失敗。端點須為 `https`，`http` 僅限 loopback（以 IP 解析判斷；IPv4-mapped `::ffff:127.0.0.1` 不算）；不跟隨重導向，3xx 視為錯誤。
+- **Registry**：`HKEY_USERS` 子鍵只接受 SID 格式，輸出路徑限制在 registry 輸出目錄內；UsrClass／ShellBags 區分「存在／確認不存在／探測錯誤」，只有確認不存在才略過，探測錯誤仍嘗試收集。
+- **System.Data.SQLite 載入門檻**：要求 `System.Data.SQLite.dll` 為 Signed-Trusted 且版本 ≥ 1.0.118.0，並存的 `SQLite.Interop.dll` 也須 Signed-Trusted；有 `System.Data.SQLite.dll.config` 或 `PreLoadSQLite_*`／`No_PreLoadSQLite` 覆寫時拒絕載入。驗證完成才預載 interop，驗證時的檔案鎖保持到程序結束，首次連線後再核對已載入的 interop 模組。此門檻降低 DLL 植入風險，但無法保證惡意原生碼不會先執行初始化程式。
+- **API 金鑰**：`AiApiKey`／`UploadApiKey` 以 DPAPI（目前使用者）加密存於 `config.ini`（`dpapi:` 前綴）；舊版明文仍可讀取，下次儲存時加密。解密失敗時保留原密文，Settings 新增 **Clear**。匯出設定改為序列化受保護內容，不再複製現場 `config.ini`。Settings 移除 `VirusTotalApiKey`。
+- **記憶體外部工具路徑**：只接受 `X:\...` 或 UNC `\\server\share\...`；拒絕相對、磁碟相對、根相對、加引號，以及 `\\?\`、`\\.\`（含 `\\?/`、`\\./`）裝置命名空間路徑。
+- **CI**：第三方 Actions 以完整 commit SHA 釘選，工作流程權限為 `contents: read`，checkout 不保留憑證；self-test 結果檔可正確上傳。
+
 ### Fixed
+- **Settings 儲存失敗**：寫入 `config.ini` 或 DPAPI 加密失敗時，Settings 視窗會顯示錯誤並保持開啟，不再靜默丟失變更。
 - **`-graph` maxDepth 驗證**：`maxDepth` 非正整數（如 `two`、`0`、`-1`、`2.5`）時改回傳 usage error（exit code `2`），不再靜默改用預設深度 2 或 1；新增自測 `GraphCli_max_depth_rejects_non_positive_or_non_numeric`。
 - **Execution artifact 檔名來源**：`ExecutionArtifactCollector` 的 Amcache／SRUM raw 檔名改由 `ArtifactNames` 常數推導，消除 `SrumLog`／`SrumJrs` 未使用常數與字面字串重複；輸出路徑不變。
 
 ### Changed
+- **使用者可見的相容性變更**：AI／Upload 端點須改為 `https`（loopback 除外）；`config.ini` 移到其他使用者或電腦後須重新輸入 API 金鑰；記憶體工具路徑須為完整限定路徑；未符合上述條件的 SQLite 部署會停用 SQLite 功能（GUI 仍以記憶體 Fact Store 運作）。
 - **文件校準**：README（雙語）更正 AI redaction profile 預設為 `Basic`（非選用關閉）、ForensicStrict 的 Deep Scan 阻擋與記憶體 handoff 略過皆為可調整的預設值；補上 `--collect` 別名、`-analyze -`（stdin）與 `-graph` maxDepth 規則；USER_MANUAL 同步；SPEC「DFIR 現場保護」交叉引用改指 `docs/README.md`。
 
 ## [0.25.2] — 2026-08-17
