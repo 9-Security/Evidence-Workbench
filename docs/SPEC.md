@@ -1,8 +1,8 @@
 # 9SEC Evidence Workbench 開發規格手冊 (Development Specification)
 
 **專案名稱**: 9SEC Evidence Workbench
-**版本**: v0.25.2
-**最後更新時間**: 2026-08-17
+**版本**: v0.26.0
+**最後更新時間**: 2026-12-04
 **開發者**: Antigravity (collaborating with User)
 
 ---
@@ -23,6 +23,7 @@
 
 | 版本 | 日期 | 變更類型 | 變更內容摘要 |
 | :--- | :--- | :--- | :--- |
+| **v0.26.0** | 2026-12-04 | **Security hardening / Compatibility** | 系統工具以 System32 絕對路徑執行並停用 cmd AutoRun；AI／Upload 強制 https（loopback 除外）與 TLS 1.2、不跟隨重導向；API 金鑰以 DPAPI 加密並提醒舊版明文；記憶體工具路徑須完整限定；System.Data.SQLite 須官方簽署者與 DigiCert 根憑證、快取撤銷檢查、interop ≥ 1.0.118；`-graph` maxDepth 非正整數改回 usage error；Settings 儲存失敗會顯示錯誤。含設定相容性變更，詳見 CHANGELOG。 |
 | **v0.25.2** | 2026-08-17 | **Jump List parser / Provenance** | 新增 bounded OLE-CFB FAT／DIFAT／miniFAT 與 regular/mini stream 重組；擴充 A-Z／UNC／HTTP(S)／known-folder 目的地，fallback 狀態進入 Fact provenance；移除每檔 10 筆靜默截斷並修正非零偏移 LNK 掃描。對本機 JLECmd path recall 162/172（94.2%）；完整 shell-item／Target IDList 仍列為限制。 |
 | **v0.25.1** | 2026-08-16 | **Forensic integrity / Fix** | Collector output collision 拒絕與 atomic ZIP/SHA publish；evidence manifest 完整性、reparse 防護及 Fact Store build 前 digest 重驗；預置 `fact_store.db` 不再當作可信 facts；CSV 上限警告進入 export；CLI 失敗／coverage-gap exit code 對齊；MFT resident `$ATTRIBUTE_LIST` extension `$FILE_NAME` 長檔名合併。 |
 | **v0.25.0** | 2026-07-29 | **Cross-platform intake / Analysis / Governance** | UAC folder、ZIP、TAR、TAR.GZ/TGZ 可由 GUI 與分析 CLI 直接收容，支援 Linux/macOS process、bodyfile、auth、auditd、system/web log、package、network、account、shell history、persistence、journal/boot、login 與 executable/running-process hashes，保留逐檔 SHA-256 provenance 並進入 Fact Store／Timeline／Correlation／Graph／export。新增 facts-only Case Diff、選用的 persistent Fact Store build cache，以及完整化 Low Impact / Forensic Strict；archive intake、analysis workspace 與衍生輸出同步加入 bounded extraction、read-only evidence root 與 atomic publish hardening。 |
