@@ -523,7 +523,9 @@ alias。`-analyze -` 由 stdin 讀取證據路徑。`-graph` 的 `maxDepth` 只�
 
 注意：
 
-- 須提供官方 **Signed-Trusted** 的 `System.Data.SQLite.dll`（組件版本 **≥ 1.0.118.0**）。若存在獨立原生 `SQLite.Interop.dll`（與 managed DLL 同目錄或於 `x86\`／`x64\`），亦須為 **Signed-Trusted**。
+- 須提供官方 **Signed-Trusted** 的 `System.Data.SQLite.dll`（組件版本 **≥ 1.0.118.0**）。若存在獨立原生 `SQLite.Interop.dll`（與 managed DLL 同目錄或於 `x86\`／`x64\`），亦須為 **Signed-Trusted**，且檔案版本 **≥ 1.0.118.0**。
+- 兩者都必須由官方 System.Data.SQLite 簽署者簽署（組織以 `Mistachkin Systems` 開頭、EV 註冊號 `364617-96`），且憑證鏈終止於 DigiCert Trusted Root G4 或 DigiCert High Assurance EV Root CA；他人重新簽署的版本，或由其他根憑證（包括被加入本機的根憑證）簽發的憑證都會被拒絕。
+- 憑證撤銷只用快取資料檢查，不會連網：快取中已知撤銷即拒絕；無法判定（多數情況）時寫入 log 後接受。驗證之後才出現的 interop 檔案會在載入任何程式前被拒絕。
 - 若存在 `System.Data.SQLite.dll.config`、`No_PreLoadSQLite`，或任何可能覆寫原生 preload 的 `PreLoadSQLite_*` 環境變數，工具會**拒絕**載入 SQLite。
 - 首次開啟連線後，程序內已載入的 `SQLite.Interop.dll` 必須符合本程序架構下已驗證的 interop 路徑（mixed-mode、無獨立 interop 模組時視為可接受）。
 - 拒絕原因會寫入 `logs/ir_collect.log`（`Logger.Warning`），並可能出現在 Summary 或案卷工作區的 Fact Store 載入／建置警告中。
