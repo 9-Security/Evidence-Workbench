@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-04
+
+> 本版主題：**安全強化**。含設定相容性變更，升級前請先看下方 **Changed** 的第一點。
+
 ### Security
 - **系統工具與 DLL 載入**：allow-list 內的系統工具一律以 `%SystemRoot%\System32` 絕對路徑執行；`cmd.exe` 包裝改為 `/d /v:off /s /c "…"`（停用 AutoRun 與延遲展開），子程序設定 `NoDefaultCurrentDirectoryInExePath=1`；`reg save`／`reg export` 直接執行 `reg.exe` 並依 argv 規則加引號。組件宣告 `DefaultDllImportSearchPaths(System32)`，啟動時 best-effort 呼叫 `SetDefaultDllDirectories`（不支援的系統略過）。
 - **出站 HTTP(S)**：AI／Upload 在建立請求前強制 TLS 1.2，無法設定時拒絕送出；不主動要求 TLS 1.3，避免作業系統不支援時握手失敗。端點須為 `https`，`http` 僅限 loopback（以 IP 解析判斷；IPv4-mapped `::ffff:127.0.0.1` 不算）；不跟隨重導向，3xx 視為錯誤。
@@ -27,6 +31,10 @@
 ### Changed
 - **使用者可見的相容性變更**：AI／Upload 端點須改為 `https`（loopback 除外）；`config.ini` 移到其他使用者或電腦後須重新輸入 API 金鑰；記憶體工具路徑須為完整限定路徑；未符合上述條件的 SQLite 部署會停用 SQLite 功能（GUI 仍以記憶體 Fact Store 運作）。
 - **文件校準**：README（雙語）更正 AI redaction profile 預設為 `Basic`（非選用關閉）、ForensicStrict 的 Deep Scan 阻擋與記憶體 handoff 略過皆為可調整的預設值；補上 `--collect` 別名、`-analyze -`（stdin）與 `-graph` maxDepth 規則；USER_MANUAL 同步；SPEC「DFIR 現場保護」交叉引用改指 `docs/README.md`。
+### Known Limitations
+- **SQLite 簽署者釘選**：釘選條件取自官方 1.0.114／1.0.115 版的簽章憑證；本版未能取得 ≥ 1.0.118 的官方版本實測。若新版憑證欄位或根憑證不同，SQLite 會停用（fail closed）並在 log 寫明原因，GUI 改用記憶體 Fact Store。
+- **撤銷檢查**：只用快取資料，多數情況結果為「無法判定」而接受；主要能攔下快取中已有的撤銷紀錄。
+- **Publisher trust**：release EXE 具 `nine-security Inc` Authenticode 簽章及時間戳，publisher certificate 仍為本機自簽，未建立公有 CA 信任鏈。
 
 ## [0.25.2] — 2026-08-17
 
