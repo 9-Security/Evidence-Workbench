@@ -42,7 +42,7 @@
 
 ### 3.1 已緩解
 
-- **config.ini**：`AiApiKey` / `UploadApiKey` 以 DPAPI（`dpapi:` 前綴、`ProtectedData.CurrentUser`）儲存；另以 best-effort NTFS ACL 限制為目前使用者。舊版明文金鑰仍可讀取，下次儲存會加密。`VirusTotalApiKey` 已自 Settings 移除（瀏覽器 VT 查詢仍僅用 hash，不儲存 VT API 金鑰）。
+- **config.ini**：`AiApiKey` / `UploadApiKey` 以 DPAPI（`dpapi:` 前綴、`ProtectedData.CurrentUser`）儲存；另以 best-effort NTFS ACL 限制為目前使用者。舊版明文金鑰仍可讀取，下次在 Settings 明確儲存時才加密；啟動時刻意不自動遷移（工具可能在受調查主機上執行，DPAPI 會把金鑰綁定到該主機並改寫現場的 `config.ini`），改為記錄 log 並在 GUI 顯示提醒。`VirusTotalApiKey` 已自 Settings 移除（瀏覽器 VT 查詢仍僅用 hash，不儲存 VT API 金鑰）。
 - **日誌**：`Logger` 僅寫入 `message` 與 `ex.Message`，未發現直接記錄 API Key 或密碼的程式碼。
 - **SQLite**：`FactStorePersistence` 使用參數化查詢（`@id`、`@t`、`@src`、`@ek`、`@json`、`@ver`），**無 SQL 注入**。`ExecuteQuery` 中 `LIMIT` 使用 `Math.Max(1, Math.Min(maxRows, 50000))` 數值運算，未拼接字串。
 - **持久化 Fact Store build cache**：預設關閉；啟用後寫入 `%LOCALAPPDATA%\9SEC Evidence Workbench\FactStoreCache\`，可能包含帳號、路徑、命令列、網路端點等 normalized facts。寫入採原子發布並以 best effort 限制 ACL 為目前使用者；讀取限制為壓縮 1 GiB、解壓 4 GiB，損毀或不相容時不信任內容而回退 full rebuild。Settings 提供明確清除入口。此 cache 不是證據 source of truth。

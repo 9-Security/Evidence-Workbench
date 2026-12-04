@@ -83,6 +83,47 @@ namespace IR_Collect
             {
                 IR_Collect.Utils.Logger.Warning("ConfigManager.Load: " + ex.Message);
             }
+            WarnOnceAboutLegacyPlaintextSecrets(GetLegacyPlaintextSecretKeys());
+        }
+
+        private static readonly object legacySecretWarningGate = new object();
+        private static bool legacySecretWarningLogged;
+
+        /// <summary>
+        /// Names (never values) of keys that config.ini still holds in plaintext: a protected API key
+        /// without the DPAPI prefix, or the retired VirusTotalApiKey.
+        /// Loading deliberately does not encrypt them. DPAPI binds a key to the user and machine that
+        /// saves it, and this portable tool often runs on the host under investigation (including CLI
+        /// collection), so migrating on load would lock the keys to that host and write config.ini there.
+        /// They are encrypted on the next explicit Settings save instead.
+        /// </summary>
+        public IList<string> GetLegacyPlaintextSecretKeys()
+        {
+            var keys = new List<string>();
+            foreach (string key in ConfigSecretProtection.ProtectedSettingKeys)
+            {
+                string stored;
+                if (Settings.TryGetValue(key, out stored) && !string.IsNullOrEmpty(stored)
+                    && !stored.StartsWith(ConfigSecretProtection.DpapiPrefix, StringComparison.Ordinal))
+                    keys.Add(key);
+            }
+            string vt;
+            if (Settings.TryGetValue("VirusTotalApiKey", out vt) && !string.IsNullOrEmpty(vt))
+                keys.Add("VirusTotalApiKey");
+            return keys;
+        }
+
+        private static void WarnOnceAboutLegacyPlaintextSecrets(IList<string> keys)
+        {
+            if (keys == null || keys.Count == 0) return;
+            lock (legacySecretWarningGate)
+            {
+                if (legacySecretWarningLogged) return;
+                legacySecretWarningLogged = true;
+            }
+            IR_Collect.Utils.Logger.Warning("ConfigManager: config.ini still holds plaintext " + string.Join(", ", keys.ToArray())
+                + ". It was not changed. Open Advanced → Settings and save on your own machine to encrypt the API keys"
+                + " for that user and machine (VirusTotalApiKey is no longer used and is removed on save).");
         }
 
         public bool Save()

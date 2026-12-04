@@ -14,6 +14,7 @@
 - **System.Data.SQLite 載入門檻**：要求 `System.Data.SQLite.dll` 為 Signed-Trusted 且版本 ≥ 1.0.118.0，並存的 `SQLite.Interop.dll` 也須 Signed-Trusted；有 `System.Data.SQLite.dll.config` 或 `PreLoadSQLite_*`／`No_PreLoadSQLite` 覆寫時拒絕載入。驗證完成才預載 interop，驗證時的檔案鎖保持到程序結束，首次連線後再核對已載入的 interop 模組。此門檻降低 DLL 植入風險，但無法保證惡意原生碼不會先執行初始化程式。
 - **API 金鑰**：`AiApiKey`／`UploadApiKey` 以 DPAPI（目前使用者）加密存於 `config.ini`（`dpapi:` 前綴）；舊版明文仍可讀取，下次儲存時加密。解密失敗時保留原密文，Settings 新增 **Clear**。匯出設定改為序列化受保護內容，不再複製現場 `config.ini`。Settings 移除 `VirusTotalApiKey`。
 - **記憶體外部工具路徑**：只接受 `X:\...` 或 UNC `\\server\share\...`；拒絕相對、磁碟相對、根相對、加引號，以及 `\\?\`、`\\.\`（含 `\\?/`、`\\./`）裝置命名空間路徑。
+- **明文金鑰提醒**：`config.ini` 仍有明文 `AiApiKey`／`UploadApiKey` 或已停用的 `VirusTotalApiKey` 時，GUI 啟動會顯示提醒，log 記錄金鑰名稱（不含值）。工具刻意不在載入時自動加密，因為它常在受調查主機上執行（含 CLI 蒐證），DPAPI 會把金鑰綁定到該主機，也會改寫現場的 `config.ini`；請在自己的電腦上於 Settings 儲存以加密。
 - **CI**：第三方 Actions 以完整 commit SHA 釘選，工作流程權限為 `contents: read`，checkout 不保留憑證；self-test 結果檔可正確上傳。
 
 ### Fixed

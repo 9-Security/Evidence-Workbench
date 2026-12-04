@@ -39,6 +39,7 @@ Local Collect 屬於 **Live Response**；folder/archive 分析會維持 evidence
 `config.ini` 可能包含：
 
 - `AiApiKey` / `UploadApiKey`（儲存後以 `dpapi:` 前綴表示 Windows DPAPI 加密，僅限目前使用者；複製 `config.ini` 至其他使用者或電腦時，須於 **Advanced → Settings** **重新輸入**金鑰；解密失敗時欄位顯示說明，僅變更其他設定而不輸入新金鑰時 **Save** 會保留原密文；使用 **Clear** 可明確清除）
+- 舊版明文金鑰（以及已停用的 `VirusTotalApiKey`）**不會**在工具啟動時被改寫：工具可能正在受調查主機上執行，DPAPI 會把金鑰綁定到那台主機。GUI 會顯示提醒，`logs/ir_collect.log` 也會記錄哪些金鑰仍是明文；請在自己的電腦上開啟 **Advanced → Settings** 按 **Save** 加密
 - **匯出設定** 會重新序列化並以 `dpapi:` 保護金鑰，不會把 live `config.ini` 中的明文金鑰原樣複製出去
 - 外部記憶體擷取／分析工具路徑必須為 Windows **完整限定**路徑：磁碟機路徑 `X:\...` 或 UNC `\\server\share\...`（磁碟相對 `G:tool.exe`、根相對 `\tool.exe`、相對檔名、含引號路徑與 `\\?\`／`\\.\` 裝置命名空間路徑於收集時會被拒絕；資料夾或檔名可含撇號）
 - Upload / AI endpoint（須為 **https**；**http** 僅允許 loopback：`localhost`、`127.0.0.0/8`、以及 `IPAddress.IsLoopback` 判定之 IPv4／IPv6 字面位址，含展開的 `::1`；IPv4 對映 IPv6 如 `http://[::ffff:127.0.0.1]` **不**視為 loopback）

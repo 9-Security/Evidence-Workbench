@@ -198,6 +198,7 @@ namespace IR_Collect.Tests
             failed += RunOne("Security_QuoteProcessArgument_follows_argv_rules", Security_QuoteProcessArgument_follows_argv_rules, sb) ? 0 : 1;
             failed += RunOne("Security_Sqlite_version_floor", Security_Sqlite_version_floor, sb) ? 0 : 1;
             failed += RunOne("Security_ConfigSecret_dpapi_roundtrip_and_legacy", Security_ConfigSecret_dpapi_roundtrip_and_legacy, sb) ? 0 : 1;
+            failed += RunOne("Security_ConfigSecret_legacy_plaintext_reported_not_migrated_on_load", Security_ConfigSecret_legacy_plaintext_reported_not_migrated_on_load, sb) ? 0 : 1;
             failed += RunOne("Security_BuildCmdExeWrappedCommandArguments", Security_BuildCmdExeWrappedCommandArguments, sb) ? 0 : 1;
             failed += RunOne("Security_Sqlite_preload_refusal_and_interop_path_gate", Security_Sqlite_preload_refusal_and_interop_path_gate, sb) ? 0 : 1;
             failed += RunOne("Security_EndpointGovernance_loopback_ip_parsing", Security_EndpointGovernance_loopback_ip_parsing, sb) ? 0 : 1;
@@ -5695,6 +5696,48 @@ namespace IR_Collect.Tests
             if (FactStorePersistence.MeetsSqliteVersionFloor(new Version(1, 0, 117, 0))) return false;
             if (FactStorePersistence.MeetsSqliteVersionFloor(null)) return false;
             return true;
+        }
+
+        private static bool Security_ConfigSecret_legacy_plaintext_reported_not_migrated_on_load()
+        {
+            string dir = CreateTempDir("IRCollectLegacyCfg_");
+            try
+            {
+                string cfg = Path.Combine(dir, "config.ini");
+                string encrypted = ConfigSecretProtection.ProtectForStorage("already-protected");
+                string original = "AiApiKey=legacy-ai" + Environment.NewLine
+                    + "UploadApiKey=" + encrypted + Environment.NewLine
+                    + "VirusTotalApiKey=legacy-vt" + Environment.NewLine;
+                File.WriteAllText(cfg, original, new UTF8Encoding(false));
+                var pathField = typeof(ConfigManager).GetField("configPath",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                if (pathField == null) return false;
+
+                var cm = new ConfigManager();
+                pathField.SetValue(cm, cfg);
+                cm.Load();
+                // Loading reports the plaintext keys by name but never rewrites config.ini: the tool may be
+                // running on the host under investigation, where DPAPI would bind the keys to that host.
+                IList<string> legacy = cm.GetLegacyPlaintextSecretKeys();
+                if (legacy.Count != 2 || !legacy.Contains("AiApiKey") || !legacy.Contains("VirusTotalApiKey")) return false;
+                if (File.ReadAllText(cfg) != original) return false;
+                if (cm.Get("AiApiKey") != "legacy-ai") return false;
+
+                // An explicit save encrypts the API key and drops the retired VirusTotal key.
+                if (!cm.Save()) return false;
+                var cm2 = new ConfigManager();
+                pathField.SetValue(cm2, cfg);
+                cm2.Load();
+                if (cm2.GetLegacyPlaintextSecretKeys().Count != 0) return false;
+                string disk = File.ReadAllText(cfg);
+                if (disk.IndexOf("legacy-ai", StringComparison.Ordinal) >= 0) return false;
+                if (disk.IndexOf("VirusTotalApiKey", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+                return cm2.Get("AiApiKey") == "legacy-ai" && cm2.Get("UploadApiKey") == "already-protected";
+            }
+            finally
+            {
+                TryDeleteDir(dir);
+            }
         }
 
         private static bool Security_ConfigSecret_dpapi_roundtrip_and_legacy()
