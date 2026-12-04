@@ -719,21 +719,118 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private static bool IsSignedTrustedAtPath(string path, string label, out string reason)
+        // Official System.Data.SQLite binaries are signed by the maintainer's EV certificate. The thumbprint and
+        // the CN ("Joe" / "Joseph") change when the certificate is renewed; the organisation, its registration
+        // number, and its jurisdiction do not, so those are pinned. The chain must also end at one of the
+        // DigiCert roots the official certificates chain to, so a root added to a compromised host cannot issue a
+        // certificate with the same subject.
+        internal const string SqliteSignerOrganizationPrefix = "Mistachkin Systems";
+        internal const string SqliteSignerRegistrationNumber = "364617-96";
+        internal const string SqliteSignerJurisdictionState = "Oregon";
+        internal const string SqliteSignerJurisdictionCountry = "US";
+
+        /// <summary>SHA-1 thumbprints of the roots of the official signing chains: DigiCert Trusted Root G4
+        /// (valid to 2038) and DigiCert High Assurance EV Root CA (valid to 2031).</summary>
+        internal static readonly string[] SqliteSignerRootThumbprints =
+        {
+            "DDFB16CD4931C973A2037D3FC83A4D7D775D05E4",
+            "5FB7EE0633E259DBAD0C4C9AE6D38F1A61C7DC25"
+        };
+
+        /// <summary>
+        /// Pure pin check on the DER-encoded signer subject. Requires exactly one O starting with
+        /// "Mistachkin Systems", one SERIALNUMBER 364617-96, and one EV jurisdiction of each kind (Oregon, US).
+        /// The subject is read attribute by attribute, so text tricks in a value (newlines, quotes) cannot add
+        /// attributes; a value containing a control character makes the subject unreadable and fails the pin.
+        /// </summary>
+        internal static bool MatchesSqliteSignerPin(byte[] subjectDer)
+        {
+            List<KeyValuePair<string, string>> attributes;
+            if (!X500NameReader.TryRead(subjectDer, out attributes)) return false;
+            string org = X500NameReader.SingleValue(attributes, X500NameReader.OidOrganization);
+            string serial = X500NameReader.SingleValue(attributes, X500NameReader.OidSerialNumber);
+            string state = X500NameReader.SingleValue(attributes, X500NameReader.OidJurisdictionState);
+            string country = X500NameReader.SingleValue(attributes, X500NameReader.OidJurisdictionCountry);
+            if (org == null || serial == null || state == null || country == null) return false;
+            return org.StartsWith(SqliteSignerOrganizationPrefix, StringComparison.Ordinal)
+                && string.Equals(serial, SqliteSignerRegistrationNumber, StringComparison.Ordinal)
+                && string.Equals(state, SqliteSignerJurisdictionState, StringComparison.Ordinal)
+                && string.Equals(country, SqliteSignerJurisdictionCountry, StringComparison.Ordinal);
+        }
+
+        /// <summary>Pure check that a chain root thumbprint is one of the pinned DigiCert roots.</summary>
+        internal static bool IsPinnedSqliteSignerRoot(string rootThumbprint)
+        {
+            if (string.IsNullOrEmpty(rootThumbprint)) return false;
+            foreach (string pinned in SqliteSignerRootThumbprints)
+            {
+                if (string.Equals(pinned, rootThumbprint, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Signed by the pinned System.Data.SQLite signer through a chain ending at a pinned root, and not known to
+        /// be revoked. The certificates come from the WinVerifyTrust run that validated them, through the held
+        /// validation lock when there is one.
+        /// </summary>
+        private static bool IsSignedByPinnedSqliteSignerAtPath(string path, string label, FileStream held, out string reason)
         {
             reason = "";
             try
             {
-                string signer;
-                string status = IR_Collect.SignatureHelper.GetSignatureStatus(path, out signer);
-                if (string.Equals(status, "Signed-Trusted", StringComparison.Ordinal))
-                    return true;
-                reason = label + " signature status is '" + status + "' (signer: " + signer + ")";
-                return false;
+                IR_Collect.SignatureHelper.CodeLoadSignature sig =
+                    IR_Collect.SignatureHelper.VerifyForCodeLoad(path, held != null ? held.SafeFileHandle : null);
+                if (!sig.Trusted)
+                {
+                    reason = label + " signature rejected: " + sig.Detail;
+                    return false;
+                }
+                if (!MatchesSqliteSignerPin(sig.Signer.SubjectName.RawData))
+                {
+                    reason = label + " is signed by '" + sig.Signer.Subject + "', not by the official System.Data.SQLite signer ("
+                        + SqliteSignerOrganizationPrefix + ", registration " + SqliteSignerRegistrationNumber + ")";
+                    return false;
+                }
+                if (!IsPinnedSqliteSignerRoot(sig.Root.Thumbprint))
+                {
+                    reason = label + " chains to root '" + sig.Root.Subject + "' (" + sig.Root.Thumbprint
+                        + "), which is not a root of the official System.Data.SQLite signing chain";
+                    return false;
+                }
+                if (sig.RevocationUnknown)
+                    Logger.Warning(label + ": " + sig.Detail + "; accepted because the signature, signer, and root are otherwise valid.");
+                return true;
             }
             catch (Exception ex)
             {
                 reason = label + " signature check failed: " + (ex.Message ?? "");
+                return false;
+            }
+        }
+
+        /// <summary>Pure check of a native module's fixed file version (VS_FIXEDFILEINFO) against the floor.</summary>
+        internal static bool MeetsSqliteInteropFileVersionFloor(int major, int minor, int build, int revision)
+        {
+            if (major < 0 || minor < 0 || build < 0 || revision < 0) return false;
+            return MeetsSqliteVersionFloor(new Version(major, minor, build, revision));
+        }
+
+        private static bool MeetsSqliteInteropFileVersionFloorAtPath(string path, out string reason)
+        {
+            reason = "";
+            try
+            {
+                FileVersionInfo info = FileVersionInfo.GetVersionInfo(path);
+                if (MeetsSqliteInteropFileVersionFloor(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart))
+                    return true;
+                reason = "SQLite.Interop.dll file version " + info.FileMajorPart + "." + info.FileMinorPart + "."
+                    + info.FileBuildPart + "." + info.FilePrivatePart + " is below minimum " + SqliteMinimumAssemblyVersion;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                reason = "SQLite.Interop.dll version read failed: " + (ex.Message ?? "");
                 return false;
             }
         }
@@ -744,6 +841,44 @@ namespace IR_Collect.Analysis.Correlation
             yield return Path.Combine(dir, "SQLite.Interop.dll");
             yield return Path.Combine(dir, "x86", "SQLite.Interop.dll");
             yield return Path.Combine(dir, "x64", "SQLite.Interop.dll");
+        }
+
+        /// <summary>The validation lock held for <paramref name="interopPath"/>, or null.</summary>
+        private static FileStream FindHeldInteropLock(string interopPath)
+        {
+            foreach (FileStream held in _sqliteInteropValidationLocks)
+            {
+                try
+                {
+                    if (held != null && string.Equals(held.Name, interopPath, StringComparison.OrdinalIgnoreCase))
+                        return held;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        /// <summary>First interop candidate that exists on disk now but is not in <paramref name="validated"/>, or null.</summary>
+        internal static string FindSqliteInteropCandidateNotIn(string managedDllPath, IList<string> validated)
+        {
+            foreach (string candidate in EnumerateSqliteInteropCandidates(managedDllPath))
+            {
+                if (!File.Exists(candidate)) continue;
+                bool known = false;
+                if (validated != null)
+                {
+                    foreach (string v in validated)
+                    {
+                        if (string.Equals(v, candidate, StringComparison.OrdinalIgnoreCase))
+                        {
+                            known = true;
+                            break;
+                        }
+                    }
+                }
+                if (!known) return candidate;
+            }
+            return null;
         }
 
         /// <summary>True if SQLite preload override config or environment is present (fail-closed).</summary>
@@ -923,7 +1058,7 @@ namespace IR_Collect.Analysis.Correlation
                 Logger.Warning("System.Data.SQLite.dll refused: " + reason + "; SQLite features disabled.");
                 return false;
             }
-            if (!IsSignedTrustedAtPath(path, "System.Data.SQLite.dll", out reason))
+            if (!IsSignedByPinnedSqliteSignerAtPath(path, "System.Data.SQLite.dll", heldManaged, out reason))
             {
                 Logger.Warning("System.Data.SQLite.dll present but " + reason +
                     ". Refusing to load it to avoid DLL planting / stale-engine risk; SQLite features disabled. Use the official signed System.Data.SQLite build.");
@@ -932,14 +1067,19 @@ namespace IR_Collect.Analysis.Correlation
             foreach (string interop in EnumerateSqliteInteropCandidates(path))
             {
                 if (!File.Exists(interop)) continue;
-                if (!IsSignedTrustedAtPath(interop, "SQLite.Interop.dll", out reason))
+                if (!MeetsSqliteInteropFileVersionFloorAtPath(interop, out reason))
+                {
+                    Logger.Warning(reason + " (" + interop + "); refusing SQLite load.");
+                    return false;
+                }
+                if (!IsSignedByPinnedSqliteSignerAtPath(interop, "SQLite.Interop.dll", FindHeldInteropLock(interop), out reason))
                 {
                     Logger.Warning("SQLite.Interop.dll beside managed module: " + reason +
-                        "; refusing SQLite load (interop must be signed-trusted).");
+                        "; refusing SQLite load (interop must be signed by the official System.Data.SQLite signer).");
                     return false;
                 }
             }
-            Logger.Info("System.Data.SQLite.dll trusted (version and signature verified).");
+            Logger.Info("System.Data.SQLite.dll trusted (version, signer pin, and signature verified).");
             return true;
         }
 
@@ -1007,6 +1147,16 @@ namespace IR_Collect.Analysis.Correlation
                     foreach (string p in interopOnDisk)
                         _verifiedSqliteInteropPaths.Add(p);
                     _sqliteVerifiedInteropPathsFrozen = true;
+                }
+                // A candidate that was absent during validation is not locked. If one has appeared since,
+                // System.Data.SQLite's own preload could map it before the loaded-module check rejects it, so
+                // refuse now, before any native code is loaded. This narrows the window but cannot close it.
+                string appeared = FindSqliteInteropCandidateNotIn(path, interopOnDisk);
+                if (appeared != null)
+                {
+                    DisableSqliteForProcess("SQLite.Interop.dll appeared after validation at '" + appeared +
+                        "'; SQLite features disabled for this process.");
+                    return null;
                 }
                 TryPreloadSingleVerifiedInteropForProcess(interopOnDisk);
                 _sqliteAssembly = Assembly.LoadFrom(path);

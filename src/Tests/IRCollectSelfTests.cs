@@ -197,6 +197,10 @@ namespace IR_Collect.Tests
             failed += RunOne("Security_EscapeArgForCmd_rejects_percent", Security_EscapeArgForCmd_rejects_percent, sb) ? 0 : 1;
             failed += RunOne("Security_QuoteProcessArgument_follows_argv_rules", Security_QuoteProcessArgument_follows_argv_rules, sb) ? 0 : 1;
             failed += RunOne("Security_Sqlite_version_floor", Security_Sqlite_version_floor, sb) ? 0 : 1;
+            failed += RunOne("Security_Sqlite_signer_pin_matches_official_certs_only", Security_Sqlite_signer_pin_matches_official_certs_only, sb) ? 0 : 1;
+            failed += RunOne("Security_Sqlite_interop_file_version_floor", Security_Sqlite_interop_file_version_floor, sb) ? 0 : 1;
+            failed += RunOne("Security_Signature_revocation_unknown_is_not_revoked", Security_Signature_revocation_unknown_is_not_revoked, sb) ? 0 : 1;
+            failed += RunOne("Security_Sqlite_interop_appearing_after_validation_is_detected", Security_Sqlite_interop_appearing_after_validation_is_detected, sb) ? 0 : 1;
             failed += RunOne("Security_ConfigSecret_dpapi_roundtrip_and_legacy", Security_ConfigSecret_dpapi_roundtrip_and_legacy, sb) ? 0 : 1;
             failed += RunOne("Security_ConfigSecret_legacy_plaintext_reported_not_migrated_on_load", Security_ConfigSecret_legacy_plaintext_reported_not_migrated_on_load, sb) ? 0 : 1;
             failed += RunOne("Security_BuildCmdExeWrappedCommandArguments", Security_BuildCmdExeWrappedCommandArguments, sb) ? 0 : 1;
@@ -5687,6 +5691,160 @@ namespace IR_Collect.Tests
                 eq(@"C:\Out Dir\", "\"C:\\Out Dir\\\\\"") &&
                 eq("a\"b c", "\"a\\\"b c\"") &&
                 eq("x\\\"y z", "\"x\\\\\\\"y z\"");
+        }
+
+        // DER-encoded signer subjects of two official SQLite.Interop.dll builds (1.0.115.5 and 1.0.114.0).
+        // The CN ("Joseph" / "Joe") and the attribute order differ between the two certificates.
+        private const string SqliteSignerSubject2021Der =
+            "MIHwMRgwFgYDVQQPDA9CdXNpbmVzcyBFbnRpdHkxEzARBgsrBgEEAYI3PAIBAxMCVVMxFzAVBgsrBgEEAYI3PAIBAhMGT3JlZ29uMRIwEAYDVQQFEwkzNjQ2MTctOTYxCzAJBgNVBAYTAlVTMQ8wDQYDVQQIEwZPcmVnb24xEjAQBgNVBAcTCUJlYXZlcnRvbjEvMC0GA1UEChMmTWlzdGFjaGtpbiBTeXN0ZW1zIChKb3NlcGggTWlzdGFjaGtpbikxLzAtBgNVBAMTJk1pc3RhY2hraW4gU3lzdGVtcyAoSm9zZXBoIE1pc3RhY2hraW4p";
+        private const string SqliteSignerSubjectEvDer =
+            "MIHqMRMwEQYLKwYBBAGCNzwCAQMTAlVTMRcwFQYLKwYBBAGCNzwCAQITBk9yZWdvbjEYMBYGA1UEDwwPQnVzaW5lc3MgRW50aXR5MRIwEAYDVQQFEwkzNjQ2MTctOTYxCzAJBgNVBAYTAlVTMQ8wDQYDVQQIEwZPcmVnb24xEjAQBgNVBAcTCUJlYXZlcnRvbjEsMCoGA1UEChMjTWlzdGFjaGtpbiBTeXN0ZW1zIChKb2UgTWlzdGFjaGtpbikxLDAqBgNVBAMTI01pc3RhY2hraW4gU3lzdGVtcyAoSm9lIE1pc3RhY2hraW4p";
+
+        private const string PinnedSubjectTail =
+            "OID.2.5.4.5=364617-96, OID.1.3.6.1.4.1.311.60.2.1.2=Oregon, OID.1.3.6.1.4.1.311.60.2.1.3=US";
+
+        private static byte[] EncodeSubject(string distinguishedName)
+        {
+            return new System.Security.Cryptography.X509Certificates.X500DistinguishedName(distinguishedName).RawData;
+        }
+
+        private static bool Security_Sqlite_signer_pin_matches_official_certs_only()
+        {
+            if (!FactStorePersistence.MatchesSqliteSignerPin(Convert.FromBase64String(SqliteSignerSubject2021Der))) return false;
+            if (!FactStorePersistence.MatchesSqliteSignerPin(Convert.FromBase64String(SqliteSignerSubjectEvDer))) return false;
+            if (!FactStorePersistence.MatchesSqliteSignerPin(EncodeSubject(
+                "CN=Mistachkin Systems (Test), OID.2.5.4.10=Mistachkin Systems (Test), " + PinnedSubjectTail)))
+                return false;
+
+            var rejected = new List<byte[]>
+            {
+                null,
+                new byte[0],
+                new byte[] { 0x30, 0x05, 0x31 }, // truncated
+                EncodeSubject("CN=Some Vendor, OID.2.5.4.10=Some Vendor"),
+                // Right organisation, wrong registration number.
+                EncodeSubject("OID.2.5.4.10=Mistachkin Systems (X), OID.2.5.4.5=999999-99, OID.1.3.6.1.4.1.311.60.2.1.2=Oregon, OID.1.3.6.1.4.1.311.60.2.1.3=US"),
+                // Right registration number, other organisation.
+                EncodeSubject("OID.2.5.4.10=Evil Corp, " + PinnedSubjectTail),
+                // Same number in another jurisdiction.
+                EncodeSubject("OID.2.5.4.10=Mistachkin Systems (X), OID.2.5.4.5=364617-96, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, OID.1.3.6.1.4.1.311.60.2.1.3=US"),
+                // Missing jurisdiction country.
+                EncodeSubject("OID.2.5.4.10=Mistachkin Systems (X), OID.2.5.4.5=364617-96, OID.1.3.6.1.4.1.311.60.2.1.2=Oregon"),
+                // A second O or SERIALNUMBER, including inside a multi-valued RDN, must not satisfy the pin.
+                EncodeSubject("OID.2.5.4.10=Evil Corp, OID.2.5.4.10=Mistachkin Systems (X), " + PinnedSubjectTail),
+                EncodeSubject("CN=x + OID.2.5.4.10=Evil Corp, OID.2.5.4.10=Mistachkin Systems (X), " + PinnedSubjectTail),
+                EncodeSubject("OID.2.5.4.10=Mistachkin Systems (X), OID.2.5.4.5=364617-96 + OID.2.5.4.5=1, OID.1.3.6.1.4.1.311.60.2.1.2=Oregon, OID.1.3.6.1.4.1.311.60.2.1.3=US"),
+                // Case matters: the organisation prefix is compared ordinally.
+                EncodeSubject("OID.2.5.4.10=mistachkin systems (X), " + PinnedSubjectTail),
+                // Text injection: a CN carrying CR/LF and the pinned "attributes" as text, with no real ones.
+                EncodeSubject("CN=\"x\r\nO=Mistachkin Systems\r\nSERIALNUMBER=364617-96\r\nOID.1.3.6.1.4.1.311.60.2.1.2=Oregon\r\nOID.1.3.6.1.4.1.311.60.2.1.3=US\""),
+                // Even with the real attributes present, a control character anywhere makes the subject unreadable.
+                EncodeSubject("CN=\"x\r\ny\", OID.2.5.4.10=Mistachkin Systems (X), " + PinnedSubjectTail),
+            };
+            foreach (byte[] subject in rejected)
+            {
+                if (FactStorePersistence.MatchesSqliteSignerPin(subject)) return false;
+            }
+
+            // DER reader branches: BMPString and IA5String values decode; non-minimal OID arcs, unsupported string
+            // types, and trailing bytes make the name unreadable.
+            List<KeyValuePair<string, string>> attrs;
+            // SEQUENCE { SET { SEQUENCE { OID 2.5.4.3, BMPString "AB" } } }
+            if (!X500NameReader.TryRead(new byte[] { 0x30, 0x0F, 0x31, 0x0D, 0x30, 0x0B, 0x06, 0x03, 0x55, 0x04, 0x03, 0x1E, 0x04, 0x00, 0x41, 0x00, 0x42 }, out attrs)) return false;
+            if (X500NameReader.SingleValue(attrs, X500NameReader.OidCommonName) != "AB") return false;
+            // IA5String "ab"
+            if (!X500NameReader.TryRead(new byte[] { 0x30, 0x0D, 0x31, 0x0B, 0x30, 0x09, 0x06, 0x03, 0x55, 0x04, 0x03, 0x16, 0x02, 0x61, 0x62 }, out attrs)) return false;
+            if (X500NameReader.SingleValue(attrs, X500NameReader.OidCommonName) != "ab") return false;
+            // Non-minimal OID arc (0x80 padding) is rejected.
+            if (X500NameReader.TryRead(new byte[] { 0x30, 0x0E, 0x31, 0x0C, 0x30, 0x0A, 0x06, 0x04, 0x55, 0x04, 0x80, 0x03, 0x13, 0x02, 0x61, 0x62 }, out attrs)) return false;
+            // TeletexString (0x14) is not accepted.
+            if (X500NameReader.TryRead(new byte[] { 0x30, 0x0D, 0x31, 0x0B, 0x30, 0x09, 0x06, 0x03, 0x55, 0x04, 0x03, 0x14, 0x02, 0x61, 0x62 }, out attrs)) return false;
+            // Trailing byte after the Name is rejected.
+            if (X500NameReader.TryRead(new byte[] { 0x30, 0x0D, 0x31, 0x0B, 0x30, 0x09, 0x06, 0x03, 0x55, 0x04, 0x03, 0x13, 0x02, 0x61, 0x62, 0x00 }, out attrs)) return false;
+            // Odd-length BMPString is rejected.
+            if (X500NameReader.TryRead(new byte[] { 0x30, 0x0C, 0x31, 0x0A, 0x30, 0x08, 0x06, 0x03, 0x55, 0x04, 0x03, 0x1E, 0x01, 0x41 }, out attrs)) return false;
+
+            // Root pin: only the DigiCert roots of the official chains.
+            if (!FactStorePersistence.IsPinnedSqliteSignerRoot("DDFB16CD4931C973A2037D3FC83A4D7D775D05E4")) return false;
+            if (!FactStorePersistence.IsPinnedSqliteSignerRoot("5fb7ee0633e259dbad0c4c9ae6d38f1a61c7dc25")) return false;
+            if (FactStorePersistence.IsPinnedSqliteSignerRoot(null)) return false;
+            if (FactStorePersistence.IsPinnedSqliteSignerRoot("")) return false;
+            if (FactStorePersistence.IsPinnedSqliteSignerRoot("0000000000000000000000000000000000000000")) return false;
+            return true;
+        }
+
+        private static bool Security_Sqlite_interop_file_version_floor()
+        {
+            if (!FactStorePersistence.MeetsSqliteInteropFileVersionFloor(1, 0, 118, 0)) return false;
+            if (!FactStorePersistence.MeetsSqliteInteropFileVersionFloor(1, 0, 119, 0)) return false;
+            if (!FactStorePersistence.MeetsSqliteInteropFileVersionFloor(2, 0, 0, 0)) return false;
+            if (FactStorePersistence.MeetsSqliteInteropFileVersionFloor(1, 0, 115, 5)) return false;
+            if (FactStorePersistence.MeetsSqliteInteropFileVersionFloor(1, 0, 117, 99)) return false;
+            if (FactStorePersistence.MeetsSqliteInteropFileVersionFloor(0, 0, 0, 0)) return false;
+            if (FactStorePersistence.MeetsSqliteInteropFileVersionFloor(-1, 0, 0, 0)) return false;
+            return true;
+        }
+
+        private static bool Security_Signature_revocation_unknown_is_not_revoked()
+        {
+            // Soft-fail applies only to "could not determine revocation"; a revoked certificate is never accepted.
+            if (!SignatureHelper.IsRevocationUnknown(SignatureHelper.CRYPT_E_REVOCATION_OFFLINE)) return false;
+            if (!SignatureHelper.IsRevocationUnknown(SignatureHelper.CRYPT_E_NO_REVOCATION_CHECK)) return false;
+            if (!SignatureHelper.IsRevocationUnknown(SignatureHelper.CERT_E_REVOCATION_FAILURE)) return false;
+            if (SignatureHelper.IsRevocationUnknown(SignatureHelper.CRYPT_E_REVOKED)) return false;
+            if (SignatureHelper.IsRevocationUnknown(0)) return false;
+            if (SignatureHelper.IsRevocationUnknown(0x800B0100)) return false; // TRUST_E_NOSIGNATURE
+            // An unsigned file is never trusted for code loading.
+            string dir = CreateTempDir("IRCollectSigCodeLoad_");
+            try
+            {
+                string fake = Path.Combine(dir, "unsigned.dll");
+                File.WriteAllBytes(fake, new byte[] { 0x4D, 0x5A, 0, 0 });
+                SignatureHelper.CodeLoadSignature sig = SignatureHelper.VerifyForCodeLoad(fake);
+                if (sig.Trusted) return false;
+                if (SignatureHelper.VerifyForCodeLoad(Path.Combine(dir, "missing.dll")).Trusted) return false;
+
+                // A Windows binary with an embedded signature: when trusted, the chain is read from WinVerifyTrust
+                // (signer first, root last), and its Microsoft root is not one of the pinned SQLite roots.
+                string system = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "kernel32.dll");
+                SignatureHelper.CodeLoadSignature os = SignatureHelper.VerifyForCodeLoad(system);
+                if (os.Trusted)
+                {
+                    if (os.Chain.Count < 2 || os.Signer == null || os.Root == null) return false;
+                    if (os.Root.Subject != os.Root.Issuer) return false;
+                    if (FactStorePersistence.IsPinnedSqliteSignerRoot(os.Root.Thumbprint)) return false;
+                    if (FactStorePersistence.MatchesSqliteSignerPin(os.Signer.SubjectName.RawData)) return false;
+                }
+                return true;
+            }
+            finally
+            {
+                TryDeleteDir(dir);
+            }
+        }
+
+        private static bool Security_Sqlite_interop_appearing_after_validation_is_detected()
+        {
+            string dir = CreateTempDir("IRCollectSqliteAppear_");
+            try
+            {
+                string managed = Path.Combine(dir, "System.Data.SQLite.dll");
+                File.WriteAllBytes(managed, new byte[] { 0 });
+                string side = Path.Combine(dir, "SQLite.Interop.dll");
+                File.WriteAllBytes(side, new byte[] { 0 });
+                var validated = new List<string> { side };
+                if (FactStorePersistence.FindSqliteInteropCandidateNotIn(managed, validated) != null) return false;
+
+                Directory.CreateDirectory(Path.Combine(dir, "x64"));
+                string planted = Path.Combine(dir, "x64", "SQLite.Interop.dll");
+                File.WriteAllBytes(planted, new byte[] { 0 });
+                string found = FactStorePersistence.FindSqliteInteropCandidateNotIn(managed, validated);
+                return string.Equals(found, planted, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                TryDeleteDir(dir);
+            }
         }
 
         private static bool Security_Sqlite_version_floor()

@@ -129,6 +129,7 @@ src\Utils\NativeDllSearchPolicy.cs
 src\Utils\OutboundTlsHelper.cs
 src\Utils\ConfigSecretProtection.cs
 src\Utils\RegistrySidHelper.cs
+src\Utils\X500NameReader.cs
 src\Utils\CsvUtils.cs
 src\Utils\AmcacheParser.cs
 src\Utils\ShimCacheParser.cs

@@ -32,7 +32,7 @@ build-input list is [`build_common.rsp`](../build_common.rsp).
 | **.NET Framework 4.5 BCL** | OS | static reference (`/r:` in `build_common.rsp`: System, System.Core, System.Management, System.Windows.Forms, System.Drawing, System.Runtime.Serialization, System.Data, System.IO.Compression[.FileSystem], System.Security) | shipped with Windows (`System.Security` used for DPAPI-wrapped API keys in `config.ini`) |
 | **esent.dll** | Windows system DLL | P/Invoke (`src/Utils/EseReader.cs`) | system-provided ESE engine; reads SRUM `SRUDB.dat`. Replaced the former ACE/Jet OLE DB dependency — no external Access engine is needed. |
 | **wintrust.dll** | Windows system DLL | P/Invoke (`src/SignatureHelper.cs`) | Authenticode verification (`WinVerifyTrust`) |
-| **System.Data.SQLite.dll** | optional, external | `Assembly.LoadFrom` only when Authenticode-trusted, assembly version ≥ 1.0.118.0, and adjacent `SQLite.Interop.dll` (if present) is signed-trusted; validation holds `FileShare.Read` until load | anti-DLL-planting gate; absence degrades SQLite features gracefully. |
+| **System.Data.SQLite.dll** | optional, external | `Assembly.LoadFrom` only when Authenticode-trusted with cached-only revocation checking, signed by the official signer (O starts with `Mistachkin Systems`, EV registration `364617-96`, Oregon, US) through a chain ending at a pinned DigiCert root (Trusted Root G4 or High Assurance EV Root CA), and assembly version ≥ 1.0.118.0; an adjacent `SQLite.Interop.dll` (if present) must pass the same signer and revocation checks and have FileVersion ≥ 1.0.118.0; validation holds `FileShare.Read` until load | anti-DLL-planting gate; absence degrades SQLite features gracefully. |
 
 ## Not linked / not bundled
 

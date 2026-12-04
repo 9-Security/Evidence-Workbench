@@ -16,6 +16,7 @@
 - **記憶體外部工具路徑**：只接受 `X:\...` 或 UNC `\\server\share\...`；拒絕相對、磁碟相對、根相對、加引號，以及 `\\?\`、`\\.\`（含 `\\?/`、`\\./`）裝置命名空間路徑。
 - **明文金鑰提醒**：`config.ini` 仍有明文 `AiApiKey`／`UploadApiKey` 或已停用的 `VirusTotalApiKey` 時，GUI 啟動會顯示提醒，log 記錄金鑰名稱（不含值）。工具刻意不在載入時自動加密，因為它常在受調查主機上執行（含 CLI 蒐證），DPAPI 會把金鑰綁定到該主機，也會改寫現場的 `config.ini`；請在自己的電腦上於 Settings 儲存以加密。
 - **DLL 搜尋順序說明與記錄**：`SetDefaultDllDirectories` 無法套用（系統不支援或呼叫失敗）時改寫入 log 警告，不再靜默略過；SQLite interop 預載失敗時，錯誤碼 `126` 會附上「找不到原生相依檔」的說明。SECURITY 與使用手冊補充此設定的副作用（EXE 旁的原生相依檔不再以名稱載入）、限制（無法保護 `Main` 之前載入的 DLL）與部署建議（從僅管理員可寫入的目錄執行）。
+- **SQLite 簽署者釘選與撤銷檢查**：System.Data.SQLite 的 managed 與 interop DLL 都必須由官方簽署者簽署（組織以 `Mistachkin Systems` 開頭、EV 註冊號 `364617-96`、管轄 Oregon／US），且憑證鏈須終止於官方使用的 DigiCert 根憑證，不再接受任何受信任的簽署者或本機自行加入的根憑證；簽署者以 DER 逐一讀取屬性比對，並取自同一次 `WinVerifyTrust` 驗證的結果；`SQLite.Interop.dll` 新增 FileVersion ≥ 1.0.118.0 下限。載入前以僅快取方式檢查憑證撤銷（不連網），已撤銷即拒絕，無法判定時記錄後接受。驗證後才出現的 interop 候選檔會在載入前被拒絕。證據收集用的簽章狀態（`file_integrity.csv` 等）不變，仍不做撤銷檢查以免在受調查主機產生網路活動。
 - **CI**：第三方 Actions 以完整 commit SHA 釘選，工作流程權限為 `contents: read`，checkout 不保留憑證；self-test 結果檔可正確上傳。
 
 ### Fixed
