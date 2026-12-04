@@ -837,8 +837,9 @@ namespace IR_Collect.Utils
             if (trimmed.StartsWith(@"\\", StringComparison.Ordinal))
             {
                 // Reject Win32 device / extended-length namespaces (\\?\, \\.\, \??\-style forms):
-                // they bypass normal path parsing and are not ordinary UNC shares.
-                if (trimmed.Length >= 4 && (trimmed[2] == '?' || trimmed[2] == '.') && trimmed[3] == '\\')
+                // they bypass normal path parsing and are not ordinary UNC shares. Windows also treats a
+                // forward slash in the fourth position as a device prefix, so \\?/ and \\./ are rejected too.
+                if (trimmed.Length >= 4 && (trimmed[2] == '?' || trimmed[2] == '.') && (trimmed[3] == '\\' || trimmed[3] == '/'))
                     return false;
                 string rest = trimmed.Substring(2);
                 if (string.IsNullOrEmpty(rest)) return false;

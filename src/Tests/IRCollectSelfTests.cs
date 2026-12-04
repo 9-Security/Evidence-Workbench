@@ -5639,7 +5639,9 @@ namespace IR_Collect.Tests
             IList<string> names = OutboundTlsHelper.GetEnabledProtocolNamesForTest();
             if (names == null) return false;
             if (!names.Contains("Tls12")) return false;
-            foreach (string bad in new string[] { "Ssl3", "Tls", "Tls11" })
+            // TLS 1.3 is not requested: on hosts whose SChannel lacks it, the handshake fails without a fallback.
+            if (OutboundTlsHelper.ComputePreferredProtocols() != SecurityProtocolType.Tls12) return false;
+            foreach (string bad in new string[] { "Ssl3", "Tls", "Tls11", "Tls13" })
             {
                 if (names.Contains(bad)) return false;
             }
@@ -5715,13 +5717,22 @@ namespace IR_Collect.Tests
                 if (pathField == null) return false;
                 pathField.SetValue(cm, cfg);
                 cm.Set("AiApiKey", plain);
-                cm.Save();
+                if (!cm.Save()) return false;
                 string disk = File.ReadAllText(cfg);
                 if (disk.IndexOf("dpapi:", StringComparison.Ordinal) < 0) return false;
                 var cm2 = new ConfigManager();
                 pathField.SetValue(cm2, cfg);
                 cm2.Load();
-                return cm2.Get("AiApiKey") == plain;
+                if (cm2.Get("AiApiKey") != plain) return false;
+
+                // The Settings dialog stays open when Save() reports failure, so a failed write must
+                // return false: here config.ini points at a directory, which cannot be written as a file.
+                string blocked = Path.Combine(dir, "blocked.ini");
+                Directory.CreateDirectory(blocked);
+                var cm3 = new ConfigManager();
+                pathField.SetValue(cm3, blocked);
+                cm3.Set("AiApiKey", plain);
+                return !cm3.Save();
             }
             finally
             {
@@ -5838,6 +5849,11 @@ namespace IR_Collect.Tests
             if (MemoryHandoffHelper.TryResolveAbsoluteExternalToolPath(@"\\?\C:\Tools\x.exe", out fp, out err)) return false;
             if (MemoryHandoffHelper.TryResolveAbsoluteExternalToolPath(@"\\.\C:\Tools\x.exe", out fp, out err)) return false;
             if (MemoryHandoffHelper.TryResolveAbsoluteExternalToolPath(@"\\?\UNC\server\share\x.exe", out fp, out err)) return false;
+            // A forward slash after the device marker is still a device namespace.
+            if (MemoryHandoffHelper.IsFullyQualifiedWindowsPath(@"\\?/C:\Tools\x.exe")) return false;
+            if (MemoryHandoffHelper.IsFullyQualifiedWindowsPath(@"\\./C:\Tools\x.exe")) return false;
+            if (MemoryHandoffHelper.TryResolveAbsoluteExternalToolPath(@"\\?/C:\Tools\x.exe", out fp, out err)) return false;
+            if (MemoryHandoffHelper.TryResolveAbsoluteExternalToolPath(@"\\./C:\Tools\x.exe", out fp, out err)) return false;
             return true;
         }
 

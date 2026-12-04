@@ -428,7 +428,17 @@ namespace IR_Collect
                 config.Set("MemoryAnalyzeValidationMode", cbMemAnaValidation.SelectedIndex == 1 ? MemoryHandoffHelper.AnalyzeValidationRequiredPatterns : MemoryHandoffHelper.AnalyzeValidationDirectoryHasFiles);
                 config.Set("MemoryAnalyzeRequiredPatterns", string.Join("|", MemoryHandoffHelper.ParsePatternList(tMemAnaPatterns.Text).ToArray()));
                 config.Set("GuidedHuntEnabled", chkGuidedHunt.Checked ? "1" : "0");
-                config.Save();
+                if (!config.Save())
+                {
+                    // Save() fails when config.ini cannot be written or an API key cannot be protected with
+                    // DPAPI (for example under a temporary profile). Keep the dialog open so the change is not
+                    // silently lost; the reason is in logs\ir_collect.log.
+                    MessageBox.Show(
+                        "Settings could not be saved to config.ini. Your changes are not stored on disk." + Environment.NewLine
+                            + "See logs\\ir_collect.log for the reason, then try again or close this window to discard them.",
+                        "Settings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 f.Close();
             };
 
