@@ -114,14 +114,14 @@ acquisition / analysis 預設會略過，手動 Deep Scan 會被阻擋。
 ### MFT 沒資料
 
 - 重新以系統管理員執行
-- 檢查 `logs/ir_collect.log`
+- 檢查 `logs/9SEC_EvidW.log`
 - 檢查 Summary 的 MFT coverage
 
 ### Event Logs 不完整
 
 - 看 Summary 的 Event Logs coverage
 - 重建 Selected Host Event Logs
-- 檢查 `logs/ir_collect.log`
+- 檢查 `logs/9SEC_EvidW.log`
 
 ### Facts / Entity search 不能用
 

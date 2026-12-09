@@ -2003,7 +2003,7 @@ namespace IR_Collect
             if (rightContentPanel != null) rightContentPanel.Visible = false;
 
             string message = cleanupFailures > 0
-                ? string.Format("Removed {0} host(s). {1} extract folder(s) could not be deleted; see logs/ir_collect.log.", count, cleanupFailures)
+                ? string.Format("Removed {0} host(s). {1} extract folder(s) could not be deleted; see " + BuildInfo.LogFileRelativePath + ".", count, cleanupFailures)
                 : string.Format("Removed {0} host(s). All data cleared.", count);
             MessageBox.Show(message, "Clear all hosts", MessageBoxButtons.OK, cleanupFailures > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }

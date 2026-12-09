@@ -15,6 +15,10 @@ namespace IR_Collect
         public const string ExecutableName = ExecutableBaseName + ".exe";
         public const string ReviewExecutableName = ExecutableBaseName + "_review.exe";
         public const string SelfTestResultFileName = ExecutableBaseName + "_TestResult.txt";
+        /// <summary>Operator log written to logs\ beside the EXE (see Utils.Logger).</summary>
+        public const string LogFileName = ExecutableBaseName + ".log";
+        /// <summary>Relative path shown to the operator in messages, e.g. "logs\9SEC_EvidW.log".</summary>
+        public const string LogFileRelativePath = "logs\\" + LogFileName;
 
         private static string _version;
         private static readonly object _sync = new object();

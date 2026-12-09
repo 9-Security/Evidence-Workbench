@@ -114,14 +114,14 @@ Use **Advanced → Rebuild Selected Host Event Logs** or **Rebuild Selected Host
 ### Empty MFT tab
 
 - Re-run elevated as Administrator
-- Check `logs/ir_collect.log`
+- Check `logs/9SEC_EvidW.log`
 - Check MFT coverage in Summary
 
 ### Incomplete Event Logs
 
 - Check Event Logs coverage in Summary
 - Rebuild Selected Host Event Logs
-- Check `logs/ir_collect.log`
+- Check `logs/9SEC_EvidW.log`
 
 ### Facts / Entity search unavailable
 

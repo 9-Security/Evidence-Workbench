@@ -4,7 +4,7 @@ using System.IO;
 namespace IR_Collect.Utils
 {
     /// <summary>
-    /// 集中式日誌：寫入 logs/ir_collect.log，支援 Info / Warning / Error。
+    /// 集中式日誌：寫入 logs/9SEC_EvidW.log（BuildInfo.LogFileName），支援 Info / Warning / Error。
     /// </summary>
     public static class Logger
     {
@@ -23,7 +23,7 @@ namespace IR_Collect.Utils
                 {
                     string baseDir = AppDomain.CurrentDomain.BaseDirectory ?? "";
                     _logDir = Path.Combine(baseDir, "logs");
-                    _logPath = Path.Combine(_logDir, "ir_collect.log");
+                    _logPath = Path.Combine(_logDir, BuildInfo.LogFileName);
                     _initialized = true;
                 }
                 catch

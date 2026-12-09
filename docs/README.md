@@ -119,11 +119,11 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 | 項目 | 改進 |
 |------|------|
 | **UserActivity** | 拒絕存取、路徑過長時改為**彙總計數**，結束時輸出「Skipped: N access denied, M path too long」，不再對每一筆寫 log。 |
-| **Prefetch** | 未以管理員執行時略過，並在 `logs/ir_collect.log` 寫入一筆說明，便於稽核。 |
+| **Prefetch** | 未以管理員執行時略過，並在 `logs/9SEC_EvidW.log` 寫入一筆說明，便於稽核。 |
 | **Registry** | 收集前啟用 **SeBackupPrivilege**（子行程可繼承），結束時輸出「System hives: X/4 saved」（SECURITY 常需 LocalSystem 才可存）。 |
 | **Event Log** | 單一 log 匯出失敗時**自動重試一次**（間隔 1 秒），結束時若有失敗則輸出「N exported, M failed」。 |
 
-整次收集不會因單一子項目失敗而中斷；請依主控台摘要與 `logs/ir_collect.log` 確認哪些成功、哪些失敗。
+整次收集不會因單一子項目失敗而中斷；請依主控台摘要與 `logs/9SEC_EvidW.log` 確認哪些成功、哪些失敗。
 
 - **打包後暫存目錄**：壓縮完成後預設會**刪除**暫存目錄（`IR_Output_<ID>`），僅保留 ZIP 與 `.sha256`。若需保留暫存目錄以便除錯，可在 **Advanced → Settings** 取消勾選 **Delete output directory after creating ZIP**（`config.ini` 的 `DeleteOutputDirAfterZip=0`）；下次收集必須使用不同 Evidence ID，工具不會覆寫或混用既有目錄、ZIP、SHA sidecar。
 
@@ -168,14 +168,14 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 - [x] **Guided Hunt Pack (v1)**: 在 facts-only 模型之上新增可關閉的 explainable overlay；目前提供 ATT&CK-mapped 規則、evidence lines 與 hypothesis templates，涵蓋 RDP、SMB admin share、BITS、WMI、Autorun、Scheduled Task、Service path 與 credential-backed remote access 等調查 lead；`GH-CRED-001` 會同時參考 Event Log、`stored_credentials.txt` (`cmdkey /list`) 與 `kerberos_tickets.txt` (`klist`) 等 facts，但不回寫 Fact Store、也不輸出 verdict。
 - [x] **Timeline Analysis (全方位時間軸)**: Process + MFT + EventLog + USN + BAM/DAM + BITS + **Amcache + ShimCache Entries + SRUM Network/App + Activity**（activity_timeline.csv；其中 **Jump List** 跡證已由 builder 併入，`Source=JumpList`，**不**再對 `jump_lists.csv` 重複匯入 Timeline）合併為單一時間軸；支援 **Time Type / Confidence**、**Source / 時間區間篩選**、**Export CSV/JSON**。時間篩選會 honor 到分鐘，不再把 graph handoff 視窗擴大成整天。（原 Activity Timeline 分頁已移除，活動資料於此檢視。）
 - [x] **Event Log**: 預設完整 `.evtx` + filtered CSV 雙輸出（`EventLogDays=0` 代表使用預設 7 天分析窗；`>0` 為自訂窗）；filtered CSV 另含 `Computer / UserId / TaskDisplayName / EventData` 結構化欄位，供 Fact Store、Timeline、Summary 與 AI 匯出共用；**Phase 3** 針對橫向移動／身分濫用相關事件加深正規化（如 4624–4625、4648、4672、4768–4769、4776、5140/5145、1149、4688、4697、4698/4702、7045），actions 為描述性語意（如 `KerberosServiceTicketRequested`、`ExplicitCredentialUsed`、`ShareAccessChecked`、`RemoteDesktopAuthenticated`），並強化 `SubjectUser` / `TargetUser` 與 SMB path 等實體；`5145` 存取之 `RelativeTargetName` 以 `Path` 呈現。若載入的是 **EVTX-only** 舊案卷，平台會於匯入時離線重建 `*_filtered.csv`，分析窗以各 `.evtx` 內**最新事件時間**為錨點回推；EVTX 檢視支援 **Description | Parsed fields | Raw XML**。UI 另提供 **Rebuild Selected Host Event Logs**。手動 fixture：`scripts/phase3_lateral_movement_fixture.csv`。
-- [x] **Logger**: 集中記錄 (logs/ir_collect.log)；**ZipFile** 壓縮/解壓（無需 PowerShell）。
+- [x] **Logger**: 集中記錄 (logs/9SEC_EvidW.log)；**ZipFile** 壓縮/解壓（無需 PowerShell）。
 - [x] **Phase B3**: Fact Store 可選寫入 SQLite（Settings 勾選；各 host 的 analysis workspace `fact_store.db`；SchemaVersion 3）；**Export full LOG JSON**（Dashboard，`full_log_v3` envelope：`analysis_mode=facts_only`、host 摘要、workflow、load warnings、parser notes、collection coverage / fact store freshness 摘要、完整 facts）；未放置 System.Data.SQLite.dll 時僅略過 SQLite 寫入。同 DLL 亦用於 **BrowsingHistoryView** Chrome/Firefox「Last visit」欄位（有則顯示造訪時間）。
 - [x] **Jump Lists**：CSV 產出含 Path／URL／known-folder 目的地；`.automaticDestinations-ms` 優先以 bounded OLE-CFB reader 重組 FAT／DIFAT／miniFAT、directory 與 regular/mini streams，再解析 MS-SHLLINK LocalBasePath；非 CFB、損壞串流與未結構化目的地使用 bounded fallback。`Details` 會記錄 Parser／Fallback／ParserNote，每檔最多 4,096 個去重目的地且不再只取前 10 筆。目前本機差異驗證對 JLECmd path recall 為 162/172（94.2%）；完整 shell-item／Target IDList 尚未涵蓋，raw Jump List 仍須保留供外部工具深挖。
 - [x] **案卷 Temp 清理**：關閉程式或右鍵「Clear Host Data」時自動刪除 %TEMP% 下該案解壓目錄。
 - [x] **Process User**: process_list.csv 的 User 欄位已由 WMI Win32_Process.GetOwner 補齊（另含 PPID/SessionId/ThreadCount/WorkingSetSize）。
 - [x] **Memory acquisition / handoff**: 已支援外部記憶體採集工具編排與後續外部分析 handoff；平台保留 sidecar 與輸出檔，不內建 dump 解析。
 
-**MFT View 空白時**：MFT 資料來自「已載入案卷」內的 `MFT_Dump.bin` 或 `mft_preview.csv`。若為空，表示 (1) 尚未執行 Local Collect 或未匯入含 MFT 的案卷，或 (2) 收集時 MFT 步驟失敗（即使以系統管理員執行，仍可能因防毒、$MFT 鎖定等失敗）。請以**系統管理員**執行 Local Collect，完成後案卷會自動載入；若仍無 MFT，請查看 `logs/ir_collect.log` 是否有 MFT 相關錯誤。
+**MFT View 空白時**：MFT 資料來自「已載入案卷」內的 `MFT_Dump.bin` 或 `mft_preview.csv`。若為空，表示 (1) 尚未執行 Local Collect 或未匯入含 MFT 的案卷，或 (2) 收集時 MFT 步驟失敗（即使以系統管理員執行，仍可能因防毒、$MFT 鎖定等失敗）。請以**系統管理員**執行 Local Collect，完成後案卷會自動載入；若仍無 MFT，請查看 `logs/9SEC_EvidW.log` 是否有 MFT 相關錯誤。
 
 **ShellBags 解析**：收集產出 `Registry\ShellBags_<SID>.reg`（含 BagMRU/Bags），匯入時解析為 `Registry\shellbags.csv`，可在 **Logs & Artifacts → ShellBags (parsed)** 與 Timeline 檢視（ObservedTime、低信心）。若要完整還原資料夾路徑與逐鍵時間，再以外部工具（例如 [Eric Zimmerman ShellBags Explorer](https://github.com/EricZimmerman/ShellBags)）載入上述 .reg 或 UsrClass_\<SID\>.dat。
 

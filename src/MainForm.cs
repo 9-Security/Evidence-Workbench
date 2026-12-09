@@ -1349,7 +1349,7 @@ namespace IR_Collect
             mftEmptyHint.TextAlign = ContentAlignment.MiddleCenter;
             mftEmptyHint.ForeColor = Color.Gray;
             mftEmptyHint.Font = new Font(mftEmptyHint.Font.FontFamily, 10);
-            mftEmptyHint.Text = "此案卷沒有 MFT 資料。\r\n\r\n可能原因：\r\n• 尚未執行「Local Collect」或未匯入含 MFT 的案卷\r\n• 請以「系統管理員」執行 Local Collect 以收集 MFT\r\n• 若已用管理員收集仍為空，可能是 MFT 讀取失敗（防毒/磁碟鎖定），請查看 logs\\ir_collect.log";
+            mftEmptyHint.Text = "此案卷沒有 MFT 資料。\r\n\r\n可能原因：\r\n• 尚未執行「Local Collect」或未匯入含 MFT 的案卷\r\n• 請以「系統管理員」執行 Local Collect 以收集 MFT\r\n• 若已用管理員收集仍為空，可能是 MFT 讀取失敗（防毒/磁碟鎖定），請查看 " + BuildInfo.LogFileRelativePath;
             mftEmptyHint.Visible = (c.MftEntries == null || c.MftEntries.Count == 0);
             mftPage.Controls.Add(mftGrid);
             mftPage.Controls.Add(mftEmptyHint);
@@ -3273,7 +3273,7 @@ namespace IR_Collect
             int cleanupFailures = IR_Collect.Analysis.CaseManager.CleanupAll();
             if (cleanupFailures > 0)
             {
-                MessageBox.Show("One or more extracted case directories could not be removed during shutdown. Check logs/ir_collect.log for details.", "Cleanup Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("One or more extracted case directories could not be removed during shutdown. Check " + BuildInfo.LogFileRelativePath + " for details.", "Cleanup Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

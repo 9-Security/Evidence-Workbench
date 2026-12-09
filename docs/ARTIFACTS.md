@@ -82,7 +82,7 @@
 - [v] **收集時間戳**.
 - [v] **工具版本號**.
 - [v] **雜湊驗證**: 打包 Zip 後計算 SHA256；ZIP 與 sidecar 以同目錄 temporary file 完成後發布，相同 Evidence ID 的既有 output/ZIP/SHA 不覆寫。
-- [v] **執行紀錄**: `collection_timing.txt`（各步驟耗時，含於 ZIP）；操作 log `logs/ir_collect.log` 位於 EXE 旁，不含於 ZIP.
+- [v] **執行紀錄**: `collection_timing.txt`（各步驟耗時，含於 ZIP）；操作 log `logs/9SEC_EvidW.log` 位於 EXE 旁，不含於 ZIP.
 - [v] **收集覆蓋率報告**: `collection_coverage.json` 會記錄 major artifact groups 的 `complete / partial / failed / skipped / missing` 狀態、缺失項、`collector_user / collector_privilege_state / backup_privilege_status` runtime context，以及 `collection_mode_profile`、`operator_acknowledged_risks`、`restricted_steps`、`skipped_by_profile`、`output_target_class`，供 Summary / HTML / JSON 匯出使用。Event Logs 需逐 log 對上 `.evtx` 與 `*_filtered.csv` 才算 `complete`；若存在 `missing` 或 enabled step 因 profile 略過，overall 會降為 `partial`。`ForensicStrict` 預設略過已啟用的外部 memory acquisition / analysis handoff，阻擋 Deep Scan，並留下可稽核的 profile skip，而不是把略過誤記為成功收集。
 
 ## 十二、分析與事實層 (Analysis & Facts)

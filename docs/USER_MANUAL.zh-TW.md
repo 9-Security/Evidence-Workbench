@@ -39,7 +39,7 @@ Local Collect 屬於 **Live Response**；folder/archive 分析會維持 evidence
 `config.ini` 可能包含：
 
 - `AiApiKey` / `UploadApiKey`（儲存後以 `dpapi:` 前綴表示 Windows DPAPI 加密，僅限目前使用者；複製 `config.ini` 至其他使用者或電腦時，須於 **Advanced → Settings** **重新輸入**金鑰；解密失敗時欄位顯示說明，僅變更其他設定而不輸入新金鑰時 **Save** 會保留原密文；使用 **Clear** 可明確清除）
-- 舊版明文金鑰（以及已停用的 `VirusTotalApiKey`）**不會**在工具啟動時被改寫：工具可能正在受調查主機上執行，DPAPI 會把金鑰綁定到那台主機。GUI 會顯示提醒，`logs/ir_collect.log` 也會記錄哪些金鑰仍是明文；請在自己的電腦上開啟 **Advanced → Settings** 按 **Save** 加密
+- 舊版明文金鑰（以及已停用的 `VirusTotalApiKey`）**不會**在工具啟動時被改寫：工具可能正在受調查主機上執行，DPAPI 會把金鑰綁定到那台主機。GUI 會顯示提醒，`logs/9SEC_EvidW.log` 也會記錄哪些金鑰仍是明文；請在自己的電腦上開啟 **Advanced → Settings** 按 **Save** 加密
 - **匯出設定** 會重新序列化並以 `dpapi:` 保護金鑰，不會把 live `config.ini` 中的明文金鑰原樣複製出去
 - 外部記憶體擷取／分析工具路徑必須為 Windows **完整限定**路徑：磁碟機路徑 `X:\...` 或 UNC `\\server\share\...`（磁碟相對 `G:tool.exe`、根相對 `\tool.exe`、相對檔名、含引號路徑與 `\\?\`／`\\.\` 裝置命名空間路徑於收集時會被拒絕；資料夾或檔名可含撇號）
 - Upload / AI endpoint（須為 **https**；**http** 僅允許 loopback：`localhost`、`127.0.0.0/8`、以及 `IPAddress.IsLoopback` 判定之 IPv4／IPv6 字面位址，含展開的 `::1`；IPv4 對映 IPv6 如 `http://[::ffff:127.0.0.1]` **不**視為 loopback）
@@ -378,7 +378,7 @@ Exit code：
 若部分步驟失敗：
 
 - 收集不會因單一子項失敗而整體中斷
-- 請檢查終端機摘要與 `logs/ir_collect.log`
+- 請檢查終端機摘要與 `logs/9SEC_EvidW.log`
 - 後續在 GUI Summary 中查看 `collection_coverage`
 
 ## 6. 輸出與檔案說明
@@ -388,7 +388,7 @@ Exit code：
 - `*.zip`：證據包
 - `*.zip.sha256`：ZIP SHA256
 - `collection_coverage.json`：各步驟收集狀態，以及 profile、風險確認、受限步驟、profile 略過與輸出分類
-- `logs/ir_collect.log`：執行紀錄，位於 EXE 旁（不在輸出目錄或 ZIP 內）
+- `logs/9SEC_EvidW.log`：執行紀錄，位於 EXE 旁（不在輸出目錄或 ZIP 內）
 
 ### 6.2 常見 artifact 類型
 
@@ -475,7 +475,7 @@ Exit code：
 - 再看 `collection_mode_profile`、`output_target_class`、`operator_acknowledged_risks`
 - 檢查 `restricted_steps` 與 `skipped_by_profile`
 - 再看哪一個 step 不是 `complete`
-- 最後對照 `artifacts_missing`、`detail` 與 `logs/ir_collect.log`
+- 最後對照 `artifacts_missing`、`detail` 與 `logs/9SEC_EvidW.log`
 
 對調查最重要的是，不要把 `missing` 解讀成「該活動不存在」。
 若 enabled step 因 profile 略過，overall 會刻意標為 `partial`；這不是 collector failure，
@@ -552,9 +552,9 @@ Exit code：
 - 憑證撤銷只用快取資料檢查，不會連網：快取中已知撤銷即拒絕；無法判定（多數情況）時寫入 log 後接受。驗證之後才出現的 interop 檔案會在載入任何程式前被拒絕。
 - 若存在 `System.Data.SQLite.dll.config`、`No_PreLoadSQLite`，或任何可能覆寫原生 preload 的 `PreLoadSQLite_*` 環境變數，工具會**拒絕**載入 SQLite。
 - 首次開啟連線後，程序內已載入的 `SQLite.Interop.dll` 必須符合本程序架構下已驗證的 interop 路徑（mixed-mode、無獨立 interop 模組時視為可接受）。
-- 拒絕原因會寫入 `logs/ir_collect.log`（`Logger.Warning`），並可能出現在 Summary 或案卷工作區的 Fact Store 載入／建置警告中。
+- 拒絕原因會寫入 `logs/9SEC_EvidW.log`（`Logger.Warning`），並可能出現在 Summary 或案卷工作區的 Fact Store 載入／建置警告中。
 - 若無可信賴模組，SQLite 寫入會被略過；GUI 仍可運作（僅記憶體內 Fact Store）。
-- 以名稱載入的原生 DLL 只在 `System32` 搜尋（見 `docs/SECURITY.md`），放在 EXE 旁的 VC runtime 等原生相依檔不會被採用。請使用原生部分靜態連結 VC runtime 的 System.Data.SQLite 版本，或以系統層級安裝對應的 VC++ runtime。interop 預載失敗時，`logs/ir_collect.log` 會記錄 Windows 錯誤碼（`126` 表示找不到相依檔）。
+- 以名稱載入的原生 DLL 只在 `System32` 搜尋（見 `docs/SECURITY.md`），放在 EXE 旁的 VC runtime 等原生相依檔不會被採用。請使用原生部分靜態連結 VC runtime 的 System.Data.SQLite 版本，或以系統層級安裝對應的 VC++ runtime。interop 預載失敗時，`logs/9SEC_EvidW.log` 會記錄 Windows 錯誤碼（`126` 表示找不到相依檔）。
 - 請從只有系統管理員可寫入的資料夾執行本工具；這是防止 EXE 旁 DLL 植入的主要手段，工具內的設定無法完全阻擋。
 
 ### 9.3 Persist Fact Store cache in Local AppData
@@ -656,7 +656,7 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 建議：
 
 - 重新以系統管理員執行 `Local Collect`
-- 檢查 `logs/ir_collect.log`
+- 檢查 `logs/9SEC_EvidW.log`
 - 檢查 Summary 的 `collection_coverage`
 
 ### 10.2 Event Logs 顯示不完整
@@ -671,7 +671,7 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 
 - 在 Summary 看 Event Logs 的 coverage 與 detail
 - 使用 `Rebuild Selected Host Event Logs`
-- 查看 `logs/ir_collect.log`
+- 查看 `logs/9SEC_EvidW.log`
 
 ### 10.3 Facts / Entity search 不能用
 

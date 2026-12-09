@@ -39,7 +39,7 @@ root read-only, but the tool is not a full disk-imaging forensics platform.
 `config.ini` may contain:
 
 - `AiApiKey` / `UploadApiKey` (stored with a `dpapi:` prefix after save — Windows DPAPI, current user only; copy `config.ini` to another user or machine and you must **re-enter** keys in **Advanced → Settings**; if decryption fails the field shows a placeholder and **Save** keeps the stored ciphertext unless you type a new key or use **Clear**)
-- Legacy plaintext keys (and the retired `VirusTotalApiKey`) are **not** rewritten when the tool starts, because the tool may be running on the host under investigation and DPAPI would bind the keys to that host. The GUI shows a notice and `logs/ir_collect.log` records which keys are still plaintext; open **Advanced → Settings** and **Save** on your own machine to encrypt them
+- Legacy plaintext keys (and the retired `VirusTotalApiKey`) are **not** rewritten when the tool starts, because the tool may be running on the host under investigation and DPAPI would bind the keys to that host. The GUI shows a notice and `logs/9SEC_EvidW.log` records which keys are still plaintext; open **Advanced → Settings** and **Save** on your own machine to encrypt them
 - **Export settings** writes a fresh `config.ini` with keys still protected (`dpapi:`), never a verbatim copy of legacy plaintext from the live file
 - External memory acquire/analyze tool paths must be **fully qualified** Windows paths: a drive path `X:\...` or UNC `\\server\share\...` (drive-relative `G:tool.exe`, root-relative `\tool.exe`, relative names, quoted paths, and `\\?\` / `\\.\` device-namespace paths are rejected at collection time; apostrophes in folder or file names are allowed)
 - Upload / AI endpoints (**https** required; **http** allowed only for loopback: `localhost`, `127.0.0.0/8`, any `IPAddress.IsLoopback` literal including compressed/expanded IPv6 `::1`; IPv4-mapped IPv6 such as `http://[::ffff:127.0.0.1]` is **not** treated as loopback)
@@ -352,7 +352,7 @@ Expect at least:
 Partial failures:
 
 - Collection does not abort entirely on one submodule failure
-- Read the console summary and `logs/ir_collect.log`
+- Read the console summary and `logs/9SEC_EvidW.log`
 - Later inspect `collection_coverage` in GUI Summary
 
 ## 6. Outputs and files
@@ -362,7 +362,7 @@ Partial failures:
 - `*.zip` case bundle
 - `*.zip.sha256`
 - `collection_coverage.json` (step coverage plus profile, risk acknowledgement, restrictions, profile skips, and output target class)
-- `logs/ir_collect.log`: operator log beside the EXE (not inside the output folder or ZIP)
+- `logs/9SEC_EvidW.log`: operator log beside the EXE (not inside the output folder or ZIP)
 
 ### 6.2 Common artifact filenames
 
@@ -427,7 +427,7 @@ Workflow:
 2. `collection_mode_profile`, `output_target_class`, and `operator_acknowledged_risks`
 3. `restricted_steps` and `skipped_by_profile`
 4. Any step not `complete`
-5. `artifacts_missing`, `detail`, and `logs/ir_collect.log`
+5. `artifacts_missing`, `detail`, and `logs/9SEC_EvidW.log`
 
 **Do not** equate `missing` with “activity never occurred.”
 An enabled step in `skipped_by_profile` deliberately makes overall coverage `partial`; it is not a
@@ -475,9 +475,9 @@ Default **on**: faster path to Facts, entity search, and full LOG JSON export.
 
 Writes `fact_store.db` under each host's separate analysis workspace without modifying the evidence root. A database already present in imported evidence is retained as raw evidence and rebuilt from source artifacts before use.
 
-Requires the official **signed-trusted** `System.Data.SQLite.dll` beside the EXE (assembly version **≥ 1.0.118.0**). If a separate native `SQLite.Interop.dll` is present next to the managed DLL or under `x86\` / `x64\`, it must also be **Signed-Trusted** with file version **≥ 1.0.118.0**. Both must be signed by the official System.Data.SQLite signer (organisation starting with `Mistachkin Systems`, EV registration `364617-96`) through a chain ending at DigiCert Trusted Root G4 or DigiCert High Assurance EV Root CA; builds re-signed by anyone else, or certificates issued by another root (including one added to the local machine), are refused. Certificate revocation is checked from cached data only, so no network request is made: a revoked certificate found in the cache is refused, and an unknown revocation status (the usual case) is logged and accepted. An interop file that appears after validation is refused before anything is loaded. The tool **refuses** SQLite when any of the following is present: `System.Data.SQLite.dll.config`, `No_PreLoadSQLite`, or any `PreLoadSQLite_*` environment variable that could override native preload. After the first connection opens, any loaded `SQLite.Interop.dll` must match the verified interop path for this process architecture (mixed-mode deployments with no separate interop module are accepted). Refusal reasons are written to `logs/ir_collect.log` (`Logger.Warning`) and may surface as Fact Store load/build warnings in Summary or the case workspace. Without a trusted module, SQLite writes are skipped and the GUI still works (in-memory Fact Store path only).
+Requires the official **signed-trusted** `System.Data.SQLite.dll` beside the EXE (assembly version **≥ 1.0.118.0**). If a separate native `SQLite.Interop.dll` is present next to the managed DLL or under `x86\` / `x64\`, it must also be **Signed-Trusted** with file version **≥ 1.0.118.0**. Both must be signed by the official System.Data.SQLite signer (organisation starting with `Mistachkin Systems`, EV registration `364617-96`) through a chain ending at DigiCert Trusted Root G4 or DigiCert High Assurance EV Root CA; builds re-signed by anyone else, or certificates issued by another root (including one added to the local machine), are refused. Certificate revocation is checked from cached data only, so no network request is made: a revoked certificate found in the cache is refused, and an unknown revocation status (the usual case) is logged and accepted. An interop file that appears after validation is refused before anything is loaded. The tool **refuses** SQLite when any of the following is present: `System.Data.SQLite.dll.config`, `No_PreLoadSQLite`, or any `PreLoadSQLite_*` environment variable that could override native preload. After the first connection opens, any loaded `SQLite.Interop.dll` must match the verified interop path for this process architecture (mixed-mode deployments with no separate interop module are accepted). Refusal reasons are written to `logs/9SEC_EvidW.log` (`Logger.Warning`) and may surface as Fact Store load/build warnings in Summary or the case workspace. Without a trusted module, SQLite writes are skipped and the GUI still works (in-memory Fact Store path only).
 
-Native DLLs that are loaded by name are searched in `System32` only (see `docs/SECURITY.md`), so a VC runtime or other native dependency placed next to the EXE is not picked up. Use a System.Data.SQLite build whose native part is statically linked to the VC runtime, or install the matching VC++ runtime system-wide. If the interop preload fails, `logs/ir_collect.log` records the Windows error code (`126` means a dependency was not found). Run the tool from a folder that only administrators can write to; this is the main defence against DLLs planted next to the EXE, which no setting inside the tool can fully block.
+Native DLLs that are loaded by name are searched in `System32` only (see `docs/SECURITY.md`), so a VC runtime or other native dependency placed next to the EXE is not picked up. Use a System.Data.SQLite build whose native part is statically linked to the VC runtime, or install the matching VC++ runtime system-wide. If the interop preload fails, `logs/9SEC_EvidW.log` records the Windows error code (`126` means a dependency was not found). Run the tool from a folder that only administrators can write to; this is the main defence against DLLs planted next to the EXE, which no setting inside the tool can fully block.
 
 ### 9.3 Persist Fact Store cache in Local AppData
 
@@ -543,7 +543,7 @@ Feeds dumps to **your** external analyzer and ingests outputs. Tool **orchestrat
 
 Causes: no `MFT_Dump.bin` / `mft_preview.csv`, MFT step failed, not elevated, AV/locks blocking `$MFT`.
 
-Try: rerun elevated, check `logs/ir_collect.log` and Summary coverage.
+Try: rerun elevated, check `logs/9SEC_EvidW.log` and Summary coverage.
 
 ### 10.2 Incomplete Event Logs
 
