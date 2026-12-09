@@ -38,7 +38,9 @@ build-input list is [`build_common.rsp`](../build_common.rsp).
 
 - **Eric Zimmerman (EZ) tools** under `tools/EZ/` — used only for offline **differential validation**
   of our parsers (`scripts/DiffValidate.ps1`); they are **not** invoked at runtime and are **not**
-  committed (the `tools/` directory is gitignored).
+  committed (the `tools/` directory is gitignored). To set them up, download Eric Zimmerman's
+  `Get-ZimmermanTools.ps1` from https://ericzimmerman.github.io and run it with `-Dest tools\EZ`
+  (the default .NET 9 builds land in `tools\EZ\net9`, which is what `DiffValidate.ps1` expects).
 - **Evidence samples** under `samples/` are local test evidence and are gitignored.
 
 ## Integrity & chain-of-custody features
