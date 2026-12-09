@@ -64,7 +64,7 @@ Local Collect 屬於 **Live Response**；folder/archive 分析會維持 evidence
 
 1. 執行 `9SEC_EvidW.exe`
 2. 建議接受 UAC 並以系統管理員身分執行
-3. 在 Dashboard 按 `Local Collect`
+3. 按標題列的 `Local Collect`
 4. 輸入 `Evidence ID`
 5. 等待收集完成
 6. 工具會自動載入剛產生的 ZIP
@@ -126,6 +126,8 @@ Local Collect 屬於 **Live Response**；folder/archive 分析會維持 evidence
 - 匯入已解壓的案卷資料夾
 - 匯入多個主機後進行跨主機比對
 
+入口：標題列的 **Import Case(s)** 按鈕、**File → Open Case...**（Ctrl+O）、**File → Open Folder (triage)...**（Ctrl+Shift+O，選已收集 artifact 的資料夾），或直接拖放到視窗。
+
 匯入後預設會：
 
 - 將案卷解壓到暫存位置
@@ -140,14 +142,17 @@ UAC 證據中的 executable 與 running-process checksum lists 會顯示為
 
 ### 4.4 Dashboard 常用功能
 
-Dashboard 是全域分析入口，常用按鈕如下：
+Dashboard 是全域分析入口。跨主機功能放在 **Correlation** 圖示按鈕開出的選單中：
 
+- `Find Common Artifacts`
 - `Find Shared Entities`
+- `Back To Last Shared Pivot`
 - `Find Related Entities`
 - `Build Investigation Graph`
 - `Find Time-Window Entity Correlation`
-- `Back To Last Shared Pivot`
-- `Export full LOG JSON`
+- `Find Timeline Correlation`
+
+選單項目帶有中文後綴（例如 `Find Shared Entities（跨主機實體）`）。`Export full LOG JSON` 是另一個圖示按鈕，滑鼠停留可看提示。
 
 建議先匯入所有需要比對的主機，再進行 Dashboard 層級的跨主機關聯分析。
 
@@ -155,13 +160,15 @@ Dashboard 是全域分析入口，常用按鈕如下：
 
 Summary 是每台主機最先要看的分頁。建議閱讀順序：
 
-1. `collection_coverage`
-2. `load warnings`
-3. `parser notes`
-4. `event highlights`
-5. `memory acquisition / memory analysis`
-6. `fact store freshness`
-7. `analyst workflow`
+1. artifact 計數與 `Collection Coverage`
+2. `Memory acquisition`／`Memory analysis handoff`
+3. `Fact Store Cache` 與 freshness
+4. `Analyst Workflow`
+5. `Guided Hunt`（Settings 啟用時）
+6. `Event Log Highlights`
+7. `Parser Notes`
+
+載入警告不在 Summary 中：案卷載入時會跳出 **Load Warnings** 對話框，HTML 報表與 `summary.json` 也會列出。
 
 Summary 可做的事：
 
@@ -228,10 +235,11 @@ ShellBags 列於時間軸時，若 CSV 帶有時間戳，屬 **ObservedTime** �
 先載入至少兩個案卷，並等兩側 Fact Store 都 ready。在 target host 的 **Diff** 分頁：
 
 1. 選另一個案卷作為 **Baseline**
-2. 選 `All`、`Process`、`Persistence`、`File`、`Identity`、`Network` 或 `Fact`
-3. 依 `Added`、`Modified`、`Removed` 與可選 source 文字篩選
-4. 雙擊結果或按 `Open Facts`；需要確認時間關係時按 `Open Timeline`
-5. 用 `Export JSON` 匯出 `diff_v1`
+2. 按 **Compare**；完成比較前 `Export JSON`、`Open Facts`、`Open Timeline` 都是停用狀態
+3. 選 `All`、`Process`、`Persistence`、`File`、`Identity`、`Network` 或 `Fact`
+4. 依 `All`、`Added`、`Modified`、`Removed` 與可選 source 文字篩選（只篩選目前結果，不會重新比較）
+5. 雙擊結果或按 `Open Facts`；需要確認時間關係時按 `Open Timeline`
+6. 用 `Export JSON` 匯出 `diff_v1`
 
 `Added`、`Modified` 會導向 target；`Removed` 會導向 baseline。若雙側都有對應觀察，
 change 會保留兩側 fact reference 與 provenance。
@@ -328,6 +336,22 @@ Full rebuild 並顯示原因。這是為了維持正確性，不是 partial-succ
 alias。`-analyze -` 由 stdin 讀取證據路徑。`-graph` 的 `maxDepth` 只接受正整數，其他值視為
 用法錯誤（exit code `2`）。
 
+省略 `out.json` 時，`-analyze` 會把 `ir_analysis.json` 寫入該案卷的獨立 analysis workspace；`-diff`、`-correlate`、`-graph` 則在目前目錄寫出 `ir_diff.json`、`ir_correlation.json`、`ir_graph.json`。
+
+Exit code：
+
+| 命令 | Code | 意義 |
+|---|---|---|
+| `-c` | `0` | 收集完成，無錯誤也無 coverage 缺口 |
+| `-c` | `1` | 內部錯誤（無結果） |
+| `-c` | `2` | 有收集步驟回報錯誤 |
+| `-c` | `3` | 在 ForensicStrict 確認時取消，尚未建立輸出 |
+| `-c` | `4` | 完成，但 coverage 有缺口 |
+| `-analyze`／`-diff`／`-correlate`／`-graph` | `0` | 已寫出報告 |
+| `-analyze`／`-diff`／`-correlate`／`-graph` | `2` | 用法錯誤；`-correlate`／`-graph` 可載入的輸入不足時亦同 |
+| `-analyze`／`-diff`／`-correlate`／`-graph` | `1` | 無法載入證據（`-analyze`、`-diff`）或無法寫出報告 |
+| 未知參數 | `1` | 用法請見 `--help` |
+
 ### 5.2 CLI 典型用途
 
 - 遠端桌面到主機後快速落地收集
@@ -364,7 +388,7 @@ alias。`-analyze -` 由 stdin 讀取證據路徑。`-graph` 的 `maxDepth` 只�
 - `*.zip`：證據包
 - `*.zip.sha256`：ZIP SHA256
 - `collection_coverage.json`：各步驟收集狀態，以及 profile、風險確認、受限步驟、profile 略過與輸出分類
-- `logs/ir_collect.log`：執行紀錄
+- `logs/ir_collect.log`：執行紀錄，位於 EXE 旁（不在輸出目錄或 ZIP 內）
 
 ### 6.2 常見 artifact 類型
 
@@ -481,11 +505,11 @@ alias。`-analyze -` 由 stdin 讀取證據路徑。`-graph` 的 `maxDepth` 只�
 
 ### 8.3 可疑程式執行調查
 
-1. 看 `Processes`
+1. 看 `Basic Info → Processes`
 2. 看 `Timeline Analysis` 是否出現同一路徑、Hash、User
-3. 看 `Prefetch`、`Jump Lists`、`Recent Files`
+3. 看 `File Activity → Prefetch (Dump)`、`Jump Lists`、`Recent Files`
 4. 看 `Amcache`、`ShimCache Entries`
-5. 必要時檢查 `MFT` 與 `USN`
+5. 必要時檢查 `Logs & Artifacts → MFT View` 與 `USN Journal`
 
 ### 8.4 Persistence 調查
 
@@ -559,11 +583,11 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 
 下列五項都可在 **Advanced → Settings** 看見並由 `ConfigManager` 保存：
 
-- 輸出不是 removable media 時要求確認
-- 輸出位於 Windows 系統碟時警示
-- 略過外部 memory acquisition 與 analysis handoff
-- 阻擋手動 Deep Scan
-- 要求第二次 `ForensicStrict` 確認
+- `Warn when output workspace is on the Windows system disk`：輸出位於 Windows 系統碟時警示
+- `Require acknowledgment when output is not removable media`：輸出不是 removable media 時要求確認
+- `Skip external memory acquisition and analysis handoff`：略過外部 memory acquisition 與 analysis handoff
+- `Block manual Deep Scan of local System32`：阻擋手動 Deep Scan
+- `Require a second explicit confirmation before Local Collect`：Local Collect 前要求第二次確認
 
 輸出分類為 `system_disk`、`removable`、`network`、`unknown`。一般非系統本機固定磁碟
 仍分類為 `unknown`，工具不會假設它是可信任的外接媒體。Collector 會依實際輸出路徑
@@ -579,7 +603,8 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 
 設定：
 
-- **Arguments preset**：`custom` 時下方欄位為**完整**引數模板；**非** `custom` 時下方欄位為接在 preset 核心之後的**額外**參數（仍可做 `{OutputPath}` / `{OutputDir}` 展開）
+- **Arguments preset**：`Custom`、只帶引號輸出路徑 `"{OutputPath}"`、WinPMEM-style `-o "{OutputPath}"`、WinPMEM raw `--format raw -o "{OutputPath}"`。`Custom` 時下方欄位為**完整**引數模板；**非** `custom` 時下方欄位為接在 preset 核心之後的**額外**參數（仍可做 `{OutputPath}` / `{OutputDir}` 展開）
+- **Output validation**：`Exists only` 或 `Minimum size + exists`
 - `collection_coverage.json` 的 **Coverage** 會以磁碟為準與 `memory_acquisition.json` 交叉檢查；不一致時 Detail 會含 `[Coverage]`
 - 寫入 sidecar 前若預期 dump 仍不存在，可能另註記 `[Reconciled]`（與 `[Coverage]` 的說明並列於 Summary / HTML / `summary.json` / `full_log_v3` 的共用提示）
 - 預設 `ForensicStrict` policy 會在不啟動外部工具的情況下寫出 `skipped` sidecar，並列入 `skipped_by_profile`
@@ -599,7 +624,8 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 
 設定：
 
-- **Arguments preset** 可選預設雙引號（輸入檔 + 分析輸出目錄）或 **Custom** 模板
+- **Arguments preset**：雙引號 `"{InputPath}" "{OutputDir}"`（預設）、輸入／輸出旗標 `-i "{InputPath}" -o "{OutputDir}"`、Volatility3-style `-f "{InputPath}" --output-dir "{OutputDir}"`，或 **Custom** 模板（可用 `{InputPath}`、`{InputDir}`、`{OutputDir}`、`{CaseDir}`）
+- **Output validation**：`Any output files` 或 `Required file patterns`（每行一個 glob，或以 `|` 分隔）
 - **Coverage** 會核對 sidecar 列舉的輸出檔與磁碟；若列了檔案但磁碟為空，寫入前可能降級並加上 `[Reconciled]`
 - 預設 `ForensicStrict` policy 同樣會寫出 `skipped` sidecar，而不啟動外部分析器
 
@@ -608,9 +634,14 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 - 本工具只做 orchestration，不做記憶體 verdict
 - 請不要把外部工具 sidecar 的狀態直接當成最終調查結論
 
+### 9.7 其他選項
+
+- `Enable Guided Hunt Pack overlay`（`GuidedHuntEnabled`，預設開啟）：在 Summary 顯示對應 ATT&CK 的 hunt leads，並在 `-analyze` 輸出加入 `guided_hunt`。關閉時不產生任何規則命中。
+- `Show "Collection Complete" message when Local Collect finishes`（預設開啟）。
+
 ## 10. 常見問題排除
 
-### 10.1 MFT 分頁是空的
+### 10.1 MFT View 分頁是空的
 
 可能原因：
 
@@ -650,7 +681,7 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 建議：
 
 - 確認 `Auto Build Fact Store when case is loaded` 是否開啟
-- 使用 `Rebuild Selected Host Fact Store`
+- 使用 Advanced 選單的 `Rebuild Selected Host Fact Store (full)`
 - 在 Summary 檢查 freshness warning
 
 ### 10.4 Memory sidecar 顯示 complete，但找不到 dump
@@ -682,13 +713,7 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 
 ### 10.6 ShellBags 內容看不懂
 
-這是正常的。
-
-目前工具會收：
-
-- `Registry\ShellBags_<SID>.reg`
-
-但還原資料夾路徑與時間建議使用外部工具，例如 Eric Zimmerman 的 ShellBags Explorer。
+匯入時工具會把 `Registry\ShellBags_<SID>.reg` 解析成 `Registry\shellbags.csv`。請看 **Logs & Artifacts → ShellBags (parsed)** 分頁與 Timeline（ObservedTime、低信心，見 §4.6）。若要完整還原資料夾路徑與逐鍵時間，再對 `.reg` 匯出使用外部工具，例如 Eric Zimmerman 的 ShellBags Explorer。
 
 ## 11. 操作建議
 

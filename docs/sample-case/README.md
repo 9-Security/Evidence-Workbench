@@ -53,5 +53,6 @@ flag — the rules key on user-writable / non-standard locations, not on executi
 alone.
 
 > The self-test `GuidedHunt_demo_case_trips_expected_rules` loads this folder and
-> asserts exactly these rule IDs, so the committed sample stays honest as the
-> rules and normalizers evolve.
+> asserts that these rule IDs fire. It locates the folder by walking up from the
+> test EXE and skips silently when the folder is not found (for example, when the
+> review EXE runs from `%TEMP%`), so the standard regression does not always cover it.

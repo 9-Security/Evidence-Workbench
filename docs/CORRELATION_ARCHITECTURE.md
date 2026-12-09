@@ -7,7 +7,9 @@ time-window correlation 與 multi-hop Investigation Graph 均已實作。第 6 �
 規則格式只保留為歷史設計，不是現行執行路徑；目前可關閉的 Guided Hunt 是獨立 overlay，
 不改寫 Fact Store，也不輸出自動 verdict。
 
-**最後更新**: 2026-07-29
+**最後更新**: 2026-12-09
+
+**對齊版本**: v0.26.0
 
 ---
 
@@ -74,11 +76,14 @@ time-window correlation 與 multi-hop Investigation Graph 均已實作。第 6 �
 | **Time** | DateTime | 事件時間（盡量從原始欄位解析） |
 | **TimeKind** | string | `EventTime` / `MetadataTime` / `ObservedTime` / `UnknownTime` |
 | **TimeConfidence** | string | `High` / `Medium` / `Low` / `Unknown` |
-| **Source** | string | 來源識別：Process, MFT, EventLog, USN, Autorun, ScheduledTask, Prefetch, RecentFiles, JumpList, RegistryActivity, … |
+| **Source** | string | 來源識別：Process, MFT, `EventLog:<log>`（如 `EventLog:Security`）, USN, Autorun, ScheduledTask, Prefetch, JumpList, ShellBags, Amcache, SRUM…；`activity_timeline.csv` 的列沿用原列 Source（如 RunMRU、UserAssist、RecentDocs、RecentFiles） |
 | **Action** | string | 動作類型：Created, Modified, Executed, Accessed, Logon, Deleted, … |
 | **EntityRefs** | List\<EntityRef\> | 本筆事實涉及的實體（路徑、Hash、User、PID 等），用於跨來源串接 |
 | **Details** | string / JSON | 原始摘要或關鍵欄位，供顯示與 analyst/AI 消費 |
 | **RawRef** | string | 原始檔案 + 列/事件 ID，方便回溯 |
+| **SourceFile** | string | 產生此 fact 的來源檔 |
+| **CollectionStep / CollectionStatus / CollectionPrivilege** | string | 收集步驟、該步驟的 coverage 狀態與收集時權限 |
+| **ParseLevel / FallbackUsed / ParserNote** | string / bool / string | 解析深度、是否走 fallback 與 parser 說明 |
 
 ### 3.2 EntityRef（實體參考）
 
@@ -107,15 +112,17 @@ time-window correlation 與 multi-hop Investigation Graph 均已實作。第 6 �
 | 來源 | 原始產物 | 建議 Fact 產出 |
 |------|----------|----------------|
 | **Process** | process_list.csv | 每列 1 Fact：Source=Process, Action=Executed, Time=StartTime, EntityRefs=[Path, Hash(若有), User(若有)] |
-| **MFT** | mft_preview.csv | 每列可 1～4 Fact（Created/Modified/Accessed/MFTModified），EntityRefs=[Path, Size 可選] |
+| **MFT** | 已載入的 MFT entries（`MFT_Dump.bin` 或 `mft_preview.csv`，受 `MftMaxEntries` 限制） | 每筆 1 Fact：有 Created 時間時 Action=Created，否則 Modified；TimeKind=MetadataTime |
 | **EventLog** | `*.evtx` + `*_filtered.csv` | 每事件 1 Fact：Source=EventLog, Action=依 EventId / Provider 對應（如 ProcessCreated, LogonSucceeded, ServiceInstalled, ScheduledTaskCreated, DefenderEvent），EntityRefs 可含 `[User, Path, CommandLine, RemoteIP, ServiceName, TaskName, ThreatName, Computer]` |
 | **Autorun** | autoruns_registry.csv | 每列 1 Fact：Source=Autorun, Action=Persist, EntityRefs=[Path from Value, RegistryKey] |
-| **ScheduledTask** | scheduled_tasks.xml | 每 Task 1 Fact：Action=Scheduled, EntityRefs=[Command Path, User] |
-| **Prefetch** | Prefetch/*.pf 或清單 | 每檔 1 Fact：Source=Prefetch, Action=Executed, EntityRefs=[Path 從檔名推導] |
-| **RecentFiles** | recent_files.csv / filesystem_7days | 每列 1 Fact：Action=Accessed/Created/Modified, EntityRefs=[Path] |
-| **JumpList** | jump_lists.csv | 每列 1 Fact：Source=JumpList, Action=Open, EntityRefs=[Path] |
-| **USN** | usn_journal.csv | 每列 1 Fact：Source=USN, Action=依 Reason 正規化（Created/Deleted/Renamed/Modified…），EntityRefs=[Path 或 FileName, Reason] |
-| **Activity Timeline** | activity_timeline.csv | 已是扁平化；可當成「已合併的 Fact 流」或改由上面各來源直接產 Fact，不再重複 |
+| **ScheduledTask** | scheduled_tasks.xml | 每 Task 1 Fact：Action=Scheduled, EntityRefs=[TaskName, Command Path, User] |
+| **Prefetch** | Prefetch/*.pf（原始檔） | 每個 last-run 時間 1 Fact（最多 8 筆），無時間時 1 筆 `_norun` Fact：Source=Prefetch, Action=Executed, EntityRefs=[FileName, ReferencedFile] |
+| **RecentFiles** | — | 沒有獨立 normalizer：`recent_files.csv` 經 `activity_timeline.csv` 以 Source=RecentFiles 進入 Fact Store；`filesystem_7days.csv` 不正規化 |
+| **JumpList** | jump_lists.csv | 每列 1 Fact：Source=JumpList, Action=JumpListDestinationObserved, EntityRefs=[Path, User, AppId，及由 UNC/URL 衍生的 Workstation / ShareName / RemoteIP] |
+| **USN** | usn_journal.csv | 每列 1 Fact：Source=USN, Action=依 Reason 正規化（Created/Deleted/Renamed/Modified…），EntityRefs=[Path 或 FileName, UsnReason, FileReference] |
+| **Activity Timeline** | activity_timeline.csv | 每列 1 Fact，Source 沿用原列（RunMRU / UserAssist / RecentDocs / RecentFiles / JumpList / Prefetch 等），EntityRefs=[Path, User]；與 JumpList、Prefetch 專屬 normalizer 的 facts 並存（ParseLevel 為 synthesized） |
+
+上表只列代表性來源。`FactStore.BuildFromCase` 另註冊 Service、BamDam、BitsJob、WmiPersistence、Amcache、ShimCacheEntry、SrumNetwork、SrumApp、ShellBags、LogonSession、NetworkResource、ServerConnection、StoredCredential、KerberosTicketCache、MemoryAcquisition、MemoryAnalysis，以及 14 個 UAC normalizer（Account、AuditEvent、AuthEvent、BootSession、EvidenceIndex、FileHash、JournalFile、LoginEvent、NetworkConnection、Package、Persistence、ShellHistory、SystemLog、WebServerEvent 等）；完整清單以 `FactStore.cs` 為準。
 
 **重點**：同一「實體」（例如某個執行檔路徑）在 Process、MFT、Prefetch、EventLog 都會產出 Fact，並帶上 Path/Hash 等 EntityRef，之後就能用**實體索引**把這些 Fact 串在一起。
 

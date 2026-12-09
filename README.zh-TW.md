@@ -23,14 +23,14 @@
 - `9SEC_EvidW.exe -diff <基線> <目標> [out.json]` —— 透過正規化 facts 比較兩個資料夾或證據封裝 → `diff_v1` Added/Modified/Removed JSON。
 - `9SEC_EvidW.exe -correlate <out.json> <路徑A> <路徑B> [...]` —— 跨機 shared-entity + 時間關聯 → `correlation_v1` JSON。
 - `9SEC_EvidW.exe -graph <seedType> <seedValue> <maxDepth> <out.json> <路徑...>` —— 從 seed 實體多跳展開的調查圖 → `graph_v1` JSON。`maxDepth` 須為正整數，其他值會以 exit code `2` 拒絕。
-- `9SEC_EvidW.exe -version` —— 工具名稱 + 版本。
+- `9SEC_EvidW.exe -version` —— 工具名稱、版本與輸出 schema 版本。
 
 GUI 的 **Diff** 分頁會把目前選取的 target，與另一個已載入且 Fact Store ready 的 case 比較。
-結果可依類別、變更型態與來源篩選，並跳回對應 Facts 或 Timeline 驗證。Added/Removed 只表示
+按 **Compare** 後，結果可依類別、變更型態與來源篩選，並跳回對應 Facts 或 Timeline 驗證。Added/Removed 只表示
 某一側有觀察到，若兩案收集覆蓋率不同，不能據此證明存在或不存在。
 
 Folder 與 archive intake 會將證據根目錄維持唯讀。Canonical CSV、重建 Event Log CSV、
-ShellBags、Fact Store cache 與 CLI 預設報告都寫入獨立分析工作區；`analysis_workspace_v1.json`
+ShellBags、Fact Store cache 與 `-analyze` 預設報告（`ir_analysis.json`）都寫入獨立分析工作區（`-diff`／`-correlate`／`-graph` 預設寫到目前目錄的 `ir_*.json`）；`analysis_workspace_v1.json`
 保存每個衍生檔的 SHA-256、工具版本與來源 evidence digest。UAC 證據中預先存在的 9SEC
 canonical 同名檔仍會列入 raw evidence index，但不會取代本次 parser 重新產生的結果。
 分析師 workflow notes 則保存於目前使用者的 Local Application Data，不寫回證據根目錄。
@@ -41,6 +41,11 @@ SHA-256 完全相符時標示 `Reused`；只有 filtered Event Log CSV 變更時
 並只重跑受影響 normalizer；其他輸入變更、metadata 不相容或快取損毀時會回退 `Full`，
 原因會顯示於 Summary 與 CLI。快取不取代來源證據，且可能包含敏感的 normalized facts；
 Settings 亦提供 **Clear persistent Fact Store cache**。
+
+Archive intake 只在同磁碟 staging 目錄完整成功後才發布解壓結果。ZIP metadata 會先預掃；ZIP/TAR
+intake 會限制 entry 數、單檔大小、總展開量、壓縮比與可用空間。失敗、取消、截斷或超出限制的匯入
+會清除 staging，不留下半成品案卷。產生的 canonical CSV、重建 Event Log CSV、SQLite、workflow、
+manifest 與 CLI JSON 同樣先寫入同目錄暫存檔，writer 成功關閉後才原子發布。
 
 每份分析輸出都記錄**工具版本**與**逐檔 SHA-256 證據 manifest**（`evidence_digest`）；archive intake 另記錄 `source_evidence_sha256`。UAC 的帳號、套件清單、Apache/nginx Web 日誌、shell history、持久化設定、journal metadata／boot range、登入歷程（`last`／`lastb`／`lastlog`／`utmpdump`）、Linux auditd、Linux/macOS 系統文字日誌、process、bodyfile、auth 與 network 來源會進入 Fact Store，尚未支援解析的原始檔仍以 `indexed-raw` 顯示。Web-log intake 支援有界限的 plain/gzip Common/Combined access log 與 Apache/nginx 預設 error envelope；缺 offset 的 error time 保留 raw，client/proxy 欄位不視為可信身分。套件 intake 支援有界限的 dpkg、RPM、DNF/YUM、pacman、apk、Flatpak、Snap 與 macOS Homebrew command output；套件存在是狀態觀察，不代表惡意或近期安裝。一般系統日誌可有界限地解析 plain/gzip RFC 3164、RFC 5424 與 ISO timestamp；缺少年份或 offset 時只保留原始時間，不虛構 UTC。Audit records 依相同 `audit(epoch:serial)` 合併，不在缺少可靠 architecture mapping 時猜測 syscall 名稱；登入時間只有在來源提供可靠 numeric offset 時才會產生 UTC。
 

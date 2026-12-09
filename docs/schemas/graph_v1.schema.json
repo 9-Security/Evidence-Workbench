@@ -29,7 +29,7 @@
           "evidence_digest": { "type": "string" },
           "evidence_file_count": { "type": "integer" },
           "source_format": { "type": "string" },
-          "source_evidence_sha256": { "type": "string" },
+          "source_evidence_sha256": { "type": ["string", "null"] },
           "uac": { "type": ["object", "null"] }
         }
       }

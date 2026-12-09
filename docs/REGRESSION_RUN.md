@@ -34,21 +34,21 @@ From the repository root:
 run_review_regression.bat
 ```
 
-For the complete regression, formal build, and package gate, run:
-
-```cmd
-publish_release.bat
-```
-
-This creates the release ZIP and checksum locally. Add `-Publish` only when the assets should be
-uploaded to GitHub. `-SkipBuild` packages an existing formal EXE and intentionally skips regression.
-
 This will:
 
 1. build `%TEMP%\9SEC_EvidW_review.exe` with `INCLUDE_TESTS`
 2. run `%TEMP%\9SEC_EvidW_review.exe -test`
 3. delete the temporary review executable
 4. leave the detailed result file at `%TEMP%\9SEC_EvidW_TestResult.txt`
+
+For the complete regression, formal build, and package gate, run:
+
+```cmd
+publish_release.bat
+```
+
+This creates the release ZIP and checksum under `dist\`. Add `-Publish` only when the assets should be
+uploaded to GitHub. `-SkipBuild` packages an existing formal EXE and intentionally skips regression.
 
 ## Manual equivalent
 

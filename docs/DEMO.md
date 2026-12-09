@@ -7,8 +7,9 @@ This is a 5-minute tour of 9SEC Evidence Workbench's **offline analysis layer** 
 evidence, no live host, no admin rights, no collection step — just point the
 analyzer at a folder of already-collected artifacts and read the output.
 
-Everything below is **verified against the current build** — the numbers are what
-the tool actually prints, not illustrations.
+Everything below was **verified against the v0.26.0 build** — the numbers are what
+the tool actually prints, not illustrations. The Guided Hunt results in §2 need
+`GuidedHuntEnabled=1` (the default; **Advanced → Settings → Enable Guided Hunt Pack overlay**).
 
 ## 0. Get a binary
 

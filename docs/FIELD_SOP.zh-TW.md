@@ -41,12 +41,13 @@ acquisition / analysis 預設會略過，手動 Deep Scan 會被阻擋。
 
 收集或匯入完成後，先看 `Summary`，順序如下：
 
-1. `collection_coverage`
+1. `Collection Coverage`
 2. profile、輸出分類、確認狀態、限制與 profile 略過
-3. `load warnings`
-4. `parser notes`
-5. `memory acquisition / memory analysis`
-6. `fact store freshness`
+3. `Memory acquisition`／`Memory analysis handoff`
+4. `Fact Store Cache` freshness
+5. `Parser Notes`
+
+載入警告不在 Summary 中：請看案卷載入時跳出的 **Load Warnings** 對話框（HTML 報表與 `summary.json` 也會列出）。
 
 原則：
 
@@ -61,7 +62,7 @@ acquisition / analysis 預設會略過，手動 Deep Scan 會被阻擋。
 2. `Timeline Analysis`
 3. `Facts`
 4. `Event Logs`
-5. `Processes`
+5. `Basic Info → Processes`
 6. `Persistence`
 
 ## 5. 多機關聯最短路徑
@@ -88,7 +89,7 @@ acquisition / analysis 預設會略過，手動 Deep Scan 會被阻擋。
 
 ## 7. 何時重建分析資料
 
-遇到下列情況時，使用 `Rebuild Selected Host Event Logs / Fact Store`：
+遇到下列情況時，使用 **Advanced → Rebuild Selected Host Event Logs** 或 **Rebuild Selected Host Fact Store (full / changed artifacts only)**：
 
 - 匯入的是舊案卷
 - `fact_store.db` 顯示 stale
@@ -126,7 +127,7 @@ acquisition / analysis 預設會略過，手動 Deep Scan 會被阻擋。
 
 - 確認 Fact Store 已建立
 - 檢查是否 stale
-- 重建 Selected Host Fact Store
+- 重建 Selected Host Fact Store (full)
 
 ### Memory 顯示 complete 但沒 dump
 
