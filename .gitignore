@@ -31,5 +31,6 @@ config.ini
 
 # ---- IDE / OS cruft ----
 .vs/
+*.code-workspace
 *.user
 Thumbs.db
