@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+## [0.26.1] — 2026-12-09
+
+> 本版主題：**Settings 完整性與文件校準**。無相容性變更；新增的三個設定預設值與 v0.26.0 行為相同。
+
 ### Fixed
 - **Settings 完整性**：`CollectionZipCompression`、`EventLogMessageFormatBudgetSeconds`、`RecentFileScanMaxSeconds` 原本只能在 `config.ini` 修改，現在可在 **Advanced → Settings** 設定，並由 `ConfigManager` 提供預設值（`Fastest`／`90`／`120`，與既有行為相同）。主控台與 `filesystem_7days.csv` 截斷列的提示改指向 Settings。新增自測 `ConfigManager_collection_tuning_keys_have_defaults_and_normalize`。
 - **範例案卷自測**：`GuidedHunt_demo_case_trips_expected_rules` 改從目前目錄與 EXE 目錄向上尋找 `docs/sample-case`；review EXE 在 `%TEMP%` 執行時原本找不到範例而靜默通過，現在會實際執行，且在原始碼 checkout 中缺少範例時判定失敗。
