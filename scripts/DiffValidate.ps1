@@ -558,7 +558,9 @@ function Validate-Prefetch {
 # --- main ---
 Write-Host "9SEC Evidence Workbench - Phase 2.2 differential validation" -ForegroundColor White
 if (-not (Test-Path $ToolsDir)) {
-    Write-Host ("SKIP: EZ tools dir not found (" + $ToolsDir + "). Run scripts\Get-ZimmermanTools.ps1 or pass -ToolsDir.") -ForegroundColor Yellow
+    Write-Host ("SKIP: EZ tools dir not found (" + $ToolsDir + ").") -ForegroundColor Yellow
+    Write-Host "  Download Eric Zimmerman's Get-ZimmermanTools.ps1 (https://ericzimmerman.github.io, not part of this repo)"
+    Write-Host "  and run: .\Get-ZimmermanTools.ps1 -Dest tools\EZ   (.NET 9 builds land in tools\EZ\net9), or pass -ToolsDir."
     Write-Host "(Skipped, not failed - this gate is a no-op without the reference tools.)"
     exit 0
 }
