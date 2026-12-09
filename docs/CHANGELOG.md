@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Added
+- **UAC binary login databases**：`uac_login_events.csv` 現可解析 UAC 收集的 Linux glibc binary `wtmp` / `btmp` / `utmp`（little-endian、384-byte `struct utmp`）；採錨定路徑（`root`/`[root]` 下 `var/log`、`run`/`var/run` 的 canonical 檔名）、每種資料庫獨立 100k 列預算並以輪替檔由新到舊、檔內由尾到頭保留最新紀錄；僅在**目前** `wtmp`/`btmp` 或對應 binary 檔完整解析時才抑制 `last`/`lastb`/匹配的 `utmpdump`；時鐘異常紀錄保留 `epoch-utc-implausible`；不支援的壓縮輪替檔與格式不符檔仍為 `indexed-raw`。 輪替檔的日期後綴若不是真實日期或晚於分析當日（UTC）加一天的時區緩衝，排在最後；超過 16 個輪替檔時，警告會列出未讀的檔案；跳過紀錄或讀取失敗的檔案不算完整解析，不會抑制文字來源；文字來源只被同一收集包（同一外層資料夾）的二進位檔抑制；負的 `tv_sec` 保留為 `epoch-utc-implausible`。上限：每種二進位資料庫 100k 列、每種最多 16 個輪替檔、每檔最多讀 64 MiB，加上文字來源 100k 列，`uac_login_events.csv` 最多約 400k 列。
+
+### Fixed
+- **UAC login events**：`utmpdump` 與 binary utmp 的 `RUN_LVL` / `BOOT_TIME` 紀錄中，`ut_host` 是核心版本（例如 `6.1.0`），先前會被當成 `RemoteAddress`；現改寫入 `Details` 的 `kernel=`，只有 `LOGIN_PROCESS` / `USER_PROCESS` / `DEAD_PROCESS` 與 btmp 紀錄填入遠端欄位。
+
 ## [0.26.4] — 2026-12-09
 
 > 本版主題：**舊產品名稱清理**。輸出欄位與 schema 結構不變，無相容性變更。

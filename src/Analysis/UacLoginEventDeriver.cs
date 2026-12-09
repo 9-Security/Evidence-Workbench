@@ -11,14 +11,25 @@ using IR_Collect.Utils;
 namespace IR_Collect.Analysis
 {
     /// <summary>
-    /// Derives facts-only login records from UAC live-response text output.
+    /// Derives facts-only login records from UAC live-response text output and
+    /// collected binary Linux glibc utmp/wtmp/btmp databases.
     /// Local timestamps without a reliable numeric offset remain raw and do not
     /// receive an invented UTC value.
     /// </summary>
-    public static class UacLoginEventDeriver
+    public static partial class UacLoginEventDeriver
     {
         private const long MaxSourceBytes = 20L * 1024 * 1024;
+        private const long MaxBinarySourceBytes = 64L * 1024 * 1024;
+        private const int UtmpRecordSize = 384;
         private const int MaxRows = 100000;
+        private const int MaxBinaryRowsPerKind = 100000;
+        private const int MaxBinaryRotationFilesPerKind = 16;
+        private static readonly long MinPlausibleTvSec = ToUnixSeconds(new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+#if INCLUDE_TESTS
+        internal static long? TestMaxBinarySourceBytesOverride;
+        internal static int? TestMaxBinaryRowsPerKindOverride;
+        internal static int? TestMaxTextRowsOverride;
+#endif
         private static readonly Regex BracketFieldRegex = new Regex(@"\[(?<value>[^\]]*)\]",
             RegexOptions.CultureInvariant);
         private static readonly Regex LastDateRegex = new Regex(
@@ -55,22 +66,45 @@ namespace IR_Collect.Analysis
             var seen = new HashSet<string>(StringComparer.Ordinal);
             bool hitCap = false;
 
-            List<string> lastFull = candidates.Where(IsFullLastFile).ToList();
-            List<string> lastBasic = candidates.Where(IsBasicLastFile).ToList();
-            List<string> lastbFull = candidates.Where(IsFullLastbFile).ToList();
-            List<string> lastbBasic = candidates.Where(IsBasicLastbFile).ToList();
+            List<string> binaryWtmp = candidates.Where(f => IsBinaryLoginFile(sourceRoot, f, "wtmp")).ToList();
+            List<string> binaryBtmp = candidates.Where(f => IsBinaryLoginFile(sourceRoot, f, "btmp")).ToList();
+            List<string> binaryUtmp = candidates.Where(f => IsBinaryLoginFile(sourceRoot, f, "utmp")).ToList();
 
-            hitCap = ParseLastFiles(sourceRoot, lastFull.Count > 0 ? lastFull : lastBasic,
-                false, rows, seen, MaxRows);
+            var binaryOutcomes = new Dictionary<string, BinaryLoginParseOutcome>(StringComparer.OrdinalIgnoreCase);
+            ParseBinaryLoginKind(sourceRoot, "wtmp", binaryWtmp, rows, seen, warnings, binaryOutcomes);
+            ParseBinaryLoginKind(sourceRoot, "btmp", binaryBtmp, rows, seen, warnings, binaryOutcomes);
+            ParseBinaryLoginKind(sourceRoot, "utmp", binaryUtmp, rows, seen, warnings, binaryOutcomes);
+
+
+            // Text sources keep their own MaxRows budget on top of the binary rows,
+            // so a large binary database cannot starve them.
+            int textLimit = rows.Count + EffectiveMaxTextRows();
+
+            // A text file is skipped only when the current binary database of its
+            // own collection (same wrapper folder) was fully parsed.
+            Func<string, string, bool> keepText = (file, kind) =>
+                !ShouldSuppressTextForCurrentDb(binaryOutcomes, kind, TextSourceScope(sourceRoot, file));
+            List<string> lastFull = candidates.Where(IsFullLastFile).Where(f => keepText(f, "wtmp")).ToList();
+            List<string> lastBasic = candidates.Where(IsBasicLastFile).Where(f => keepText(f, "wtmp")).ToList();
+            List<string> lastbFull = candidates.Where(IsFullLastbFile).Where(f => keepText(f, "btmp")).ToList();
+            List<string> lastbBasic = candidates.Where(IsBasicLastbFile).Where(f => keepText(f, "btmp")).ToList();
+
             if (!hitCap)
+            {
+                hitCap = ParseLastFiles(sourceRoot, lastFull.Count > 0 ? lastFull : lastBasic,
+                    false, rows, seen, textLimit);
+            }
+            if (!hitCap)
+            {
                 hitCap = ParseLastFiles(sourceRoot, lastbFull.Count > 0 ? lastbFull : lastbBasic,
-                    true, rows, seen, MaxRows);
+                    true, rows, seen, textLimit);
+            }
 
             if (!hitCap)
             {
                 foreach (string file in candidates.Where(IsLastlogFile))
                 {
-                    if (ParseLastlogFile(sourceRoot, file, rows, seen, MaxRows))
+                    if (ParseLastlogFile(sourceRoot, file, rows, seen, textLimit))
                     {
                         hitCap = true;
                         break;
@@ -82,7 +116,13 @@ namespace IR_Collect.Analysis
             {
                 foreach (string file in candidates.Where(IsUtmpdumpFile))
                 {
-                    if (ParseUtmpdumpFile(sourceRoot, file, rows, seen, MaxRows))
+                    string dumpName = (Path.GetFileName(file) ?? "").ToLowerInvariant();
+                    string mappedSource;
+                    if (TryMapUtmpdumpNameToBinarySource(dumpName, out mappedSource) &&
+                        ShouldSuppressUtmpdumpForBinary(binaryOutcomes, mappedSource,
+                            TextSourceScope(sourceRoot, file)))
+                        continue;
+                    if (ParseUtmpdumpFile(sourceRoot, file, rows, seen, textLimit))
                     {
                         hitCap = true;
                         break;
@@ -132,6 +172,10 @@ namespace IR_Collect.Analysis
         public static bool IsSupportedSourceRelativePath(string relativePath)
         {
             string normalized = "/" + (relativePath ?? "").Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+            string binaryKind;
+            if (TryClassifyBinaryLoginPath(normalized, out binaryKind))
+                return true;
+
             if (normalized.IndexOf("/live_response/system/", StringComparison.Ordinal) < 0)
                 return false;
 
@@ -159,7 +203,17 @@ namespace IR_Collect.Analysis
                 long size;
                 try { size = new FileInfo(file).Length; }
                 catch { continue; }
-                if (size <= 0 || size > MaxSourceBytes)
+                if (size <= 0)
+                    continue;
+
+                string normalized = "/" + relative.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                string binaryKind;
+                if (TryClassifyBinaryLoginPath(normalized, out binaryKind))
+                {
+                    yield return file;
+                    continue;
+                }
+                if (size > MaxSourceBytes)
                     continue;
                 yield return file;
             }
@@ -358,20 +412,28 @@ namespace IR_Collect.Analysis
                     var row = new LoginEventRow();
                     row.Time = Field(fields, 7);
                     row.Action = action;
-                    row.User = Field(fields, 3);
-                    row.Terminal = Field(fields, 4);
+                    row.User = SanitizeUtmpUtf8String(Field(fields, 3));
+                    row.Terminal = SanitizeUtmpUtf8String(Field(fields, 4));
                     row.ProcessId = Field(fields, 1);
                     row.RecordId = Field(fields, 2);
                     row.SourceType = "utmpdump";
                     row.SourcePath = source;
                     row.LineNumber = lineNumber;
                     row.Details = "ut_type=" + recordType.ToString(CultureInfo.InvariantCulture);
-                    SetRemote(row, Field(fields, 5));
-                    string address = Field(fields, 6);
-                    if (!string.IsNullOrWhiteSpace(address) &&
-                        !string.Equals(address, "0.0.0.0", StringComparison.Ordinal) &&
-                        !string.Equals(address, "::", StringComparison.Ordinal))
-                        row.RemoteAddress = address;
+                    if (UtmpHostIsRemote(recordType))
+                    {
+                        SetRemote(row, SanitizeUtmpUtf8String(Field(fields, 5)));
+                        string address = Field(fields, 6);
+                        if (!string.IsNullOrWhiteSpace(address) &&
+                            !string.Equals(address, "0.0.0.0", StringComparison.Ordinal) &&
+                            !string.Equals(address, "::", StringComparison.Ordinal))
+                            row.RemoteAddress = address;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(Field(fields, 5)))
+                    {
+                        row.Details += ";kernel=" + SanitizeKernelDetailValue(
+                            SanitizeUtmpUtf8String(Field(fields, 5).Trim()));
+                    }
 
                     DateTimeOffset parsed;
                     if (TryParseOffsetTimestamp(row.Time, out parsed))
@@ -392,6 +454,14 @@ namespace IR_Collect.Analysis
                 }
             }
             return false;
+        }
+
+        // glibc stores the kernel version in ut_host for RUN_LVL and BOOT_TIME
+        // records (and nothing remote for the clock and INIT records), so only
+        // LOGIN_PROCESS, USER_PROCESS and DEAD_PROCESS carry a remote host.
+        private static bool UtmpHostIsRemote(int type)
+        {
+            return type == 6 || type == 7 || type == 8;
         }
 
         private static string MapUtmpAction(int type)
@@ -581,7 +651,23 @@ namespace IR_Collect.Analysis
                     return fileFull.Substring(rootFull.Length).Replace('\\', '/');
             }
             catch { }
+
+            string rootNorm = NormalizePathPrefix(root);
+            string fileNorm = NormalizePathPrefix(file);
+            if (!string.IsNullOrEmpty(rootNorm) && fileNorm.StartsWith(rootNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                string relative = fileNorm.Substring(rootNorm.Length).TrimStart('/', '\\');
+                return relative.Replace('\\', '/');
+            }
             return (file ?? "").Replace('\\', '/');
+        }
+
+        private static string NormalizePathPrefix(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return "";
+            return value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Replace('\\', '/');
         }
 
         private sealed class LoginEventRow
@@ -601,8 +687,9 @@ namespace IR_Collect.Analysis
             public string Duration = "";
             public string SourceType = "";
             public string SourcePath = "";
-            public int LineNumber;
+            public long LineNumber;
             public string Details = "";
         }
+
     }
 }

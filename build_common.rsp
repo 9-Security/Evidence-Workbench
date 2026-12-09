@@ -43,6 +43,7 @@ src\Analysis\BinaryPlistReader.cs
 src\Analysis\UacPersistenceDeriver.cs
 src\Analysis\UacJournalDeriver.cs
 src\Analysis\UacLoginEventDeriver.cs
+src\Analysis\UacLoginEventDeriver.Binary.cs
 src\Analysis\UacAuditEventDeriver.cs
 src\Analysis\UacSystemLogDeriver.cs
 src\Analysis\UacPackageDeriver.cs
