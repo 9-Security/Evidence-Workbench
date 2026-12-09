@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Release checksum sidecar**：`PackageRelease.ps1` 產生的 `.zip.sha256` 改用 LF 換行（`sha256sum` 格式），Linux／macOS 可直接 `sha256sum -c` 驗證；既有各版 Release 的 sidecar 已重新產生為相同格式（雜湊不變）。
+
 ## [0.26.1] — 2026-12-09
 
 > 本版主題：**Settings 完整性與文件校準**。無相容性變更；新增的三個設定預設值與 v0.26.0 行為相同。
