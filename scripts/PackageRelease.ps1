@@ -129,7 +129,8 @@ try {
 }
 $hash = ([System.BitConverter]::ToString($hashBytes)).Replace("-", "").ToLowerInvariant()
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText($checksumPath, "$hash  $zipName`r`n", $utf8NoBom)
+# LF line ending (sha256sum format) so `sha256sum -c` works on Linux/macOS as well as Windows.
+[System.IO.File]::WriteAllText($checksumPath, "$hash  $zipName`n", $utf8NoBom)
 Write-Host "[+] SHA-256: $hash"
 Write-Host "[+] OK: $checksumPath"
 
