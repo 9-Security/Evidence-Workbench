@@ -32,17 +32,17 @@
 
 ### 1.3 匯入案卷並檢視關鍵分頁
 
-- **GUI**：File → Import（或將 ZIP 拖入），選擇剛產生的 ZIP。
+- **GUI**：**File → Open Case...**、標題列 **Import Case(s)**，或將 ZIP 拖入視窗，選擇剛產生的 ZIP。
 - 確認主機出現在左側清單，點選該主機後檢查下列分頁是否可正常開啟、無當機或明顯錯誤：
   - **Summary**
     - `collection_coverage` 有顯示 `Overall` 與各步驟狀態。
     - 有 profile metadata 的案卷會顯示 Output target、Operator acknowledged risks、Restricted steps 與 Skipped by profile。
     - 若啟用 memory 功能，`Memory acquisition` / `Memory analysis handoff` 會同時顯示 `Coverage` 與 `Sidecar`，且文字不把外部 handoff 說成內建記憶體分析。
     - `Parser Notes` 區塊可見；若案卷內有 parser/fallback note，不只 HTML / JSON，可在 Summary 直接看到。
-  - **Processes**（或對應 CSV 分頁）
+  - **Basic Info → Processes**
   - **Event Logs**（任選一則 log 點開）
     - 若案卷含 `.evtx` 與 `*_filtered.csv`，確認 Summary 的 Event Logs coverage 沒有誤顯示 `complete`。
-  - **Recent Files**（或 **Browser Artifacts**）
+  - **Recent Files**（或 **BrowsingHistoryView**）
   - **Timeline Analysis**
     - `From / To` 可正常套用到分鐘，不會被悄悄擴大成整天。
     - 若從 Investigation Graph 使用 `Open Timeline`，確認 graph 提示列存在，且可用 `Show full timeline` 還原。

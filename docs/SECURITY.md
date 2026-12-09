@@ -23,17 +23,17 @@
 | **Archive path traversal** | ZIP/TAR/TAR.GZ/TGZ entry 會正規化為 Windows-safe 相對路徑並驗證仍落在 staging root；拒絕 absolute、`..` traversal 與越界目標。Symlink/hardlink metadata 只記錄於 entry mapping，不作為任意檔案系統連結展開。 |
 | **Archive 資源上限** | Intake 受 entry count、單檔大小、總展開量、壓縮比、可用空間與 staging publish 邊界限制；失敗、取消、截斷或超限不發布半成品案件。 |
 | **UAC hash parser 資源上限** | `hash_executables` / `hash_running_processes` 以串流逐行解析，限制 64 個來源檔、單檔 512 MiB、單行 65,536 字元與總計 250,000 列；非 MD5/SHA-1/SHA-256、演算法長度不符、畸形 envelope 或超限列不進 canonical，原始 evidence 仍保留且產生 warning。 |
-| **案卷路徑** | Folder/archive evidence root 維持唯讀；canonical、EventLog rebuild、ShellBags、Fact Store 與預設 CLI report 寫入獨立 analysis workspace。Artifacts 掃描與衍生輸出都以 full-path containment 檢查限制於各自 root。 |
+| **案卷路徑** | Folder/archive evidence root 維持唯讀；canonical、EventLog rebuild、ShellBags、Fact Store 與 `-analyze` 預設報告寫入獨立 analysis workspace（`-diff`／`-correlate`／`-graph` 預設寫到目前目錄）。Artifacts 掃描與衍生輸出都以 full-path containment 檢查限制於各自 root。 |
 | **原子輸出** | Canonical CSV、離線 EventLog CSV、SQLite、workflow、workspace manifest 與 CLI JSON 先寫同目錄 temporary file，writer 完整關閉後才發布。 |
-| **Evidence ID (CLI)** | `Program.Main` 的 `-c [EvidenceID]` 經 `Collector.NormalizeEvidenceId` → `SanitizeFileName`，會將 `Path.GetInvalidFileNameChars()` 替換為 `_`，避免目錄/檔名注入。 |
-| **CommandHelper** | `RegistryCollector` / `SystemCollector` / `UsnCollector` / `PersistenceCollector` 呼叫 `reg`、`netstat`、`fsutil`、`wmic`、`schtasks` 時，路徑與參數皆經 `EscapeArgForCmd` 處理，且參數來源為程式建構（outputDir、driveLetter、SID 等），非直接使用者輸入。 |
+| **Evidence ID (CLI)** | `Program.Main` 的 `-c [EvidenceID]` 經 `Collector.NormalizeEvidenceId` 處理：先以 `SanitizeFileName` 替換 `Path.GetInvalidFileNameChars()`，再截斷為 64 字元，並把英數字、`-`、`_` 以外的字元一律換成 `_`，避免目錄/檔名注入。 |
+| **CommandHelper** | 外部工具限 allow-list 並以 `%SystemRoot%\System32` 絕對路徑執行。`RegistryCollector` 以 `RunProcessDirect` 直接執行 `reg.exe`（不經 `cmd.exe`），SID 須符合 SID 格式；`UsnCollector` 先驗證磁碟代號為單一 A–Z 再組 `fsutil` 參數；`netstat`、`arp`、`ipconfig`、`systeminfo`、`cmdkey`、`klist`、`schtasks`、`wmic` 只使用固定字面參數。參數來源皆為程式建構，非直接使用者輸入。`EscapeArgForCmd` 目前只由自測使用。 |
 
 ### 2.2 已實作與殘留建議
 
 | 項目 | 狀態 | 說明 |
 |------|------|------|
 | **MFT 磁碟代號** | 已實作 | `MftDumper.NormalizeDriveLetter` 與 `RawDiskReader` 建構子強制驗證單一 A–Z，避免路徑遍歷。 |
-| **設定匯入路徑** | 風險低 | `path` 來自 GUI `OpenFileDialog`，讀取後僅寫回 defaultConfigPath，路徑本身未再寫入磁碟。 |
+| **設定匯入路徑** | 已實作 | `path` 來自 GUI `OpenFileDialog`；`ConfigManager.Import` 要求副檔名為 `.ini`，並以 `IsPathSafeForExport` 拒絕系統目錄下的檔案；讀取後僅寫回 defaultConfigPath。 |
 | **設定匯出路徑** | 已實作 | `ConfigManager.Export` 經 `IsPathSafeForExport` 拒絕寫入 SystemDirectory、Windows、ProgramFiles；回傳 `false` 並由 UI 提示。 |
 
 ---
@@ -44,7 +44,7 @@
 
 - **config.ini**：`AiApiKey` / `UploadApiKey` 以 DPAPI（`dpapi:` 前綴、`ProtectedData.CurrentUser`）儲存；另以 best-effort NTFS ACL 限制為目前使用者。舊版明文金鑰仍可讀取，下次在 Settings 明確儲存時才加密；啟動時刻意不自動遷移（工具可能在受調查主機上執行，DPAPI 會把金鑰綁定到該主機並改寫現場的 `config.ini`），改為記錄 log 並在 GUI 顯示提醒。`VirusTotalApiKey` 已自 Settings 移除（瀏覽器 VT 查詢仍僅用 hash，不儲存 VT API 金鑰）。
 - **日誌**：`Logger` 僅寫入 `message` 與 `ex.Message`，未發現直接記錄 API Key 或密碼的程式碼。
-- **SQLite**：`FactStorePersistence` 使用參數化查詢（`@id`、`@t`、`@src`、`@ek`、`@json`、`@ver`），**無 SQL 注入**。`ExecuteQuery` 中 `LIMIT` 使用 `Math.Max(1, Math.Min(maxRows, 50000))` 數值運算，未拼接字串。
+- **SQLite**：`FactStorePersistence` 使用參數化查詢（`@id`、`@t`、`@src`、`@ek`、`@json`、`@ver`），**無 SQL 注入**。瀏覽器歷史查詢（Chrome `urls`、Firefox `moz_places`）的 `LIMIT` 由呼叫端以 `Math.Max(1, Math.Min(maxRows, 50000))` 數值運算產生，只拼接整數。
 - **持久化 Fact Store build cache**：預設關閉；啟用後寫入 `%LOCALAPPDATA%\9SEC Evidence Workbench\FactStoreCache\`，可能包含帳號、路徑、命令列、網路端點等 normalized facts。寫入採原子發布並以 best effort 限制 ACL 為目前使用者；讀取限制為壓縮 1 GiB、解壓 4 GiB，損毀或不相容時不信任內容而回退 full rebuild。Settings 提供明確清除入口。此 cache 不是證據 source of truth。
 
 ### 3.2 建議
@@ -82,7 +82,7 @@
 
 ### 5.1 已緩解
 
-- **HTML 報告**：`BuildHtmlReport` 對 Hostname、CaseID、RuleFinding、CorrelationFinding、highlights、heur、groupScores 的 **Key** 等皆使用 `EscapeHtml`（`&`、`<`、`>`、`"` 跳脫）。Rule group scores 的 **Value** 為 `int`，無 XSS 風險。
+- **HTML 報告**：`BuildHtmlReport` 輸出的工具名稱、Hostname、CaseID、collection coverage（profile、輸出分類、受限／略過步驟、缺失 artifact）、memory sidecar 摘要與路徑、Fact Store freshness／build detail、parser notes、load warnings 與 Guided Hunt 命中的 severity／title 等字串皆經 `EscapeHtml`（`&`、`<`、`>`、`"` 跳脫）；計數欄位為整數。
 - **Entity Search**：`FactStore.GetByEntity(type, value)` 僅做 `value.Trim().ToLowerInvariant()` 後當作字典鍵查詢，**未將使用者輸入當作正則或指令**，無 ReDoS 或命令注入。
 
 ### 5.2 建議
@@ -129,7 +129,7 @@
 | 項目 | 說明 |
 |------|------|
 | **AI / 上傳 API** | **v0.22.0**：`AiEndpointAllowlist` 與 `UploadEndpointAllowlist`（**Advanced → Settings**）以 **http(s) 前綴**比對（scheme/host/port + path prefix）；**空清單預設阻擋**對應之出站 POST。ZIP **上傳**不對封包內容做 redaction，僅能允許或拒絕目的地。**AI Analyze** 對將送出之 Summary JSON 套用 `AiExportRedactionProfile`（`None`：不變；`Basic`：遮罩頂層 `host` / `case_id` 與 `collection_coverage` 內識別欄位；對 highlights / warnings / parser notes / fact 敘事與實體值 / analyst workflow 文字與 memory 側錄等多數自由文字套用 IP、Email、路徑類（含 UNC、磁碟路徑、常見 profile env token）遮罩；memory `CollectorUser` 含 `DOMAIN\user` 形式者改為 `[user_redacted]`；**Export Summary JSON** 檔案匯出不套用。`Strict`：移除敘事性樣本與多數欄位，保留彙總計數）。仍應保護 `config.ini` 與網路環境，allowlist 無法取代對受信任 endpoint 的實務控管。**Collection mode profile**：當 **Advanced → Settings** 選擇 `ForensicStrict` 時，**Local Collect** 完成後之 **ZIP 出站上傳**與 **AI Analyze** 會被工具**直接拒絕**（與 allowlist 是否已設定為獨立考量）；此 profile 另有輸出風險確認與高影響步驟限制，但**不**代表 zero-footprint 或完整低擾動鑑識方案。 |
-| **大檔與資源** | `CaseManager` 已對 Artifacts 掃描數設上限（如 200000）、MFT 筆數由 `MftMaxEntries` 限制；USN/Activity Timeline 等已有大檔不載入邏輯。有助於降低 DoS 與記憶體耗盡風險。 |
+| **大檔與資源** | Archive intake 限制最多 200,000 個 entry（另有單檔、總展開量、壓縮比與可用空間上限）；`CaseManager` 的目錄掃描本身不設數量上限。MFT 筆數由 `MftMaxEntries` 限制，CSV 讀取上限 100 MiB／500,000 列；USN/Activity Timeline 等已有大檔不載入邏輯。有助於降低 DoS 與記憶體耗盡風險。 |
 | **依賴** | 專案盡量使用原生 API 與少數依賴；SQLite 以反射動態載入，未提供 DLL 時僅略過寫入/讀取，不影響主流程。 |
 
 ---
@@ -137,6 +137,6 @@
 ## 9. 結論與後續
 
 - **高影響項目**（Zip Slip、路徑遍歷、SQL 注入、命令參數跳脫、HTML 跳脫）已在目前程式碼中處理或受限。
-- **v1.1 已實作**：VirusTotal hash 驗證、MFT 磁碟代號驗證、設定匯出系統目錄拒絕、規則引擎 Regex 逾時防 ReDoS；README 補充 config.ini 放置建議。
+- **v1.1 已實作**：VirusTotal hash 驗證、MFT 磁碟代號驗證、設定匯出系統目錄拒絕；README 補充 config.ini 放置建議。v1.1 的規則引擎（含 Regex 逾時防 ReDoS）已隨規則檔載入一併移除；目前使用 Regex 的 AI redaction 另設逾時。
 
 本報告為靜態程式碼檢視結果；若部署環境或使用情境有特殊需求（如高機密環境、合規要求），建議再進行滲透測試或專案型安全審計。

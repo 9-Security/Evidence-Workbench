@@ -13,16 +13,16 @@
 ## 一、基本系統與環境資訊 (Baseline)
 - [v] **主機名稱**: Hostname.
 - [v] **使用者帳號**: 目前登入 User.
-- [v] **作業系統版本**: OS Version, Build, Patch Level (WMI).
+- [v] **作業系統版本**: OS Version, Build, Patch Level（`systeminfo` → `system_info_full.txt`；另以 `Environment.OSVersion` 寫 `system_info.txt`）.
 - [v] **系統時間**: Timezone, Current Time.
 - [v] **開機時間**: Uptime.
-- [v] **硬體資訊**: CPU, RAM, Disk 總量/剩餘 (WMI).
-- [v] **網路介面設定**: IP, MAC, Gateway, DNS (WMI/NetworkInterface).
+- [!] **硬體資訊**: CPU、RAM 由 `systeminfo` 取得；目前不收集磁碟總量／剩餘空間.
+- [v] **網路介面設定**: IP, MAC, Gateway, DNS（`ipconfig /all` → `network_config.txt`）.
 
 ## 二、使用者與帳號活動 (User Activity)
-- [v] **本機/網域帳號清單**: Local Users & Groups.
+- [!] **本機/網域帳號清單**: Windows 收集端不列舉帳號與群組，只保留原始 `SAM` hive（`Registry\`）供離線分析；UAC（Linux/macOS）案卷另有 `uac_accounts.csv`.
 - [!] **最近登入紀錄**: 需解析 Event Log 4624/4625 (實作上只抓最近 N 筆).
-- [v] **特權帳號**: Administrators Group 成員.
+- [!] **特權帳號**: 不直接列舉 Administrators 群組成員；需由原始 `SAM` hive 離線分析.
 - [!] **RDP/SMB/VPN**: Event Log 仍是重要來源，但已另外補入 `logon_sessions.csv`、`network_resources.csv`、`server_connections.csv`、`stored_credentials.txt` (`cmdkey /list`) 與 `kerberos_tickets.txt` (`klist`) 等非 Event-Log 線索，可在弱日誌情境下保留部分身分與橫向移動可觀測性。
 - [v] **ShellBags (資料夾檢視/路徑跡證)**: 匯出 `Registry\ShellBags_<SID>.reg`（BagMRU/Bags）；平台另自動產生 `Registry\shellbags.csv`（第一階段路徑片段／MRU／parser notes；Fact Store／Timeline／UI）。完整細節還原仍可用 Eric Zimmerman ShellBags Explorer 等外部工具。
 - [!] **Jump List 目的地還原**: `.automaticDestinations-ms` 會經 bounded OLE-CFB FAT／DIFAT／miniFAT 與 regular/mini stream 重組後解析 MS-SHLLINK；非 CFB／損壞資料另走 bounded A-Z／UNC／HTTP(S)／known-folder fallback。結果寫入 `jump_lists.csv` 並串接 Fact Store／Timeline，`Details` 與 Fact provenance 會揭露 parser/fallback。每檔最多 4,096 個去重目的地；本機對 JLECmd 差異驗證 path recall 為 162/172（94.2%）。完整 shell-item／Target IDList 尚未涵蓋，raw `.automaticDestinations-ms` / `.customDestinations-ms` 必須保留供深度分析。
@@ -39,10 +39,12 @@
 
 ## 四、檔案系統 (File System)
 - [v] **MFT (Master File Table)**: 已實作 Raw Copy、run list、MACB／路徑／大小，並會追蹤 resident `$ATTRIBUTE_LIST` 的 `$FILE_NAME` extension record 回收 Win32 長檔名。Non-resident attribute list 仍需保留 raw MFT 並以 MFTECmd 等外部工具交叉驗證。
-- [v] **檔案雜湊**: 針對特定目錄 (如 Startup, Temp) 進行 Hash 计算.
+- [v] **檔案雜湊**: `file_integrity.csv` 涵蓋 15 個指定 System32 檔案、`hosts` 與使用者／All Users Startup 資料夾；`filesystem_7days.csv` 對最近 7 天新增／修改且小於 50MB 的檔案計算 SHA256.
 - [v] **MACB 時間**: 透過 MFT 解析取得.
 - [!] **已刪除檔案**: MFT 標記為 Deleted 的紀錄可讀取，但無法救援內容.
-- [v] **特殊目錄清單**: Startup, Temp, Downloads, Prefetch 資料夾列表.
+- [v] **特殊目錄清單**: `filesystem_7days.csv` 掃描 `C:\Users`（含 Downloads）、`%SystemRoot%\Temp` 與 `ProgramData` 最近 7 天的變更；Startup 列於 `file_integrity.csv`；`Prefetch\*.pf` 原始複製並由 `PrefetchNormalizer` 產生 `Executed` facts；`recent_files.csv` 與 `LnkFiles\` 涵蓋各使用者 Recent 與 Desktop.
+
+- [v] **Registry hives 與使用者活動**: `Registry\` 以 `reg save` 匯出 SYSTEM / SOFTWARE / SAM / SECURITY 與每位使用者的 `NTUSER_<SID>.dat`、`UsrClass_<SID>.dat`；UserAssist / RunMRU / RecentDocs 與 Jump Lists、Prefetch、Recent Files、Process 一併彙整為 `activity_timeline.csv`.
 
 ## 五、啟動與持久化機制 (Persistence)
 - [v] **Registry Run/RunOnce**: `HKCU`, `HKLM` Run keys.
@@ -50,7 +52,7 @@
 - [v] **Scheduled Tasks**: 計劃任務 (解析 XML 或 schtasks 輸出).
 - [v] **Startup Folder**: 資料夾檔案列表.
 - [!] **WMI Event Subscription**: 需 WMI 查詢 (較進階).
-- [!] **Driver/Kernel**: 驅動程式列表.
+- [!] **Driver/Kernel**: 目前不收集驅動程式列表；僅能由原始 `SYSTEM` hive 離線分析.
 
 ## 六、系統與安全事件紀錄 (Event Logs)
 - [v] **關鍵 Event Logs**: 預設同時匯出 Security, System, Application, PowerShell, TaskScheduler 等 log 的完整 `.evtx` 與分析用 filtered CSV；filtered CSV 另含 `Computer / UserId / TaskDisplayName / EventData` 結構化欄位。若匯入的是僅含 `.evtx` 的舊案卷，平台會離線重建對應 `*_filtered.csv`，避免 Facts / Timeline / Export 掉功能。
@@ -58,12 +60,12 @@
 
 ## 七、網路與通訊行為 (Network)
 - [v] **目前連線**: TCP/UDP Connection (IP:Port, PID).
-- [v] **ARP/Routing Table**.
+- [v] **ARP Table**: `arp -a` → `arp_table.txt`（不收集 routing table）.
 - [v] **DNS Cache**: `ipconfig /displaydns` 輸出.
 - [x] **歷史連線/HTTPS紀錄**: 除非有流量錄製設備，否則主機端難以回溯歷史封包，僅能看 Log.
 
 ## 八、瀏覽器與使用者行為 (Browser)
-- [v] **瀏覽器歷史/下載**: 複製 Chrome/Edge `History` SQLite 檔案 (需處理檔案鎖定問題).
+- [v] **瀏覽器歷史/下載**: 複製 Chrome、Edge、Brave、Opera、Opera GX 的 `History` 與 Firefox 的 `places.sqlite`，連同 `-wal` / `-shm` / `-journal` sidecar（需處理檔案鎖定問題）.
 - [!] **Cookie/Session**: 涉及隱私與加密 (DPAPI)，通常僅複製檔案不解密.
 
 ## 九、應用程式與第三方工具 (Applications)
@@ -71,7 +73,7 @@
 - [v] **最近安裝**: 依據 Timestamp 排序.
 
 ## 十、橫向移動與關聯證據 (Lateral Movement)
-- [v] **SMB Sessions**: `net session`, `net use` 輸出；平台另會正規化 `network_resources.csv` 與 `server_connections.csv` 進入 Fact Store / Timeline，供後續跨主機 pivot。
+- [v] **SMB Sessions**: WMI `Win32_ServerConnection`（`server_connections.csv`）與 `Win32_NetworkConnection`（`network_resources.csv`）；平台會正規化 `network_resources.csv` 與 `server_connections.csv` 進入 Fact Store / Timeline，供後續跨主機 pivot。
 - [v] **相同 Hash/IP 關聯**: 這是本專案 GUI 分析端的**核心功能** (Correlation Engine).
 - [v] **時間軸關聯**: 主頁手動觸發 process/autoruns/tasks/MFT/event logs 時間窗關聯.
 - [!] **Credential Dump 跡象**: 檢查 LSASS Process 是否有異常 Handle (難度高).
@@ -80,7 +82,7 @@
 - [v] **收集時間戳**.
 - [v] **工具版本號**.
 - [v] **雜湊驗證**: 打包 Zip 後計算 SHA256；ZIP 與 sidecar 以同目錄 temporary file 完成後發布，相同 Evidence ID 的既有 output/ZIP/SHA 不覆寫。
-- [v] **執行紀錄**: 執行過程的 Log text.
+- [v] **執行紀錄**: `collection_timing.txt`（各步驟耗時，含於 ZIP）；操作 log `logs/ir_collect.log` 位於 EXE 旁，不含於 ZIP.
 - [v] **收集覆蓋率報告**: `collection_coverage.json` 會記錄 major artifact groups 的 `complete / partial / failed / skipped / missing` 狀態、缺失項、`collector_user / collector_privilege_state / backup_privilege_status` runtime context，以及 `collection_mode_profile`、`operator_acknowledged_risks`、`restricted_steps`、`skipped_by_profile`、`output_target_class`，供 Summary / HTML / JSON 匯出使用。Event Logs 需逐 log 對上 `.evtx` 與 `*_filtered.csv` 才算 `complete`；若存在 `missing` 或 enabled step 因 profile 略過，overall 會降為 `partial`。`ForensicStrict` 預設略過已啟用的外部 memory acquisition / analysis handoff，阻擋 Deep Scan，並留下可稽核的 profile skip，而不是把略過誤記為成功收集。
 
 ## 十二、分析與事實層 (Analysis & Facts)

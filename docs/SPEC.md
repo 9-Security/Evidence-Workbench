@@ -91,21 +91,23 @@
 #### A. 系統與揮發性資訊 (System & Volatile)
 - **收集器**: `src\Collectors\SystemCollector.cs`
 - **產出檔案**:
-    - `system_info_basic.txt`: Hostname, OS Version.
+    - `system_info.txt`: Hostname, OS Version（由 `Collector.RunCollectionDetailed` 以 `Environment.MachineName` / `Environment.OSVersion` 寫出）。
     - `system_info_full.txt`: 完整 `systeminfo` 輸出。
-    - `process_list.csv`: 執行中程序列表 (PID, Name, Path, CommandLine, StartTime, SignatureStatus, Signer)。
+    - `process_list.csv`: 執行中程序列表（13 欄，見 §3.3）。
     - `network_connections.txt`: `netstat -ano` 輸出。
+    - `arp_table.txt`: `arp -a` 輸出。
+    - `network_config.txt`: `ipconfig /all` 輸出。
     - `dns_cache.txt`: `ipconfig /displaydns` 輸出。
     - `logon_sessions.csv`: 目前登入工作階段摘要 (User, Domain, SID, LogonType, AuthenticationPackage, StartTime)。
-    - `network_resources.csv`: 目前工作站已連線的網路資源 / mapped drives (`WNetOpenEnum`)。
-    - `server_connections.csv`: 本機作為伺服器端被連入的 share/session 概況 (`NetSessionEnum`)。
+    - `network_resources.csv`: 目前工作站已連線的網路資源 / mapped drives（WMI `Win32_NetworkConnection`）。
+    - `server_connections.csv`: 本機作為伺服器端被連入的 share/session 概況（WMI `Win32_ServerConnection`）。
     - `stored_credentials.txt`: `cmdkey /list` 原始輸出，首行附 `ObservedAtUtc`。
     - `kerberos_tickets.txt`: `klist` 原始輸出，首行附 `ObservedAtUtc`。
 
 #### B. 持久化機制 (Persistence)
 - **收集器**: `src\Collectors\PersistenceCollector.cs`
 - **產出檔案**:
-    - `autoruns_registry.csv`: 掃描 `HKLM/HKCU` 的 `Run`, `RunOnce` 以及 `Winlogon` 機碼。
+    - `autoruns_registry.csv`: 掃描 `HKEY_LOCAL_MACHINE` / `HKEY_CURRENT_USER` 的 `Run`, `RunOnce` 以及 `Winlogon` 機碼。
     - `services.csv`: 透過 WMIC 匯出服務清單 (Name, DisplayName, PathName, State, StartMode)。
     - `scheduled_tasks.xml`: 透過 `schtasks /query /xml` 匯出排程任務 (URI, Actions, Triggers, Principal)。
 
@@ -127,11 +129,12 @@
 #### E. 使用者與瀏覽器活動 (User & Browser)
 - **收集器**: `src\Collectors\UserActivityCollector.cs`, `src\Collectors\BrowserCollector.cs`
 - **機制**:
-    - **Recent Files**: 遞迴掃描 `%APPDATA%\Microsoft\Windows\Recent` 產出 `recent_files.csv` (含 LNK 檔案名稱與時間)。
-    - **Browser History**: 複製 Chrome, Edge, Firefox 的 `History` / `places.sqlite` 檔案至 `Browsers/` 目錄。
+    - **Recent Files**: 掃描每個使用者設定檔的 `Recent` 與 `Desktop` 產出 `recent_files.csv`（含檔名與時間），並把 `.lnk` 複製到 `LnkFiles\`。
+    - **Recent Mod (7d)**: 掃描 `C:\Users`、`%SystemRoot%\Temp`、`ProgramData` 最近 7 天新增／修改的檔案，產出 `filesystem_7days.csv`。
+    - **Browser History**: 複製 Chrome、Edge、Brave、Opera、Opera GX 的 `History` 與 Firefox 的 `places.sqlite`（含存在時的 `-wal` / `-shm` / `-journal` sidecar）至 `Browsers/` 目錄。
 
 #### F. 檔案系統跡證 (File System)
-- **收集器**: `src\MFT\MftDumper.cs`
+- **收集器**: `src\MFT\MftDumper.cs`（MFT）、`src\Collectors\UsnCollector.cs`（USN，獨立的 "USN Journal" 步驟）
 - **機制**:
     - 使用 `CreateFile` 開啟 **動態系統碟**（`Path.GetPathRoot(Environment.SystemDirectory)`，如 `\\.\C:`）物理磁碟或 `\\.\X:\$MFT` (需 Admin)。
     - 匯出為 `MFT_Dump.bin`。
@@ -146,7 +149,7 @@
 
 #### H. 記憶體採集編排 (Memory acquisition, external tool)
 - **收集器**: `src\Collectors\MemoryAcquisitionCollector.cs`（由 `Collector.RunCollectionDetailed` 於建立 `activity_timeline.csv` 之後、`collection_coverage.json` 之前呼叫）
-- **設定**: `config.ini` / **Advanced → Settings** — `MemoryAcquireEnabled`, `MemoryAcquireToolPath`, `MemoryAcquireArgsPreset`（`custom` \| `quoted_output` \| `winpmem_o`）, `MemoryAcquireToolArgs`（`custom` 時為完整模板；**非** `custom` 時為接在 preset 核心引數後的額外 CLI 片段，仍支援 `{OutputPath}` / `{OutputDir}` 展開）、`MemoryAcquireOutputName`, `MemoryAcquireTimeoutSec`, `MemoryAcquireRequiresAdmin`（僅記錄於 sidecar）, `MemoryAcquireSkipIfNotElevated`, `MemoryAcquireValidationMode`（`exists_only` / `minimum_size`）, `MemoryAcquireMinFileBytes`
+- **設定**: `config.ini` / **Advanced → Settings** — `MemoryAcquireEnabled`, `MemoryAcquireToolPath`, `MemoryAcquireArgsPreset`（`custom` \| `quoted_output` \| `winpmem_o` \| `winpmem_raw`）, `MemoryAcquireToolArgs`（`custom` 時為完整模板；**非** `custom` 時為接在 preset 核心引數後的額外 CLI 片段，仍支援 `{OutputPath}` / `{OutputDir}` 展開）、`MemoryAcquireOutputName`, `MemoryAcquireTimeoutSec`, `MemoryAcquireRequiresAdmin`（僅記錄於 sidecar）, `MemoryAcquireSkipIfNotElevated`, `MemoryAcquireValidationMode`（`exists_only` / `min_size`）, `MemoryAcquireMinFileBytes`
 - **產出**: 根目錄 `memory_acquisition.json`；可選 `Memory\` 下由外部工具寫入之 `.raw` / `.dmp`
 - **執行模型**: 重新導向之 stdout/stderr 於子行程存續期間以背景執行緒並行讀取至串流結束，避免管線緩衝區塞滿造成假性阻塞／逾時；側錄仍以尾段摘要寫入 sidecar。
 - **Coverage / 稽核**: `collection_coverage.json` 之 Memory 步驟若偵測 sidecar 狀態為 `complete` 但預期 dump 路徑上檔案不存在，覆寫為 `failed` 並加註 `[Coverage]` 說明；寫入 `memory_acquisition.json` 前亦會做一次磁碟 reconcile（Detail 可含 `[Reconciled]`），避免 sidecar 與磁碟不一致。Summary / HTML / `summary.json` / `full_log_v3` 共用同一段 `CoverageVsSidecarGuidance` 解釋 `[Coverage]` 與 `[Reconciled]`。
@@ -154,13 +157,13 @@
 
 #### I. 記憶體分析交接 (Memory analysis handoff, external tool)
 - **收集器**: `src\Collectors\MemoryAnalysisCollector.cs`（於 `MemoryAcquisitionCollector` 之後、`collection_coverage.json` 之前呼叫）
-- **設定**: `config.ini` / **Advanced → Settings** — `MemoryAnalyzeEnabled`, `MemoryAnalyzeToolPath`, `MemoryAnalyzeArgsPreset`（`dual_quoted` \| `custom`）, `MemoryAnalyzeToolArgs`（`{InputPath}`、`{InputDir}`、`{OutputDir}`、`{CaseDir}`）、`MemoryAnalyzeOutputDirName`, `MemoryAnalyzeTimeoutSec`, `MemoryAnalyzeValidationMode`（`directory_has_files` / `required_patterns`）, `MemoryAnalyzeRequiredPatterns`
+- **設定**: `config.ini` / **Advanced → Settings** — `MemoryAnalyzeEnabled`, `MemoryAnalyzeToolPath`, `MemoryAnalyzeArgsPreset`（`dual_quoted` \| `custom` \| `input_output_flags` \| `volatility3_output_dir`）, `MemoryAnalyzeToolArgs`（`{InputPath}`、`{InputDir}`、`{OutputDir}`、`{CaseDir}`）、`MemoryAnalyzeOutputDirName`, `MemoryAnalyzeTimeoutSec`, `MemoryAnalyzeValidationMode`（`directory_has_files` / `required_patterns`）, `MemoryAnalyzeRequiredPatterns`
 - **產出**: 根目錄 `memory_analysis.json`；可選 `MemoryAnalysis\` 下由外部工具寫入之 text/CSV/JSON sidecars
 - **語意**: 僅記錄 dump handoff 的執行狀態、輸出目錄與輸出檔 accounting；不在程式內解析記憶體映像、不把外部分析結果包裝成內建 verdict
 - **輸出目錄安全**: `MemoryAnalyzeOutputDirName` 必須解析為案卷下專用子目錄；拒絕 case root、input dump 所在目錄與既有保留證物目錄，避免 handoff 清理步驟誤刪證物
 - **Coverage / 稽核**: 若 sidecar 聲稱 `complete` / `partial` 但分析輸出目錄或預期輸出檔不存在，`collection_coverage.json` 會降級或補註 `[Coverage]`；寫入 `memory_analysis.json` 前若 sidecar 已列 output accounting 但磁碟上無對應檔案，會降級為 `failed` 並加註 `[Reconciled]`（同上，與 `[Coverage]` 一併於共用 analyst 說明中定義）。
 - **ForensicStrict**: `ForensicStrictSkipMemoryHandoff=1` 時不啟動外部分析器；若 handoff 已啟用，寫出 `skipped` sidecar，將步驟列入 profile skip 並使 overall coverage 為 `partial`。
-- **範圍**: 不內建實體記憶體讀取、不解析映像、不整合 Volatility/Rekall；亦不在 Fact Store 產出「記憶體事實」。
+- **範圍**: 不內建實體記憶體讀取、不解析映像、不整合 Volatility/Rekall；Fact Store 只有 `MemoryAcquisitionNormalizer` / `MemoryAnalysisNormalizer` 由 sidecar 產出的編排 facts（`Source=MemoryAcquisition` / `MemoryAnalysis`），不產出由記憶體映像內容推導的事實。
 
 #### J. 打包機制 (Packer)
 - **收集器**: `src\Collector.cs` (PackDir 方法)
@@ -188,7 +191,7 @@
 
 | 檔案名稱 (File Name) | 格式 (Format) | 欄位/內容說明 (Content/Columns) | 來源工具/API |
 | :--- | :--- | :--- | :--- |
-| **system_info_basic.txt** | Text (UTF-8) | Hostname, OS Version | `Environment` Class |
+| **system_info.txt** | Text (UTF-8) | Hostname, OS Version | `Environment` Class |
 | **system_info_full.txt** | Text (Raw) | 完整系統資訊 (Hotfix, Network Cards, Hyper-V...) | `systeminfo.exe` |
 | **process_list.csv** | CSV | `PID`, `Name`, `Path`, `CommandLine`, `StartTime`, `User`, `SHA256`, `SignatureStatus`, `Signer`, `PPID`, `SessionId`, `ThreadCount`, `WorkingSetSize` | `Process` API + WMI (Win32_Process: CommandLine, ParentProcessId, SessionId, ThreadCount, WorkingSetSize, GetOwner) |
 
@@ -213,11 +216,11 @@
 | **network_config.txt** | Text (Raw) | 完整網路介面設定 (IP, MAC, DHCP, DNS Server) | `ipconfig /all` |
 | **dns_cache.txt** | Text (Raw) | Record Name, Record Type, Time To Live, Data Length, Section, A Record | `ipconfig /displaydns` |
 | **logon_sessions.csv** | CSV | `ObservedAtUtc`, `StartTime`, `LogonId`, `User`, `Domain`, `Sid`, `LogonType`, `LogonTypeName`, `AuthenticationPackage`, `LogonProcessName` | LSA/WMI-based logon session enumeration |
-| **network_resources.csv** | CSV | `ObservedAtUtc`, `LocalName`, `RemoteName`, `UserName`, `ConnectionState`, `ConnectionType`, `DisplayType`, `ProviderName`, `Persistent`, `Status`, `Comment` | `WNetOpenEnum` / `WNetEnumResource` |
-| **server_connections.csv** | CSV | `ObservedAtUtc`, `ComputerName`, `UserName`, `ShareName`, `ActiveTimeSec`, `IdleTimeSec`, `ConnectionId`, `NumberOfFiles`, `NumberOfUsers` | `NetSessionEnum` |
+| **network_resources.csv** | CSV | `ObservedAtUtc`, `LocalName`, `RemoteName`, `UserName`, `ConnectionState`, `ConnectionType`, `DisplayType`, `ProviderName`, `Persistent`, `Status`, `Comment` | WMI `Win32_NetworkConnection` |
+| **server_connections.csv** | CSV | `ObservedAtUtc`, `ComputerName`, `UserName`, `ShareName`, `ActiveTimeSec`, `IdleTimeSec`, `ConnectionId`, `NumberOfFiles`, `NumberOfUsers` | WMI `Win32_ServerConnection` |
 | **stored_credentials.txt** | Text (Raw) | `ObservedAtUtc` header + `cmdkey /list` credential target / type / user blocks | `cmdkey /list` |
 | **kerberos_tickets.txt** | Text (Raw) | `ObservedAtUtc` header + `klist` client / server / ticket flags / start-end-renew / KDC blocks | `klist` |
-| **autoruns_registry.csv** | CSV | `Hive` (HKLM/HKCU), `Path` (Key Path), `Name` (Entry), `Value` (Data) | `Microsoft.Win32.Registry` |
+| **autoruns_registry.csv** | CSV | `Hive` (`HKEY_LOCAL_MACHINE` / `HKEY_CURRENT_USER`), `Path` (Key Path), `Name` (Entry), `Value` (Data) | `Microsoft.Win32.Registry` |
 | **bam_dam.csv** | CSV | `Source`, `User`, `RegistryPath`, `ValueName`, `Path`, `LastExecutionTime`, `DataLength`, `Details` | Registry (`bam` / `dam` State\UserSettings) |
 | **bits_jobs.csv** | CSV | `DisplayName`, `OwnerAccount`, `JobState`, `Priority`, `CreationTime`, `ModificationTime`, `TransferType`, `RemoteName`, `LocalName`, `Description` | PowerShell `Get-BitsTransfer -AllUsers` |
 | **wmi_persistence.csv** | CSV | `Class`, `Name`, `Filter`, `Consumer`, `Query`, `Path`, `Details` | WMI `root\subscription` |
@@ -228,7 +231,7 @@
 | **srum_network_usage.csv** | CSV | `Timestamp`, `AppId`, `Path`, `User`, `RemoteIP`, `Interface`, `BytesSent`, `BytesReceived`, `ParserNote` | SRUM exporter（核心 network usage table + IdMap） |
 | **srum_app_usage.csv** | CSV | `Timestamp`, `AppId`, `Path`, `User`, `ForegroundCycleTime`, `BackgroundCycleTime`, `ParserNote` | SRUM exporter（核心 app usage table + IdMap） |
 | **services.csv** | CSV | `Node`, `DisplayName`, `Name`, `PathName`, `StartMode`, `State` | `wmic service get ...` |
-| **installed_software.csv** | CSV | `DisplayName`, `DisplayVersion`, `Publisher`, `InstallDate`, `UninstallString` | Registry Uninstall Keys |
+| **installed_software.csv** | CSV | `DisplayName`, `DisplayVersion`, `Publisher`, `InstallDate`, `UninstallString`, `SourceKey` | Registry Uninstall Keys |
 | **scheduled_tasks.xml** | XML | `URI` (Path), `Actions`, `Triggers`, `Principal` (RunAs), `Settings` (Enabled) | `schtasks /query /xml` |
 | **EventLogs/*.evtx** | EVTX (Binary) | 完整匯出時產出 | `wevtutil epl` |
 | **EventLogs/*_filtered.csv** | CSV (UTF-8) | TimeCreated, EventId, LevelDisplayName, ProviderName, Computer, UserId, TaskDisplayName, Message, EventData（預設與 EVTX 同步輸出；供 Timeline / Fact Store / Highlights / AI 匯出使用） | `EventLogReader` + config.ini |
@@ -244,10 +247,11 @@
 | **usn_journal.csv** | CSV | USN Journal (`fsutil usn readjournal` raw output；供 USN 分頁、Fact Store、Timeline 使用) | `fsutil usn readjournal` |
 | **recent_files.csv** | CSV | `FileName`, `Extension`, `LastModified`, `Created`, `Directory` | File Scan (Recursive) |
 | **filesystem_7days.csv** | CSV | `Path`, `Size`, `Created`, `Modified`, `Extension`, `SHA256` | 最近 7 天新增/修改檔案掃描（&lt;50MB 計算 Hash） |
-| **file_integrity.csv** | CSV | `FileName`, `Path`, `SHA256`, `SignatureStatus`, `Signer`, `Status` | `SHA256` Hash of System32 binaries |
+| **file_integrity.csv** | CSV | `FileName`, `Path`, `SHA256`, `SignatureStatus`, `Signer`, `Status` | 15 個指定 System32 檔案（cmd、powershell、lsass、ntdll 等）、`hosts`，以及使用者與 All Users Startup 資料夾的 SHA256 與簽章 |
 | **activity_timeline.csv** | CSV | `Time`, `Source`, `Action`, `Path`, `User`, `Details` | Unified Activity Timeline (Registry/JumpLists/Prefetch/Recent/Process) |
 | **jump_lists.csv** | CSV | `Time`, `Source`, `AppId`, `Path`, `User`, `Details` | `.automaticDestinations-ms` 以 bounded OLE-CFB reader 重組 FAT／DIFAT／miniFAT、directory 與 regular/mini streams，再解析 MS-SHLLINK LocalBasePath；非 CFB、損壞串流及 path-like A-Z／UNC／HTTP(S)／known-folder 目的地使用 bounded fallback。`Details` 記錄 `Parser`／`Fallback`／`ParserNote`，每檔最多 4,096 個去重目的地；fallback 狀態傳入 Fact provenance。目前本機對 JLECmd path recall 162/172（94.2%），完整 shell-item／Target IDList 尚未涵蓋。**另**經 `JumpListNormalizer` 入 Fact Store／Entity search／`full_log_v3`（facts-only）；**Unified Timeline** 經 `activity_timeline.csv` 之 JumpList 列呈現，不重複 merge 本檔 |
-| **JumpLists/*.automaticDestinations-ms** | Binary | Jump List files (raw copy) | File Copy |
+| **JumpLists/*.automaticDestinations-ms**、**JumpLists/*.customDestinations-ms** | Binary | Jump List files (raw copy) | File Copy |
+| **collection_timing.txt** | Text (UTF-8) | 各收集步驟耗時（打包前寫入，含於 ZIP） | Collector |
 | **collection_coverage.json** | JSON | 收集覆蓋率報告；含 `collection_mode_profile`（本次收集作用中之 **Standard / TriageFast / ForensicStrict**；舊案卷可缺）、`operator_acknowledged_risks`、`restricted_steps`、`skipped_by_profile`、`output_target_class`（`system_disk / removable / network / unknown`）、`overall_status`、各 major artifact group 的 `complete / partial / failed / skipped / missing` 狀態（Memory 步驟另可反映略過或未產出 sidecar）、`completed_steps` / `partial_steps` / `failed_steps` / **`skipped_steps`** / **`missing_steps`**、present/missing artifacts、detail，以及 `collector_user / collector_privilege_state / backup_privilege_status` runtime context。若有 `missing_steps` 或 `skipped_by_profile`，overall 亦降為 `partial`；Event Logs 只有在每個 `.evtx` 都有對應 `*_filtered.csv` 時才會是 `complete` | Collector |
 | **memory_acquisition.json** | JSON | 外部記憶體採集編排 sidecar（`schema=memory_acquisition_v2`）：`status`（complete/partial/failed/skipped 等）、工具路徑與參數、`args_preset`、輸出相對路徑、起迄 UTC、逾時設定、exit code、stdout/stderr 尾段、輸出檔大小與 SHA256、`validation_mode / validation_status / validation_detail`、`diagnostic_category / diagnostic_detail`、collector 是否管理員、設定旗標。不含映像解析 | `MemoryAcquisitionCollector` |
 | **memory_analysis.json** | JSON | 外部記憶體分析 handoff sidecar（`schema=memory_analysis_v2`）：`status`、工具路徑與參數、`args_preset`、輸入 dump 相對路徑、分析輸出目錄、輸出檔清單/數量/總大小、起迄 UTC、逾時設定、exit code、stdout/stderr 尾段、`validation_mode / validation_status / validation_detail`、`required_output_patterns / matched_output_patterns / missing_output_patterns`、`diagnostic_category / diagnostic_detail`、collector 是否管理員。不含 dump verdict | `MemoryAnalysisCollector` |
@@ -256,11 +260,13 @@
 | **summary.json** | JSON | Summary/Counts/EventHighlights/FactSamples（facts-only manual export）；另含 `export_schema`、`analysis_mode`、`collection_mode_profile`（與 `collection_coverage.collection_mode_profile` 對齊；無 coverage 時可為空字串）、`parser_notes`、`collection_coverage`、`memory_acquisition`、`memory_analysis`、`fact_store_freshness_status/detail`、`fact_store_build_mode/generated_at/detail/inputs`、`analyst_workflow`、Fact source/entity type 統計，fact sample 可帶 `SourceFile` / `CollectionStep` / `CollectionStatus` / `CollectionPrivilege` / `ParseLevel` / `FallbackUsed` / `RawRef` / `ParserNote`。`parser_notes` 為跨來源 dedicated 摘要，不依賴 fact sample 排序；缺失 artifact counts 以 `0` 表示，缺失語意由 `collection_coverage` 承載 | GUI Export |
 | **full_log_facts.json** | JSON | Full LOG facts-only envelope；含 `export_schema=full_log_v3`、`analysis_mode`、`host_count`、`fact_count`、`fact_source_counts`、`entity_type_counts`、`load_warnings`、`parser_notes`、`hosts[]` 摘要與 `facts[]` 完整明細（host 摘要可帶 `source_format` / `source_evidence_sha256` / `evidence_digest` / `uac` / `collection_mode_profile` / `collection_coverage_status` / `operator_acknowledged_risks` / `restricted_steps` / `skipped_by_profile` / `output_target_class` / `memory_acquisition` / `memory_analysis` / `fact_store_freshness_status` / `fact_store_freshness_detail` / `fact_store_build_mode/generated_at/detail/inputs` / `analyst_workflow`；每筆 fact 可帶 `SourceFile` / `CollectionStep` / `CollectionStatus` / `CollectionPrivilege` / `ParseLevel` / `FallbackUsed` / `RawRef` / `ParserNote`） | Dashboard Export |
 | **ir_diff.json**（或指定路徑） | JSON | Case Diff facts-only envelope；含 `diff_schema=diff_v1`、tool/version、baseline/target references（含 collection coverage / Fact Store freshness）、變更計數、50,000 筆上限與截斷旗標，以及 Added / Modified / Removed changes。每筆 change 保留 category、entity key、來源、信心、雙側計數、雙側 fact references（含 collection/parse provenance）與 coverage caveat | GUI Diff Export / CLI `-diff` |
-| **\<case>.zip.analyst.json / analyst_workflow.json** | JSON | 分析師 sidecar；保存 bookmark / priority / tags / hypothesis / notes，避免修改原始證據 ZIP | Summary Workflow Editor |
+| **%LOCALAPPDATA%\\9SEC Evidence Workbench\\Workflows\\\<digest>.analyst.json** | JSON | 分析師 sidecar；保存 bookmark / priority / tags / hypothesis / notes，以證據 SHA256／digest 為鍵存於證據之外。舊版 `<case>.zip.analyst.json` / `analyst_workflow.json` 僅作唯讀 fallback | Summary Workflow Editor |
 | **<evidence>.zip.sha256** | Text | ZIP SHA256（Hex, uppercase） | Internal SHA256 |
 | **Prefetch/*.pf** | Binary | Windows Prefetch Files (Execution History, Run Count, Last Run) | File Copy |
 | **LnkFiles/*.lnk** | Binary | Shortcut Files from Recent & Desktop (File Access History) | File Copy |
-| **Browsers/*_History** | SQLite | 瀏覽器歷史紀錄 Database (Chrome/Edge/Firefox/Opera/Brave) | File Copy |
+| **Browsers/*_History** | SQLite | Chromium 系瀏覽器歷史紀錄（Chrome / Edge / Brave / Opera / Opera GX） | File Copy |
+| **Browsers/Firefox_\<user>_\<profile>_places.sqlite** | SQLite | Firefox 歷史紀錄 | File Copy |
+| **Browsers/*-wal / *-shm / *-journal** | Binary | 上述 SQLite 的 sidecar（存在時一併複製） | File Copy |
 
 ---
 
@@ -274,13 +280,13 @@
 
 ### 4.2 GUI (Graphical User Interface)
 - **主視窗 (MainForm)**: 1300x850 (加大), 固定式雙欄設計。
-- **功能表列 (Menu Strip)**: 位於視窗頂端，提供 `File` (Open Case, Clear all hosts, Exit), `Advanced` (Settings、Rebuild Selected Host Event Logs、Rebuild Selected Host Fact Store (full)、Rebuild Selected Host Fact Store (changed artifacts only) 等), `Help` (About)。**Settings** 管理 `AiApiEndpoint`、AI / Upload **分離**之 endpoint allowlist（`AiEndpointAllowlist`、`UploadEndpointAllowlist`；空清單阻擋對應出站 POST）、**AI Analyze** 專用之 `AiExportRedactionProfile`（`None` / `Basic` / `Strict`）、`FactStoreAutoBuild`、`FactStoreWriteSqlite`、預設關閉的 `FactStoreIncrementalCache` 與 cache 清除按鈕、`GuidedHuntEnabled`、`PostCollectDelaySeconds`、`ShowCollectionCompleteMessage`，以及 `RequireRemovableMediaConfirmation`、`WarnOnSystemDiskOutput`、`ForensicStrictSkipMemoryHandoff`、`ForensicStrictSkipDeepScan`、`ForensicStrictRequireSecondConfirmation` 五項可見的 profile safeguard。
+- **功能表列 (Menu Strip)**: 位於視窗頂端，提供 `File` (Open Case, Open Folder (triage), Clear all hosts, Exit), `Advanced` (Settings、Rebuild Selected Host Event Logs、Rebuild Selected Host Fact Store (full)、Rebuild Selected Host Fact Store (changed artifacts only) 等), `Help` (About)。**Settings** 管理 `AiApiEndpoint`、AI / Upload **分離**之 endpoint allowlist（`AiEndpointAllowlist`、`UploadEndpointAllowlist`；空清單阻擋對應出站 POST）、**AI Analyze** 專用之 `AiExportRedactionProfile`（`None` / `Basic` / `Strict`）、`FactStoreAutoBuild`、`FactStoreWriteSqlite`、預設關閉的 `FactStoreIncrementalCache` 與 cache 清除按鈕、`GuidedHuntEnabled`、`PostCollectDelaySeconds`、`ShowCollectionCompleteMessage`，以及 `RequireRemovableMediaConfirmation`、`WarnOnSystemDiskOutput`、`ForensicStrictSkipMemoryHandoff`、`ForensicStrictSkipDeepScan`、`ForensicStrictRequireSecondConfirmation` 五項可見的 profile safeguard。
 - **標題列 (Header)**: 深色風格，包含 "☰" 側邊欄切換按鈕與 Application Title。
 - **左側欄 (Sidebar)**（含 Local Collect、Import Case(s) 等）:
-    - **Global Dashboard**: 獨立於列表上方，點擊顯示全域匯總；載入案卷時**預設自動建置 Fact Store**（Settings 可關閉）。含 **Correlation**（單一按鈕，下拉選單：**Find Common Artifacts** 跨主機共有、**Find Shared Entities** 跨主機實體 Pivot、**Back To Last Shared Pivot** 返回上一個共享實體清單、**Find Related Entities** 實體關聯、**Build Investigation Graph** 跨主機圖譜表、**Find Time-Window Entity Correlation** 跨主機＋同實體＋同時段、**Find Timeline Correlation** 跨主機＋同時段；`Find Shared Entities` 會沿用目前的 Entity type / filter 做跨主機彙整，且可雙擊結果列下鑽到 host-level facts，再雙擊某筆 fact 跳到對應 host 的 focused Facts tab）。Dashboard 另提供 `Source / Confidence / Host / From / To / Window` 篩選列，供共享實體、實體關聯、graph 與 time-window correlation 共用。`Build Investigation Graph` 旁新增 workspace 控制（`Expand From Selected Edge`、`Back`、`Forward`、`Reset To Original Seed`、`Pin Edge`、`Open Facts`、`Open Timeline`）與 trail/pinned 摘要，支援 multi-step graph exploration；`Open Timeline` 會帶入 edge 的 entity、trail 與分鐘級時間窗，並以 structured entity match 優先。**Entity search**（類型：Path/FileName/Hash/User/RegistryKey/Provider/EventId/RemoteIP/RemoteName/ServiceName/TaskName/ThreatName/CommandLine/Computer/BitsJob/WmiFilter/WmiConsumer/Query/AppId/Interface/Publisher/ProductName/ProgramName/ProgramId）、Export full LOG JSON（匯出 `full_log_v3` facts-only envelope；移除所有主機資料（非僅 Fact Store）為 **File → Clear all hosts**；已移除「Build Fact Store (all hosts)」按鈕）。
+    - **Global Dashboard**: 獨立於列表上方，點擊顯示全域匯總；載入案卷時**預設自動建置 Fact Store**（Settings 可關閉）。含 **Correlation**（單一按鈕，下拉選單：**Find Common Artifacts** 跨主機共有、**Find Shared Entities** 跨主機實體 Pivot、**Back To Last Shared Pivot** 返回上一個共享實體清單、**Find Related Entities** 實體關聯、**Build Investigation Graph** 跨主機圖譜表、**Find Time-Window Entity Correlation** 跨主機＋同實體＋同時段、**Find Timeline Correlation** 跨主機＋同時段；`Find Shared Entities` 會沿用目前的 Entity type / filter 做跨主機彙整，且可雙擊結果列下鑽到 host-level facts，再雙擊某筆 fact 跳到對應 host 的 focused Facts tab）。Dashboard 另提供 `Source / Confidence / Host / From / To / Window` 篩選列，供共享實體、實體關聯、graph 與 time-window correlation 共用。`Build Investigation Graph` 旁新增 workspace 控制（`Expand From Selected Edge`、`Back`、`Forward`、`Reset To Original Seed`、`Pin Edge`、`Open Facts`、`Open Timeline`）與 trail/pinned 摘要，支援 multi-step graph exploration；`Open Timeline` 會帶入 edge 的 entity、trail 與分鐘級時間窗，並以 structured entity match 優先。**Entity search**（類型下拉約 70 種，涵蓋 Path/FileName/Hash/User/Sid/RegistryKey/EventId/RemoteIP/ShareName/Workstation/ServiceName/TaskName/CommandLine/AppId/ProgramId 與 UAC 類型等；完整清單以 `MainForm.cs` 的 entity type 下拉為準）、Export full LOG JSON（匯出 `full_log_v3` facts-only envelope；移除所有主機資料（非僅 Fact Store）為 **File → Clear all hosts**；已移除「Build Fact Store (all hosts)」按鈕）。
     - **Hosts List**: 可收合/調整寬度，顯示載入的案件/主機列表。
 - **右側欄 (Dynamic Host Tabs)**: 根據該 Host 擁有的 Artifacts 動態顯示，細分為：
-    - **0. Summary**: 案件摘要（統計、事件重點、Load warnings、觀察事實摘要、collection coverage、fact_store freshness、parser notes）；coverage 顯示輸出分類、操作員確認、受限步驟與 profile 略過項目。Memory 區塊同時顯示 `Coverage` 與 `Sidecar`，避免把 sidecar `complete` 誤解成平台已完成記憶體分析；含 **Analyst Workflow** sidecar 編輯區（bookmark / priority / tags / hypothesis / notes，不修改原始 ZIP）；**Export Summary JSON**、**AI Analyze**、**Export HTML Report**。
+    - **0. Summary**: 案件摘要（artifact 計數、Collection Coverage、Memory、Fact Store Cache／freshness、Analyst Workflow、Guided Hunt、Event Log Highlights、Parser Notes、觀察事實摘要）；Load warnings 不在 Summary 內，改於載入時以對話框顯示，並寫入 HTML 報表與 `summary.json`；coverage 顯示輸出分類、操作員確認、受限步驟與 profile 略過項目。Memory 區塊同時顯示 `Coverage` 與 `Sidecar`，避免把 sidecar `complete` 誤解成平台已完成記憶體分析；含 **Analyst Workflow** sidecar 編輯區（bookmark / priority / tags / hypothesis / notes，不修改原始 ZIP）；**Export Summary JSON**、**AI Analyze**、**Export HTML Report**。
     - **0. Timeline Analysis (全方位時間軸分析)**: **Virtual Grid** 整合 Process、MFT、EventLog（*_filtered.csv，含結構化欄位）、USN、BAM/DAM、BITS、Amcache、ShimCache Entries、SRUM Network/App、Activity（activity_timeline.csv：Registry/**JumpList（列來自已併入之 jump list，Source=JumpList；不重複讀 jump_lists.csv）**/Prefetch/Recent 等）；含 **Time Type / Confidence**、**Source 與時間區間篩選**、**Export CSV/JSON**；依時間倒序。若由 Investigation Graph 開啟，會先用 structured entity 聚焦，再在缺乏 entity ref 時退回文字比對。
     - **1. Basic Info (基礎資訊)**:
         - `System Info`: **Grid Visualization** (解析 Key:Value)。
@@ -289,6 +295,7 @@
             - **IP Config**: TreeView 結構化顯示 Adapter 與屬性。
             - **Connections**: 表格顯示 Netstat (Proto, Local, Foreign, State, PID)。
             - **ARP / DNS**: 表格顯示相關紀錄。
+        - `Logon Sessions` / `Network Resources` / `Server Connections`: 表格檢視 `logon_sessions.csv`、`network_resources.csv`、`server_connections.csv`。
         - `Stored Credentials`: 文字檢視 `stored_credentials.txt`。
         - `Kerberos Tickets`: 文字檢視 `kerberos_tickets.txt`。
     - **2. Persistence (持久化機制)**:
@@ -298,11 +305,15 @@
         - `BITS Jobs`: 表格檢視 `bits_jobs.csv`。
         - `WMI Persistence`: 表格檢視 `wmi_persistence.csv`。
         - `Software`: 表格檢視 `installed_software.csv`。
-        - `Scheduled Tasks`: 表格檢視 `scheduled_tasks.xml`。
+        - `Scheduled Tasks (XML)`: 檢視 `scheduled_tasks.xml`。
     - **3. Logs & Artifacts (日誌與跡證)**:
         - `Event Logs`: 檢視 `.evtx` 或篩選後 CSV；各 log 分頁支援 **View: Description | Parsed fields | Raw XML** 切換事件詳情。
-        - `MFT Explorer`: **Virtual Grid** 檢視完整 MFT 紀錄 (路徑/大小篩選；Record, Path, Size, MACB)。
-        - `Browser Artifacts`: 檢視瀏覽器歷史紀錄檔案列表。
+        - `MFT View`: **Virtual Grid** 檢視完整 MFT 紀錄 (路徑/大小篩選；Record, Path, Size, MACB)。
+        - `USN Journal`: 表格檢視 `usn_journal.csv`。
+        - `ShellBags (parsed)`: 表格檢視 `Registry\shellbags.csv`。
+        - `Registry exports`: 列出 `Registry\` 內匯出檔。
+        - `UAC *`: UAC 案卷的衍生 CSV 分頁（Auth / Shell History / Journal Files / Boot Sessions / Login / Audit / System Log / Web Server / Evidence Index 等），以及 `Analysis Workspace Manifest`、`Archive Entry Map`。
+        - `BrowsingHistoryView`（獨立分頁）: 檢視瀏覽器歷史紀錄檔案列表。
         - `ShimCache`: 表格檢視 `shimcache.csv`。
         - `ShimCache Entries`: 表格檢視 `shimcache_entries.csv`（entry-level reconstruction）。
         - `Amcache Programs / Files`: 表格檢視 `amcache_programs.csv` 與 `amcache_files.csv`。
@@ -310,13 +321,14 @@
         - `Execution Artifacts (Raw)`: 檢視 `ExecutionArtifacts\` 內的 raw `Amcache.hve` / `SRUDB.dat` 等檔案。
         - `Memory (Raw dump)` / `Memory acquisition (meta)` / `Memory analysis output` / `Memory analysis (meta)`: 若有收集或 handoff，分別列出 `Memory\` 內映像檔、根目錄 `memory_acquisition.json`、`MemoryAnalysis\` 下外部工具輸出與 `memory_analysis.json` 文字內容（僅編排與稽核 metadata）。
         - `Facts`: 顯示由 Fact Store 正規化後的觀察事實（Time / Time Type / Confidence / Source / Action / Entities / Details / Artifact / Provenance / RawRef），不在 UI 內直接下內建結論。
-        - `Diff`: 以目前 host 為 target，選擇另一個已載入且 Fact Store ready 的 case 為 baseline；依 Process / Persistence / File / Identity / Network / Fact 與 Added / Modified / Removed 篩選，支援 source filter、分頁、`Export JSON`、雙擊/Open Facts、Open Timeline。Added/Modified 導向 target，Removed 導向 baseline；所有跳轉使用 change 內實際 fact reference/provenance。
+        - `Diff`: 以目前 host 為 target，選擇另一個已載入且 Fact Store ready 的 case 為 baseline；按 `Compare` 執行比較後，依 All / Process / Persistence / File / Identity / Network / Fact 與 All / Added / Modified / Removed 篩選，支援 source filter、分頁、`Export JSON`、雙擊/Open Facts、Open Timeline。Added/Modified 導向 target，Removed 導向 baseline；所有跳轉使用 change 內實際 fact reference/provenance。
     - **4. File Activity (檔案活動)**:
         - `Recent Files`: 表格檢視 `recent_files.csv`。
         - `Recent Mod (7d)`: 表格檢視 `filesystem_7days.csv`（7 天內新增/修改檔案，含 SHA256）。
         - `Jump Lists`: 表格檢視 `jump_lists.csv`。
-        - `Lnk Files`: 檢視已收集的快捷方式檔案列表 (Dump)。
-        - `Prefetch`: 檢視已收集的 Prefetch 檔案列表 (Dump)。
+        - `Jump Lists (Raw)`: 檢視 `JumpLists\` 原始檔列表。
+        - `Lnk Files (Dump)`: 檢視已收集的快捷方式檔案列表。
+        - `Prefetch (Dump)`: 檢視已收集的 Prefetch 檔案列表。
     - **5. Integrity Check (完整性檢查)**:
         - `File Check`:
             - **Baseline**: 顯示收集時的 System32/Hosts/Startup 檔案 Hash。

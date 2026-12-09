@@ -41,12 +41,13 @@ After collection you should see:
 
 After collect or import, open **Summary** in this order:
 
-1. `collection_coverage`
+1. `Collection Coverage`
 2. profile, output target, acknowledgement, restrictions, and profile skips
-3. `load warnings`
-4. `parser notes`
-5. `memory acquisition` / `memory analysis`
-6. `fact store freshness`
+3. `Memory acquisition` / `Memory analysis handoff`
+4. `Fact Store Cache` freshness
+5. `Parser Notes`
+
+Load warnings are not in Summary: read the **Load Warnings** dialog shown when the case loads (they are also in the HTML report and `summary.json`).
 
 Rules of thumb:
 
@@ -61,7 +62,7 @@ Rules of thumb:
 2. `Timeline Analysis`
 3. `Facts`
 4. `Event Logs`
-5. `Processes`
+5. `Basic Info → Processes`
 6. `Persistence`
 
 ## 5. Multi-host shortest path
@@ -88,7 +89,7 @@ Suggestions:
 
 ## 7. When to rebuild analytics
 
-Use `Rebuild Selected Host Event Logs / Fact Store` when:
+Use **Advanced → Rebuild Selected Host Event Logs** or **Rebuild Selected Host Fact Store (full / changed artifacts only)** when:
 
 - Importing an older bundle
 - `fact_store.db` shows stale
@@ -126,7 +127,7 @@ Use `Rebuild Selected Host Event Logs / Fact Store` when:
 
 - Confirm Fact Store was built
 - Check for stale state
-- Rebuild Selected Host Fact Store
+- Rebuild Selected Host Fact Store (full)
 
 ### Memory shows complete but no dump
 

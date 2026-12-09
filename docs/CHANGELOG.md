@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **文件校準**：README（雙語）、docs/README、SPEC、ARTIFACTS、CORRELATION_ARCHITECTURE、SECURITY、雙語使用手冊與 FIELD_SOP、SMOKE_RUN、REGRESSION_RUN、DEMO 對齊 v0.26.0 程式行為：Diff 需先按 **Compare**、Summary 實際區塊順序（Load warnings 改為載入對話框）、Correlation 選單完整項目、GUI 分頁實際名稱、CLI 預設輸出位置與完整 exit code、記憶體 preset／驗證模式值、analyst workflow 存放位置、`system_info.txt`、WMI 網路來源、瀏覽器範圍、`collection_timing.txt`、normalizer 實際行為與 ShellBags 已內建解析；`summary_v3`／`correlation_v1`／`graph_v1` JSON Schema 補上程式實際輸出的欄位與型別（Key/Value 計數陣列、可為 null 的 `source_evidence_sha256`）。`CURSOR_ENGINEERING_PLAN` 的本機絕對路徑改為相對連結。未變更程式行為。
+
 ## [0.26.0] — 2026-12-04
 
 > 本版主題：**安全強化**。含設定相容性變更，升級前請先看下方 **Changed** 的第一點。

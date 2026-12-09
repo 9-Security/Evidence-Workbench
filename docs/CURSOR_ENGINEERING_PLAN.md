@@ -80,9 +80,9 @@
    - `src/Analysis/Correlation/Normalizers/SrumNetworkNormalizer.cs`
    - `src/Analysis/Correlation/Normalizers/SrumAppNormalizer.cs`
 4. 接進：
-   - [FactStore.cs](/D:/cursor/IR_script/IR_Collect/src/Analysis/Correlation/FactStore.cs)
-   - [MainFormTimeline.cs](/D:/cursor/IR_script/IR_Collect/src/MainFormTimeline.cs)
-   - [MainForm.cs](/D:/cursor/IR_script/IR_Collect/src/MainForm.cs)
+   - [FactStore.cs](../src/Analysis/Correlation/FactStore.cs)
+   - [MainFormTimeline.cs](../src/MainFormTimeline.cs)
+   - [MainForm.cs](../src/MainForm.cs)
 
 ### 建議 facts
 
@@ -129,12 +129,12 @@
 ### 主要工作
 
 1. 擴充分析層：
-   - [InvestigationGraph.cs](/D:/cursor/IR_script/IR_Collect/src/Analysis/Correlation/InvestigationGraph.cs)
-   - [SharedEntityPivot.cs](/D:/cursor/IR_script/IR_Collect/src/Analysis/Correlation/SharedEntityPivot.cs)
+   - [InvestigationGraph.cs](../src/Analysis/Correlation/InvestigationGraph.cs)
+   - [SharedEntityPivot.cs](../src/Analysis/Correlation/SharedEntityPivot.cs)
    - 新增 `src/Analysis/Correlation/InvestigationWorkspaceState.cs`
 2. 擴充 UI：
-   - [MainFormAnalysis.cs](/D:/cursor/IR_script/IR_Collect/src/MainFormAnalysis.cs)
-   - [MainForm.cs](/D:/cursor/IR_script/IR_Collect/src/MainForm.cs)
+   - [MainFormAnalysis.cs](../src/MainFormAnalysis.cs)
+   - [MainForm.cs](../src/MainForm.cs)
 3. 新功能：
    - `Expand From Selected Edge`
    - `Pin Seed`
@@ -178,10 +178,10 @@
 ### 主要工作
 
 1. 擴充：
-   - [AnalystWorkflow.cs](/D:/cursor/IR_script/IR_Collect/src/Analysis/AnalystWorkflow.cs)
-   - [MainForm.cs](/D:/cursor/IR_script/IR_Collect/src/MainForm.cs)
-   - [SummaryExport.cs](/D:/cursor/IR_script/IR_Collect/src/Analysis/SummaryExport.cs)
-   - [FactStorePersistence.cs](/D:/cursor/IR_script/IR_Collect/src/Analysis/Correlation/FactStorePersistence.cs)
+   - [AnalystWorkflow.cs](../src/Analysis/AnalystWorkflow.cs)
+   - [MainForm.cs](../src/MainForm.cs)
+   - [SummaryExport.cs](../src/Analysis/SummaryExport.cs)
+   - [FactStorePersistence.cs](../src/Analysis/Correlation/FactStorePersistence.cs)
 2. 新欄位：
    - Fact bookmarks
    - Fact tags
@@ -214,7 +214,7 @@
 
 ### 主要工作
 
-1. 擴充 [EventLogNormalizer.cs](/D:/cursor/IR_script/IR_Collect/src/Analysis/Correlation/Normalizers/EventLogNormalizer.cs)
+1. 擴充 [EventLogNormalizer.cs](../src/Analysis/Correlation/Normalizers/EventLogNormalizer.cs)
 2. 優先事件：
    - `4624 / 4625 / 4634 / 4647 / 4648 / 4672 / 4768 / 4769 / 4776 / 4778 / 4779`
    - `5140 / 5142 / 5143 / 5144 / 5145`
@@ -260,13 +260,13 @@
 
 ### 主要工作
 
-1. 在 [MainForm.cs](/D:/cursor/IR_script/IR_Collect/src/MainForm.cs) 的 Facts / Summary / HTML 報表中，清楚顯示：
+1. 在 [MainForm.cs](../src/MainForm.cs) 的 Facts / Summary / HTML 報表中，清楚顯示：
    - 來源 artifact
    - parse level
    - fallback
    - collection privilege
    - collection status
-2. 擴充 [FactProvenanceHelper.cs](/D:/cursor/IR_script/IR_Collect/src/Analysis/Correlation/FactProvenanceHelper.cs)
+2. 擴充 [FactProvenanceHelper.cs](../src/Analysis/Correlation/FactProvenanceHelper.cs)
 3. 在 `summary.json` 與 `full_log_v3` 增加：
    - provenance distribution
    - fallback counts
@@ -299,7 +299,7 @@
    - output mode
    - enable / disable
 2. Collector 整合：
-   - [Collector.cs](/D:/cursor/IR_script/IR_Collect/src/Collector.cs)
+   - [Collector.cs](../src/Collector.cs)
    - 新增 `src/Collectors/MemoryCollector.cs`
 3. coverage 與報表同步。
 
@@ -341,10 +341,10 @@
 2. 新 artifact 可被匯入。
 3. Facts / Timeline / Entity search / Summary / HTML / JSON 行為一致。
 4. docs 同步：
-   - [README.md](/D:/cursor/IR_script/IR_Collect/README.md)
-   - [docs/README.md](/D:/cursor/IR_script/IR_Collect/docs/README.md)
-   - [docs/ARTIFACTS.md](/D:/cursor/IR_script/IR_Collect/docs/ARTIFACTS.md)
-   - [docs/SPEC.md](/D:/cursor/IR_script/IR_Collect/docs/SPEC.md)
+   - [README.md](../README.md)
+   - [docs/README.md](README.md)
+   - [docs/ARTIFACTS.md](ARTIFACTS.md)
+   - [docs/SPEC.md](SPEC.md)
 
 ## 7. Cursor 執行方式
 

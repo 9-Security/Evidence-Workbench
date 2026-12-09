@@ -64,7 +64,7 @@ Recommendations:
 
 1. Run `9SEC_EvidW.exe`
 2. Accept UAC; prefer **Run as administrator**
-3. On the Dashboard click `Local Collect`
+3. Click `Local Collect` in the header bar
 4. Enter an `Evidence ID`
 5. Wait for collection to finish
 6. The tool auto-loads the new ZIP
@@ -124,6 +124,8 @@ Use to:
 - Import an extracted case folder
 - Import multiple hosts for cross-host review
 
+Entry points: the header **Import Case(s)** button, **File → Open Case...** (Ctrl+O), **File → Open Folder (triage)...** (Ctrl+Shift+O) for a folder of already-collected artifacts, or drag-and-drop onto the window.
+
 After import (defaults):
 
 - Case extracted to a temp area
@@ -138,14 +140,17 @@ they support IOC and cross-host pivots but do not prove execution or maliciousne
 
 ### 4.4 Dashboard highlights
 
-Common actions:
+Cross-host actions are in the menu opened by the **Correlation** icon button:
 
+- `Find Common Artifacts`
 - `Find Shared Entities`
+- `Back To Last Shared Pivot`
 - `Find Related Entities`
 - `Build Investigation Graph`
 - `Find Time-Window Entity Correlation`
-- `Back To Last Shared Pivot`
-- `Export full LOG JSON`
+- `Find Timeline Correlation`
+
+The menu labels carry a short Chinese suffix (for example `Find Shared Entities（跨主機實體）`). `Export full LOG JSON` is a separate icon button; hover it to see the tooltip.
 
 Import every host you need **before** running cross-host workflows from the Dashboard.
 
@@ -153,13 +158,15 @@ Import every host you need **before** running cross-host workflows from the Dash
 
 Review **Summary** first for each host, in order:
 
-1. `collection_coverage`
-2. `load warnings`
-3. `parser notes`
-4. `event highlights`
-5. `memory acquisition` / `memory analysis`
-6. `fact store freshness`
-7. `analyst workflow`
+1. Artifact counts and `Collection Coverage`
+2. `Memory acquisition` / `Memory analysis handoff`
+3. `Fact Store Cache` and freshness
+4. `Analyst Workflow`
+5. `Guided Hunt` (when enabled in Settings)
+6. `Event Log Highlights`
+7. `Parser Notes`
+
+Load warnings are not a Summary section: they appear in a **Load Warnings** dialog when the case loads, and in the HTML report and `summary.json`.
 
 You can:
 
@@ -211,10 +218,11 @@ Each fact may include:
 Load at least two cases and wait until both Fact Stores are ready. On the target host's **Diff** tab:
 
 1. Select the other case as **Baseline**
-2. Select `All`, `Process`, `Persistence`, `File`, `Identity`, `Network`, or `Fact`
-3. Filter by `Added`, `Modified`, `Removed`, and optional source text
-4. Double-click a row or use `Open Facts`; use `Open Timeline` to check timing
-5. Use `Export JSON` to write a `diff_v1` report
+2. Click **Compare**; `Export JSON`, `Open Facts`, and `Open Timeline` stay disabled until a comparison has run
+3. Select `All`, `Process`, `Persistence`, `File`, `Identity`, `Network`, or `Fact`
+4. Filter by `All`, `Added`, `Modified`, `Removed`, and optional source text (filters re-filter the current result; they do not re-run the comparison)
+5. Double-click a row or use `Open Facts`; use `Open Timeline` to check timing
+6. Use `Export JSON` to write a `diff_v1` report
 
 `Added` and `Modified` navigate to the target case. `Removed` navigates to the baseline case. Each
 change retains fact references and provenance from both sides where available.
@@ -300,6 +308,22 @@ This removes **all** loaded data, not just “analysis cache.”
 `--help`. `-analyze -` reads the evidence path from stdin. `-graph` accepts only a positive
 integer `maxDepth`; any other value is a usage error (exit code `2`).
 
+If `out.json` is omitted, `-analyze` writes `ir_analysis.json` into the case's separate analysis workspace; `-diff`, `-correlate`, and `-graph` write `ir_diff.json`, `ir_correlation.json`, and `ir_graph.json` in the current directory.
+
+Exit codes:
+
+| Command | Code | Meaning |
+|---|---|---|
+| `-c` | `0` | Collection finished without errors or coverage gaps |
+| `-c` | `1` | Internal error (no result) |
+| `-c` | `2` | One or more collection steps reported errors |
+| `-c` | `3` | Cancelled at the ForensicStrict confirmation, before output is created |
+| `-c` | `4` | Finished, but coverage has gaps |
+| `-analyze` / `-diff` / `-correlate` / `-graph` | `0` | Report written |
+| `-analyze` / `-diff` / `-correlate` / `-graph` | `2` | Usage error; for `-correlate` / `-graph`, also fewer loadable inputs than required |
+| `-analyze` / `-diff` / `-correlate` / `-graph` | `1` | Evidence could not be loaded (`-analyze`, `-diff`) or the report could not be written |
+| unknown argument | `1` | Usage is printed by `--help` |
+
 ### 5.2 Typical uses
 
 - Quick collection after RDP to a host
@@ -338,7 +362,7 @@ Partial failures:
 - `*.zip` case bundle
 - `*.zip.sha256`
 - `collection_coverage.json` (step coverage plus profile, risk acknowledgement, restrictions, profile skips, and output target class)
-- `logs/ir_collect.log`
+- `logs/ir_collect.log`: operator log beside the EXE (not inside the output folder or ZIP)
 
 ### 6.2 Common artifact filenames
 
@@ -428,10 +452,10 @@ collector failure, but it is still an evidence-coverage limitation.
 
 ### 8.3 Suspicious execution
 
-1. `Processes`, `Timeline Analysis` (path/hash/user)
-2. `Prefetch`, Jump Lists, Recent Files
+1. `Basic Info → Processes`, `Timeline Analysis` (path/hash/user)
+2. `File Activity → Prefetch (Dump)`, Jump Lists, Recent Files
 3. Amcache, ShimCache entries
-4. `MFT`, `USN` if needed
+4. `Logs & Artifacts → MFT View` / `USN Journal` if needed
 
 ### 8.4 Persistence
 
@@ -481,11 +505,11 @@ Any other changed source deliberately triggers a full rebuild.
 
 All five options are visible in **Advanced → Settings** and persist through `ConfigManager`:
 
-- Require confirmation when output is not classified as removable media
-- Warn when output is on the Windows system disk
-- Skip external memory acquisition and analysis handoff
-- Block manual Deep Scan
-- Require a second `ForensicStrict` confirmation
+- `Warn when output workspace is on the Windows system disk`
+- `Require acknowledgment when output is not removable media`
+- `Skip external memory acquisition and analysis handoff`
+- `Block manual Deep Scan of local System32`
+- `Require a second explicit confirmation before Local Collect`
 
 Output target classes are `system_disk`, `removable`, `network`, and `unknown`. A normal local
 non-system fixed drive remains `unknown`; the tool does not assume it is trusted removable media.
@@ -497,17 +521,22 @@ response zero-footprint.
 
 Calls **your** external acquisition tool; records timing, paths, exit codes, hashes, privilege context. **No** built-in dumper or dump parser; may need large disk.
 
-**Settings**: use **Arguments preset** for common layouts (quoted output path only, WinPMEM-style `-o`, or fully **Custom** template). For **non-Custom** presets, `MemoryAcquireToolArgs` is **appended after** the preset core (extra switches only, or placeholders if needed). **Coverage** rows in `collection_coverage.json` reconcile disk artifacts against `memory_acquisition.json`; if they disagree, the detail includes `[Coverage]`. Before saving the sidecar, the collector may append `[Reconciled]` if the dump path had no file at finalize. Summary / HTML / `summary.json` / `full_log_v3` share one note explaining `[Coverage]` vs `[Reconciled]`. Under the default `ForensicStrict` policy, an enabled acquisition writes a `skipped` sidecar without launching the external tool and is reported in `skipped_by_profile`.
+**Settings**: use **Arguments preset** for common layouts (quoted output path only, WinPMEM-style `-o "{OutputPath}"`, WinPMEM raw `--format raw -o "{OutputPath}"`, or a fully **Custom** template). **Output validation** is `Exists only` or `Minimum size + exists`. For **non-Custom** presets, `MemoryAcquireToolArgs` is **appended after** the preset core (extra switches only, or placeholders if needed). **Coverage** rows in `collection_coverage.json` reconcile disk artifacts against `memory_acquisition.json`; if they disagree, the detail includes `[Coverage]`. Before saving the sidecar, the collector may append `[Reconciled]` if the dump path had no file at finalize. Summary / HTML / `summary.json` / `full_log_v3` share one note explaining `[Coverage]` vs `[Reconciled]`. Under the default `ForensicStrict` policy, an enabled acquisition writes a `skipped` sidecar without launching the external tool and is reported in `skipped_by_profile`.
 
 ### 9.6 Memory analysis handoff
 
 Feeds dumps to **your** external analyzer and ingests outputs. Tool **orchestrates only**—do not treat sidecar status alone as a forensic conclusion.
 
-**Settings**: **Arguments preset** chooses the default dual-quoted `{InputPath}` + `{OutputDir}` layout or a **Custom** template. **Coverage** reconciles listed outputs against disk; sidecar may be downgraded with `[Reconciled]` if listed files are missing at finalize even though accounting claimed success. The default `ForensicStrict` policy likewise writes a `skipped` sidecar without launching the analyzer.
+**Settings**: **Arguments preset** chooses dual-quoted `"{InputPath}" "{OutputDir}"` (default), input/output flags `-i "{InputPath}" -o "{OutputDir}"`, Volatility3-style `-f "{InputPath}" --output-dir "{OutputDir}"`, or a **Custom** template (placeholders `{InputPath}`, `{InputDir}`, `{OutputDir}`, `{CaseDir}`). **Output validation** is `Any output files` or `Required file patterns` (one glob per line or separated by `|`). **Coverage** reconciles listed outputs against disk; sidecar may be downgraded with `[Reconciled]` if listed files are missing at finalize even though accounting claimed success. The default `ForensicStrict` policy likewise writes a `skipped` sidecar without launching the analyzer.
+
+### 9.7 Other options
+
+- `Enable Guided Hunt Pack overlay` (`GuidedHuntEnabled`, default on): shows ATT&CK-mapped hunt leads in Summary and adds `guided_hunt` to `-analyze` output. When off, no rule matches are produced.
+- `Show "Collection Complete" message when Local Collect finishes` (default on).
 
 ## 10. Troubleshooting
 
-### 10.1 Empty MFT tab
+### 10.1 Empty MFT View tab
 
 Causes: no `MFT_Dump.bin` / `mft_preview.csv`, MFT step failed, not elevated, AV/locks blocking `$MFT`.
 
@@ -523,7 +552,7 @@ Try: Summary coverage/detail, `Rebuild Selected Host Event Logs`, log file.
 
 Usually: Fact Store not built, stale, or incomplete host data.
 
-Try: confirm Auto Build setting, `Rebuild Selected Host Fact Store`, Summary freshness warnings.
+Try: confirm Auto Build setting, `Rebuild Selected Host Fact Store (full)` (Advanced menu), Summary freshness warnings.
 
 ### 10.4 Memory sidecar “complete” but no dump
 
@@ -539,7 +568,7 @@ Stagger tab opens; consider SQLite persistence for huge hosts.
 
 ### 10.6 ShellBags hard to read
 
-Expected. The tool may collect `Registry\ShellBags_<SID>.reg`; use an external viewer (e.g. Eric Zimmerman ShellBags Explorer) for path/time interpretation.
+On import the tool parses `Registry\ShellBags_<SID>.reg` into `Registry\shellbags.csv`. Use the **Logs & Artifacts → ShellBags (parsed)** tab and the Timeline (ObservedTime, low confidence; see §4.6). For full path and per-key time interpretation, use an external viewer such as Eric Zimmerman's ShellBags Explorer on the `.reg` export.
 
 ## 11. Operating habits
 
