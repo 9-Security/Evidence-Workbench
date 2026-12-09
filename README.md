@@ -6,7 +6,7 @@
 
 ## Download
 
-**[Latest release (ZIP)](https://github.com/9-Security/IR_Collect/releases/latest)** — the Release provides a ZIP and matching `.zip.sha256` sidecar. Verify the ZIP, then extract and run. v0.25.1 and later use `9SEC_EvidW.exe`; the v0.25.0 archive retains the previous executable filename.
+**[Latest release (ZIP)](https://github.com/9-Security/Evidence-Workbench/releases/latest)** — the Release provides a ZIP and matching `.zip.sha256` sidecar. Verify the ZIP, then extract and run. v0.25.1 and later use `9SEC_EvidW.exe`; the v0.25.0 archive retains the previous executable filename.
 
 **Current published release: v0.26.0 (2026-12-04).** v0.26.0 changes some settings; see **Changed** in its CHANGELOG entry before upgrading. See
 [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for release details; use `-version` or `--version` and the
@@ -121,4 +121,4 @@ Under **`docs/`** on GitHub. **Field SOP** and **User manual** are bilingual (En
 | [docs/SPEC.md](docs/SPEC.md) | Specification, version history, roadmap |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | Changelog |
 
-**Issues and discussions** are welcome. Source and documentation are maintained in this repository. Use documents from the same tag as the binary; shipping binaries are available on **[Releases](https://github.com/9-Security/IR_Collect/releases/latest)**.
+**Issues and discussions** are welcome. Source and documentation are maintained in this repository. Use documents from the same tag as the binary; shipping binaries are available on **[Releases](https://github.com/9-Security/Evidence-Workbench/releases/latest)**.

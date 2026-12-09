@@ -6,7 +6,7 @@
 
 ## 下載
 
-**[最新發行版（ZIP）](https://github.com/9-Security/IR_Collect/releases/latest)** — Release 提供 ZIP 與對應的 `.zip.sha256` sidecar；請先驗證 ZIP，再解壓執行。v0.25.1 起使用 **`9SEC_EvidW.exe`**，v0.25.0 archive 仍保留先前的執行檔名。
+**[最新發行版（ZIP）](https://github.com/9-Security/Evidence-Workbench/releases/latest)** — Release 提供 ZIP 與對應的 `.zip.sha256` sidecar；請先驗證 ZIP，再解壓執行。v0.25.1 起使用 **`9SEC_EvidW.exe`**，v0.25.0 archive 仍保留先前的執行檔名。
 
 **目前 GitHub 正式版：v0.26.0（2026-12-04）。** v0.26.0 有設定相容性變更，升級前請先看 CHANGELOG 該版的 **Changed**。 發行內容見 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)；請以 `-version`／`--version` 與同 tag 文件確認任一執行檔的實際能力。
 
@@ -111,6 +111,6 @@ GitHub 本 repo 之 **`docs/`**。**現場 SOP** 與**使用手冊**為雙語（
 | [docs/SPEC.md](docs/SPEC.md) | 規格、版本歷程、Roadmap |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | 變更紀錄 |
 
-原始碼與文件均維護於此 repository。調查時請使用與執行檔相同 tag 的文件；正式執行檔請自 **[Releases](https://github.com/9-Security/IR_Collect/releases/latest)** 下載。
+原始碼與文件均維護於此 repository。調查時請使用與執行檔相同 tag 的文件；正式執行檔請自 **[Releases](https://github.com/9-Security/Evidence-Workbench/releases/latest)** 下載。
 
 歡迎 **Issues／討論** 回饋。
