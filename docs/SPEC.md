@@ -1,7 +1,7 @@
 # 9SEC Evidence Workbench 開發規格手冊 (Development Specification)
 
 **專案名稱**: 9SEC Evidence Workbench
-**版本**: v0.26.3
+**版本**: v0.26.4
 **最後更新時間**: 2026-12-09
 **開發者**: Antigravity (collaborating with User)
 
@@ -23,6 +23,7 @@
 
 | 版本 | 日期 | 變更類型 | 變更內容摘要 |
 | :--- | :--- | :--- | :--- |
+| **v0.26.4** | 2026-12-09 | **Name cleanup** | `args_governance_note` 文字與 JSON Schema `$id` 改用新名稱／新 repo（欄位與結構不變）；Agent 規則檔改名。C# namespace 與 DPAPI entropy 刻意保留。 |
 | **v0.26.3** | 2026-12-09 | **Operator log rename** | 操作 log 改為 `logs/9SEC_EvidW.log`（`BuildInfo.LogFileName`），GUI／主控台提示同步；舊 `ir_collect.log` 不再寫入、不自動刪除。 |
 | **v0.26.2** | 2026-12-09 | **Release packaging** | Release `.zip.sha256` 改為 LF 換行的標準 `sha256sum` 格式；既有各版 sidecar 已重新產生（雜湊不變）。工具功能不變。 |
 | **v0.26.1** | 2026-12-09 | **Settings / Docs** | `CollectionZipCompression`、`EventLogMessageFormatBudgetSeconds`、`RecentFileScanMaxSeconds` 移入 Advanced → Settings（預設值不變）；範例案卷自測改為實際執行；文件與 `summary_v3`／`correlation_v1`／`graph_v1` JSON Schema 對齊程式實際輸出。 |
