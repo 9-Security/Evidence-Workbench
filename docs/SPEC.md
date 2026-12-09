@@ -1,7 +1,7 @@
 # 9SEC Evidence Workbench 開發規格手冊 (Development Specification)
 
 **專案名稱**: 9SEC Evidence Workbench
-**版本**: v0.26.2
+**版本**: v0.26.3
 **最後更新時間**: 2026-12-09
 **開發者**: Antigravity (collaborating with User)
 
@@ -23,6 +23,7 @@
 
 | 版本 | 日期 | 變更類型 | 變更內容摘要 |
 | :--- | :--- | :--- | :--- |
+| **v0.26.3** | 2026-12-09 | **Operator log rename** | 操作 log 改為 `logs/9SEC_EvidW.log`（`BuildInfo.LogFileName`），GUI／主控台提示同步；舊 `ir_collect.log` 不再寫入、不自動刪除。 |
 | **v0.26.2** | 2026-12-09 | **Release packaging** | Release `.zip.sha256` 改為 LF 換行的標準 `sha256sum` 格式；既有各版 sidecar 已重新產生（雜湊不變）。工具功能不變。 |
 | **v0.26.1** | 2026-12-09 | **Settings / Docs** | `CollectionZipCompression`、`EventLogMessageFormatBudgetSeconds`、`RecentFileScanMaxSeconds` 移入 Advanced → Settings（預設值不變）；範例案卷自測改為實際執行；文件與 `summary_v3`／`correlation_v1`／`graph_v1` JSON Schema 對齊程式實際輸出。 |
 | **v0.26.0** | 2026-12-04 | **Security hardening / Compatibility** | 系統工具以 System32 絕對路徑執行並停用 cmd AutoRun；AI／Upload 強制 https（loopback 除外）與 TLS 1.2、不跟隨重導向；API 金鑰以 DPAPI 加密並提醒舊版明文；記憶體工具路徑須完整限定；System.Data.SQLite 須官方簽署者與 DigiCert 根憑證、快取撤銷檢查、interop ≥ 1.0.118；`-graph` maxDepth 非正整數改回 usage error；Settings 儲存失敗會顯示錯誤。含設定相容性變更，詳見 CHANGELOG。 |
