@@ -8,7 +8,7 @@
 
 **[Latest release (ZIP)](https://github.com/9-Security/Evidence-Workbench/releases/latest)** — the Release provides a ZIP and matching `.zip.sha256` sidecar. Verify the ZIP, then extract and run. v0.25.1 and later use `9SEC_EvidW.exe`; the v0.25.0 archive retains the previous executable filename.
 
-**Current published release: v0.26.3 (2026-12-09).** Upgrading from v0.25.x? v0.26.0 changed some settings; see **Changed** in its CHANGELOG entry first. See
+**Current published release: v0.26.4 (2026-12-09).** Upgrading from v0.25.x? v0.26.0 changed some settings; see **Changed** in its CHANGELOG entry first. See
 [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for release details; use `-version` or `--version` and the
 same-tag documentation to confirm any binary's actual capability set.
 
