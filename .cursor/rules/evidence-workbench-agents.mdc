@@ -1,9 +1,9 @@
 ---
-description: IR_Collect repo rules mirrored from AGENTS.md
+description: 9SEC Evidence Workbench repo rules mirrored from AGENTS.md
 alwaysApply: true
 ---
 
-# IR_Collect Agent Notes
+# 9SEC Evidence Workbench Agent Notes
 - This repo is a Windows IR collector and investigation workspace built as a single portable EXE.
 - Treat it as a facts-only DFIR tool, not an EDR, auto-verdict engine, or full memory forensics platform.
 - Preserve forensic soundness. Prefer read-only collection behavior and avoid destructive changes.

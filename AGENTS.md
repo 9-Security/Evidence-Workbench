@@ -1,4 +1,4 @@
-# IR_Collect Agent Guide
+# 9SEC Evidence Workbench Agent Guide
 
 This repository is a Windows IR collector and investigation workspace built as a single portable EXE. Treat it as a `facts-only` DFIR tool, not an EDR, auto-verdict engine, or full memory forensics platform.
 
@@ -43,4 +43,4 @@ Update additional maintenance or backlog docs only when the change actually requ
 
 ## Existing Source Of Truth
 
-This file mirrors the repo-specific rules already stored in `.cursor/rules/ir-collect-agents.mdc` so tools that look for `AGENTS.md` can apply the same project guidance.
+This file mirrors the repo-specific rules already stored in `.cursor/rules/evidence-workbench-agents.mdc` so tools that look for `AGENTS.md` can apply the same project guidance.

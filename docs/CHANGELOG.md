@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **舊名稱清理**：記憶體擷取／分析紀錄（`memory_*.json`）的 `args_governance_note` 文字改稱 9SEC Evidence Workbench（欄位不變）；JSON Schema `$id` 改指向 `9-Security/Evidence-Workbench`；`.cursor/rules/ir-collect-agents.mdc` 改名為 `evidence-workbench-agents.mdc`，`AGENTS.md`、`.gitignore`、fixture README 與程式註解同步改用新名稱。C# namespace `IR_Collect` 與 DPAPI entropy 刻意保留（後者變更會使既有加密金鑰無法解密）。
+
 ## [0.26.3] — 2026-12-09
 
 > 本版主題：**操作 log 改用新產品名稱**。無資料格式或相容性變更。

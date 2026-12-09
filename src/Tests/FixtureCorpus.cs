@@ -17,9 +17,9 @@ namespace IR_Collect.Tests
     ///   1. Every parser bug we fixed has a permanent, on-disk regression guard that is
     ///      independent of the inline test code (the exact malformed bytes are preserved).
     ///   2. Phase 2.2's differential-validation harness has real input files to feed both
-    ///      IR_Collect and the external reference tools (MFTECmd / SBECmd / SrumECmd …).
+    ///      the Workbench and the external reference tools (MFTECmd / SBECmd / SrumECmd …).
     ///
-    /// Only formats for which IR_Collect owns a pure byte-parser are synthesized here, so the
+    /// Only formats for which the Workbench owns a pure byte-parser are synthesized here, so the
     /// validation is fully self-contained. Container formats that require a real registry hive
     /// or ESE database (Amcache / ShimCache / SRUDB / ShellBags) cannot be faithfully synthesized
     /// and are instead recorded in the manifest as requiresRealSample=true, with acquisition

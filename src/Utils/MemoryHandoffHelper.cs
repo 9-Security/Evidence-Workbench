@@ -34,12 +34,12 @@ namespace IR_Collect.Utils
 
         /// <summary>
         /// Audit note recorded in memory_*.json: the external tool's command-line arguments are
-        /// operator-supplied and NOT validated by IR_Collect. Only the {OutputPath}/{OutputDir}
+        /// operator-supplied and NOT validated by the Workbench. Only the {OutputPath}/{OutputDir}
         /// placeholder is constrained to the case Memory directory; any other flags the operator
         /// adds (or a fully custom template) can direct the tool to write/read elsewhere.
         /// </summary>
         public const string ArgsGovernanceNote =
-            "Tool arguments are operator-supplied and not validated by IR_Collect; only the {OutputPath}/{OutputDir} placeholder is constrained to the case Memory directory. Other operator-supplied flags are not path-governed.";
+            "Tool arguments are operator-supplied and not validated by 9SEC Evidence Workbench; only the {OutputPath}/{OutputDir} placeholder is constrained to the case Memory directory. Other operator-supplied flags are not path-governed.";
 
         private static readonly Regex RxWhitespace = new Regex(@"\s+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly Regex RxAccessDenied = new Regex(@"access\s+is\s+denied|permission\s+denied|administrator|elevat", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
