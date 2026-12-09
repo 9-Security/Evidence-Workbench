@@ -83,6 +83,11 @@ namespace IR_Collect.Tests
             failed += RunOne("AnalyzeFolder_uac_persistence_derives_linux_macos_facts", AnalyzeFolder_uac_persistence_derives_linux_macos_facts, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_journal_derives_header_and_boot_facts", AnalyzeFolder_uac_journal_derives_header_and_boot_facts, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc", AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc, sb) ? 0 : 1;
+            failed += RunOne("AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources", AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources, sb) ? 0 : 1;
+            failed += RunOne("AnalyzeFolder_uac_binary_wtmp_oversized_tail_window", AnalyzeFolder_uac_binary_wtmp_oversized_tail_window, sb) ? 0 : 1;
+            failed += RunOne("AnalyzeFolder_uac_binary_login_path_and_precedence_hardening", AnalyzeFolder_uac_binary_login_path_and_precedence_hardening, sb) ? 0 : 1;
+            failed += RunOne("AnalyzeFolder_uac_binary_btmp_newest_first_per_kind_budget", AnalyzeFolder_uac_binary_btmp_newest_first_per_kind_budget, sb) ? 0 : 1;
+            failed += RunOne("AnalyzeFolder_uac_binary_login_coverage_scope_and_rotation_rank", AnalyzeFolder_uac_binary_login_coverage_scope_and_rotation_rank, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_auditd_groups_compound_events_and_decodes_commands", AnalyzeFolder_uac_auditd_groups_compound_events_and_decodes_commands, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_system_logs_parse_rfc_formats_without_inventing_time", AnalyzeFolder_uac_system_logs_parse_rfc_formats_without_inventing_time, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_packages_normalize_inventory_and_time_semantics", AnalyzeFolder_uac_packages_normalize_inventory_and_time_semantics, sb) ? 0 : 1;
@@ -2191,6 +2196,577 @@ namespace IR_Collect.Tests
             {
                 TryDeleteDir(dir);
             }
+        }
+
+        private static bool AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ircol_uac_binlogin_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string liveSystemDir = Path.Combine(dir, "live_response", "system");
+                Directory.CreateDirectory(liveSystemDir);
+                string wtmpPathBracket = Path.Combine(dir, "[root]", "var", "log");
+                string wtmpPathRoot = Path.Combine(dir, "root", "var", "log");
+                string btmpPath = Path.Combine(dir, "[root]", "var", "log");
+                string utmpPath = Path.Combine(dir, "[root]", "run");
+                Directory.CreateDirectory(wtmpPathBracket);
+                Directory.CreateDirectory(wtmpPathRoot);
+                Directory.CreateDirectory(btmpPath);
+                Directory.CreateDirectory(utmpPath);
+
+                File.WriteAllText(Path.Combine(dir, "uac.log"),
+                    "2026-07-27 19:30:00 +0000 INF Unix-like Artifacts Collector\r\n" +
+                    "2026-07-27 19:30:00 +0000 INF Operating system: linux\r\n" +
+                    "2026-07-27 19:30:00 +0000 INF Hostname: UAC-BINLOGIN-01\r\n",
+                    new UTF8Encoding(false));
+
+                long tvUser = UacSelfTestUnixSeconds(new DateTime(2026, 7, 27, 9, 10, 11, DateTimeKind.Utc));
+                long tvBoot = UacSelfTestUnixSeconds(new DateTime(2026, 7, 27, 16, 0, 0, DateTimeKind.Utc));
+                long tvDead = UacSelfTestUnixSeconds(new DateTime(2026, 7, 27, 10, 11, 12, DateTimeKind.Utc));
+                long tvFail = UacSelfTestUnixSeconds(new DateTime(2026, 7, 27, 17, 5, 0, DateTimeKind.Utc));
+
+                byte[] wtmpRecords = new byte[0];
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    7, 1234, "pts/0", "ts/0", "alice", "vpn.example",
+                    tvUser, 123456, UacSelfTestIpv4Words("203.0.113.8"), 0, 0, 7));
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    7, 2345, "pts/1", "ts/1", "bob", "peer.example",
+                    tvUser, 0, UacSelfTestIpv6Words("2001:db8::abcd"), 0, 0, 8));
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    8, 1234, "pts/0", "ts/0", "", "", tvDead, 654321, new int[4], 1, 0, 7));
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    2, 0, "~", "~~", "reboot", "6.1.0", tvBoot, 0, new int[4], 0, 0, 0));
+                byte[] partialWtmp = UacSelfTestConcat(wtmpRecords, new byte[] { 1, 2, 3 });
+                File.WriteAllBytes(Path.Combine(wtmpPathRoot, "wtmp.1"), partialWtmp);
+                long tvOld = UacSelfTestUnixSeconds(new DateTime(1980, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+                long tvFuture = UacSelfTestUnixSeconds(new DateTime(2035, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    7, 1, "pts/8", "t8", "clock-old", "h1", tvOld, 0, new int[4], 0, 0, 1));
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    7, 2, "pts/9", "t9", "clock-future", "h2", tvFuture, 0, new int[4], 0, 0, 2));
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    7, 3, "pts/7", "t7", "clock-negative", "h3", -1, 0, new int[4], 0, 0, 3));
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    7, 4, "pts/6", "t6", Encoding.UTF8.GetBytes("tag\U000E0001x"), "h4", tvUser, 0, new int[4], 0, 0, 4));
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    7, 5, "pts/5", "t5", Encoding.UTF8.GetBytes("ok\U0001F600"), "h5", tvUser, 0, new int[4], 0, 0, 5));
+                byte[] bidiUser = Encoding.UTF8.GetBytes("adm\u202Enimda");
+                wtmpRecords = UacSelfTestConcat(wtmpRecords, UacSelfTestBuildLinuxUtmpRecord(
+                    7, 77, "pts/3", "bd/0", bidiUser, "host\u2028evil", tvUser, 0, new int[4], 0, 0, 3));
+                File.WriteAllBytes(Path.Combine(wtmpPathBracket, "wtmp"), wtmpRecords);
+                string apache2Dir = Path.Combine(wtmpPathBracket, "apache2");
+                Directory.CreateDirectory(apache2Dir);
+                File.WriteAllBytes(Path.Combine(apache2Dir, "wtmp"),
+                    UacSelfTestBuildLinuxUtmpRecord(7, 666, "pts/0", "xx", "PLANTED", "bad", tvUser, 0, new int[4], 0, 0, 1));
+                if (BitConverter.ToInt16(wtmpRecords, 0) != 7 ||
+                    Encoding.UTF8.GetString(wtmpRecords, 44, 32).TrimEnd('\0') != "alice" ||
+                    BitConverter.ToInt32(wtmpRecords, 344) != 123456)
+                    throw new InvalidOperationException("Fixture wtmp record 0 was not built as expected.");
+                byte[] wtmpOnDisk = File.ReadAllBytes(Path.Combine(wtmpPathBracket, "wtmp"));
+                if (wtmpOnDisk.Length != wtmpRecords.Length ||
+                    BitConverter.ToInt16(wtmpOnDisk, 0) != 7)
+                    throw new InvalidOperationException("Fixture wtmp file on disk did not match builder.");
+
+                byte[] btmpRecord = UacSelfTestBuildLinuxUtmpRecord(
+                    7, 9999, "ssh:notty", "ts/9", "root", "attacker.example",
+                    tvFail, 0, UacSelfTestIpv4Words("198.51.100.20"), 0, 0, 9);
+                File.WriteAllBytes(Path.Combine(btmpPath, "btmp"), btmpRecord);
+                File.WriteAllText(Path.Combine(liveSystemDir, "lastb_-a_-F.txt"),
+                    "root ssh:notty Mon Jul 27 17:05:00 2026 - Mon Jul 27 17:05:01 2026 (00:00) 198.51.100.20\r\n",
+                    new UTF8Encoding(false));
+
+                byte[] controlUser = new byte[32];
+                controlUser[0] = (byte)'a';
+                controlUser[1] = 0x07;
+                controlUser[2] = (byte)'b';
+                for (int i = 3; i < 32; i++)
+                    controlUser[i] = (byte)('c' + (i % 10));
+                byte[] utmpRecord = UacSelfTestBuildLinuxUtmpRecord(
+                    7, 555, "pts/2", "ts/2", controlUser, "desk", tvUser, 0,
+                    UacSelfTestIpv4Words("10.0.0.5"), 0, 0, 3);
+                File.WriteAllBytes(Path.Combine(utmpPath, "utmp"), utmpRecord);
+
+                File.WriteAllText(Path.Combine(wtmpPathBracket, "wtmp.1.gz"), "not-a-binary-wtmp", new UTF8Encoding(false));
+
+                File.WriteAllBytes(Path.Combine(wtmpPathRoot, "wtmp"), Enumerable.Repeat((byte)0xFF, UtmpRecordSizeForSelfTest).ToArray());
+
+                if (UacLoginEventDeriver.IsSupportedSourceRelativePath("[root]/var/log/wtmp.1.gz"))
+                    throw new InvalidOperationException("Compressed wtmp rotation was incorrectly supported.");
+                if (!UacLoginEventDeriver.IsSupportedSourceRelativePath("root/var/log/wtmp") ||
+                    !UacLoginEventDeriver.IsSupportedSourceRelativePath("[root]/var/log/btmp") ||
+                    !UacLoginEventDeriver.IsSupportedSourceRelativePath("[root]/run/utmp"))
+                    throw new InvalidOperationException("Binary login source paths were not recognized.");
+                if (UacLoginEventDeriver.IsSupportedSourceRelativePath("[root]/var/log/apache2/wtmp") ||
+                    UacLoginEventDeriver.IsSupportedSourceRelativePath("[root]/run/app/utmp") ||
+                    UacLoginEventDeriver.IsSupportedSourceRelativePath("x/y/[root]/var/log/wtmp") ||
+                    UacLoginEventDeriver.IsSupportedSourceRelativePath("[root]/home/u/root/var/log/wtmp"))
+                    throw new InvalidOperationException("Non-canonical binary login paths were incorrectly accepted.");
+
+                CaseData c = CaseManager.LoadCaseFromFolder(dir);
+                if (c == null || c.UacEvidence == null || !c.UacEvidence.IsUac)
+                    throw new InvalidOperationException("UAC binary login evidence was not detected.");
+
+                string csvPath = CaseManager.ResolveArtifactPath(c, ArtifactNames.UacLoginEventsCsv);
+                if (!File.Exists(csvPath))
+                    throw new InvalidOperationException("UAC login canonical CSV was not created for binary sources.");
+                List<Dictionary<string, string>> rows = CorrelationCsvHelper.ReadCsv(csvPath);
+
+                Dictionary<string, string> ipv4 = rows.FirstOrDefault(x =>
+                    string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "wtmp-binary", StringComparison.Ordinal) &&
+                    string.Equals(CorrelationCsvHelper.Get(x, "User"), "alice", StringComparison.Ordinal) &&
+                    string.Equals(CorrelationCsvHelper.Get(x, "TimeUtc"), "2026-07-27T09:10:11.1234560Z", StringComparison.Ordinal) &&
+                    string.Equals(CorrelationCsvHelper.Get(x, "RemoteAddress"), "203.0.113.8", StringComparison.Ordinal));
+                if (ipv4 == null ||
+                    !string.Equals(CorrelationCsvHelper.Get(ipv4, "TimeParseStatus"), "epoch-utc", StringComparison.Ordinal) ||
+                    !string.Equals(CorrelationCsvHelper.Get(ipv4, "Action"), "LoginSessionStarted", StringComparison.Ordinal))
+                    throw new InvalidOperationException("IPv4 wtmp-binary row was not derived as expected.");
+                if (rows.FirstOrDefault(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "SourcePath"), "[root]/var/log/wtmp", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(CorrelationCsvHelper.Get(x, "User"), "alice", StringComparison.Ordinal)) == null)
+                    throw new InvalidOperationException("[root]/var/log/wtmp did not produce the alice wtmp-binary row.");
+
+                if (rows.FirstOrDefault(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "wtmp-binary", StringComparison.Ordinal) &&
+                        string.Equals(CorrelationCsvHelper.Get(x, "User"), "bob", StringComparison.Ordinal) &&
+                        string.Equals(CorrelationCsvHelper.Get(x, "RemoteAddress"), "2001:db8::abcd", StringComparison.Ordinal)) == null)
+                    throw new InvalidOperationException("IPv6 wtmp-binary row was not derived.");
+
+                if (rows.FirstOrDefault(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "Action"), "SystemBootObserved", StringComparison.Ordinal) &&
+                        string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "wtmp-binary", StringComparison.Ordinal)) == null)
+                    throw new InvalidOperationException("BOOT_TIME wtmp-binary row was not derived.");
+                if (rows.Any(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "Action"), "SystemBootObserved", StringComparison.Ordinal) &&
+                        (!string.IsNullOrEmpty(CorrelationCsvHelper.Get(x, "RemoteAddress")) ||
+                         !string.IsNullOrEmpty(CorrelationCsvHelper.Get(x, "RemoteHost")) ||
+                         (CorrelationCsvHelper.Get(x, "Details") ?? "").IndexOf("kernel=6.1.0", StringComparison.Ordinal) < 0)))
+                    throw new InvalidOperationException("BOOT_TIME kernel version was reported as a remote host.");
+
+                Dictionary<string, string> fail = rows.FirstOrDefault(x =>
+                    string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "btmp-binary", StringComparison.Ordinal));
+                if (fail == null ||
+                    !string.Equals(CorrelationCsvHelper.Get(fail, "Action"), "LoginFailureObserved", StringComparison.Ordinal))
+                    throw new InvalidOperationException("btmp-binary row did not use failed-login action.");
+                if (rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "lastb", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("lastb text was not skipped when btmp-binary rows were present.");
+
+                string ctrl = rows.FirstOrDefault(x =>
+                    string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "utmp-binary", StringComparison.Ordinal)) != null
+                    ? CorrelationCsvHelper.Get(rows.First(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "utmp-binary", StringComparison.Ordinal)), "User")
+                    : null;
+                if (string.IsNullOrEmpty(ctrl) || ctrl.IndexOf('\uFFFD') < 0 || ctrl.Length != 32)
+                    throw new InvalidOperationException("utmp-binary user field was not sanitized as expected.");
+
+                string evidenceIndex = File.ReadAllText(CaseManager.ResolveArtifactPath(c, ArtifactNames.UacEvidenceIndexCsv));
+                if (evidenceIndex.IndexOf("\"normalized-source\"", StringComparison.Ordinal) < 0 ||
+                    evidenceIndex.IndexOf("[root]/var/log/wtmp", StringComparison.OrdinalIgnoreCase) < 0)
+                    throw new InvalidOperationException("Binary wtmp source was not marked normalized-source.");
+                if (evidenceIndex.IndexOf("root/var/log/wtmp", StringComparison.OrdinalIgnoreCase) < 0 ||
+                    evidenceIndex.IndexOf("\"indexed-raw\"", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("Rejected text wtmp source was not retained as indexed-raw.");
+                if (rows.Any(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "SourcePath"), "root/var/log/wtmp", StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("Rejected text wtmp source produced login rows.");
+
+                bool warnedTrailing = c.LoadWarnings != null && c.LoadWarnings.Any(x =>
+                    x.IndexOf("trailing bytes", StringComparison.OrdinalIgnoreCase) >= 0);
+                bool warnedReject = c.LoadWarnings != null && c.LoadWarnings.Any(x =>
+                    x.IndexOf("not a supported glibc utmp", StringComparison.OrdinalIgnoreCase) >= 0);
+                if (!warnedTrailing || !warnedReject)
+                    throw new InvalidOperationException("Expected binary login derive warnings were not recorded.");
+                if (rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "PLANTED", StringComparison.Ordinal)) ||
+                    rows.Any(x => (CorrelationCsvHelper.Get(x, "SourcePath") ?? "").IndexOf("apache2", StringComparison.OrdinalIgnoreCase) >= 0))
+                    throw new InvalidOperationException("Planted non-canonical wtmp path produced login rows.");
+                if (rows.FirstOrDefault(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "User"), "clock-old", StringComparison.Ordinal) &&
+                        string.Equals(CorrelationCsvHelper.Get(x, "TimeParseStatus"), "epoch-utc-implausible", StringComparison.Ordinal)) == null ||
+                    rows.FirstOrDefault(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "User"), "clock-future", StringComparison.Ordinal) &&
+                        string.Equals(CorrelationCsvHelper.Get(x, "TimeParseStatus"), "epoch-utc-implausible", StringComparison.Ordinal)) == null)
+                    throw new InvalidOperationException("Implausible epoch timestamps were not preserved.");
+                if (rows.FirstOrDefault(x =>
+                        string.Equals(CorrelationCsvHelper.Get(x, "User"), "clock-negative", StringComparison.Ordinal) &&
+                        string.Equals(CorrelationCsvHelper.Get(x, "TimeParseStatus"), "epoch-utc-implausible", StringComparison.Ordinal) &&
+                        (CorrelationCsvHelper.Get(x, "TimeUtc") ?? "").StartsWith("1969-12-31T23:59:59", StringComparison.Ordinal)) == null)
+                    throw new InvalidOperationException("A negative tv_sec record was not kept as epoch-utc-implausible.");
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "tag\uFFFDx", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Supplementary format character U+E0001 was not replaced.");
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "ok\U0001F600", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("An ordinary supplementary character was altered.");
+                Dictionary<string, string> bidiRow = rows.FirstOrDefault(x =>
+                    string.Equals(CorrelationCsvHelper.Get(x, "Terminal"), "pts/3", StringComparison.Ordinal) &&
+                    CorrelationCsvHelper.Get(x, "User").IndexOf("adm", StringComparison.Ordinal) >= 0);
+                if (bidiRow == null ||
+                    CorrelationCsvHelper.Get(bidiRow, "User").IndexOf('\uFFFD') < 0 ||
+                    CorrelationCsvHelper.Get(bidiRow, "User").IndexOf('\u202E') >= 0 ||
+                    (CorrelationCsvHelper.Get(bidiRow, "RemoteHost") ?? "").IndexOf('\u2028') >= 0)
+                    throw new InvalidOperationException("Bidirectional/format separator characters were not sanitized.");
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("UAC binary login integration test failed: " + (ex.Message ?? ""), ex);
+            }
+            finally
+            {
+                TryDeleteDir(dir);
+            }
+        }
+
+        private static bool AnalyzeFolder_uac_binary_login_path_and_precedence_hardening()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ircol_uac_binprec_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string liveSystemDir = Path.Combine(dir, "live_response", "system");
+                Directory.CreateDirectory(liveSystemDir);
+                string logDir = Path.Combine(dir, "[root]", "var", "log");
+                string runDir = Path.Combine(dir, "[root]", "run");
+                Directory.CreateDirectory(logDir);
+                Directory.CreateDirectory(runDir);
+
+                File.WriteAllText(Path.Combine(dir, "uac.log"),
+                    "2026-07-27 19:30:00 +0000 INF Unix-like Artifacts Collector\r\n" +
+                    "2026-07-27 19:30:00 +0000 INF Operating system: linux\r\n",
+                    new UTF8Encoding(false));
+
+                long tv = UacSelfTestUnixSeconds(new DateTime(2026, 7, 27, 10, 0, 0, DateTimeKind.Utc));
+                byte[] rotationOnly = UacSelfTestBuildLinuxUtmpRecord(
+                    7, 1, "pts/0", "r0", "rot-only", "host", tv, 0, new int[4], 0, 0, 1);
+                File.WriteAllBytes(Path.Combine(logDir, "wtmp.1"), rotationOnly);
+                File.WriteAllText(Path.Combine(liveSystemDir, "last.txt"),
+                    "charlie pts/1 Mon Jul 27 18:00:00 2026 - still logged in\r\n",
+                    new UTF8Encoding(false));
+
+                byte[] utmpRecord = UacSelfTestBuildLinuxUtmpRecord(
+                    7, 42, "pts/4", "s4", "dana", "desk", tv, 0,
+                    UacSelfTestIpv4Words("10.1.1.4"), 0, 0, 4);
+                File.WriteAllBytes(Path.Combine(runDir, "utmp"), utmpRecord);
+                File.WriteAllText(Path.Combine(liveSystemDir, "utmpdump_[root]run_utmp.txt"),
+                    "[7] [42] [s4] [dana] [pts/4] [] [10.1.1.4] [2026-07-27T10:00:00,000000+00:00]\r\n",
+                    new UTF8Encoding(false));
+
+                CaseData c = CaseManager.LoadCaseFromFolder(dir);
+                List<Dictionary<string, string>> rows = CorrelationCsvHelper.ReadCsv(
+                    CaseManager.ResolveArtifactPath(c, ArtifactNames.UacLoginEventsCsv));
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "last", StringComparison.Ordinal) &&
+                        string.Equals(CorrelationCsvHelper.Get(x, "User"), "charlie", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("last.txt was suppressed when only a wtmp rotation produced binary rows.");
+                if (rows.Count(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "dana", StringComparison.Ordinal)) != 1)
+                    throw new InvalidOperationException("utmp and utmpdump both emitted session rows for dana.");
+
+                // The same collection under one wrapper folder still pairs the dump with its binary.
+                string wrapped = Path.Combine(Path.GetTempPath(), "ircol_uac_binwrap_" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    string inner = Path.Combine(wrapped, "uac-host-linux");
+                    Directory.CreateDirectory(Path.Combine(inner, "live_response", "system"));
+                    Directory.CreateDirectory(Path.Combine(inner, "[root]", "run"));
+                    File.Copy(Path.Combine(dir, "uac.log"), Path.Combine(inner, "uac.log"));
+                    File.WriteAllBytes(Path.Combine(inner, "[root]", "run", "utmp"), utmpRecord);
+                    File.Copy(Path.Combine(liveSystemDir, "utmpdump_[root]run_utmp.txt"),
+                        Path.Combine(inner, "live_response", "system", "utmpdump_[root]run_utmp.txt"));
+                    CaseData wc = CaseManager.LoadCaseFromFolder(wrapped);
+                    List<Dictionary<string, string>> wrows = CorrelationCsvHelper.ReadCsv(
+                        CaseManager.ResolveArtifactPath(wc, ArtifactNames.UacLoginEventsCsv));
+                    if (wrows.Count(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "dana", StringComparison.Ordinal)) != 1)
+                        throw new InvalidOperationException("Wrapper folder: utmp and utmpdump both emitted session rows for dana.");
+                }
+                finally
+                {
+                    TryDeleteDir(wrapped);
+                }
+                return true;
+            }
+            finally
+            {
+                TryDeleteDir(dir);
+            }
+        }
+
+        private static bool AnalyzeFolder_uac_binary_login_coverage_scope_and_rotation_rank()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ircol_uac_binscope_" + Guid.NewGuid().ToString("N"));
+            int? prevRows = UacLoginEventDeriver.TestMaxBinaryRowsPerKindOverride;
+            try
+            {
+                string uacLog = "2026-07-27 19:30:00 +0000 INF Unix-like Artifacts Collector\r\n" +
+                    "2026-07-27 19:30:00 +0000 INF Operating system: linux\r\n";
+                long tv = UacSelfTestUnixSeconds(new DateTime(2026, 7, 27, 10, 0, 0, DateTimeKind.Utc));
+
+                // Host A: a fully parsed utmp. Host B: only a utmpdump of its utmp.
+                foreach (string host in new string[] { "hostA", "hostB" })
+                {
+                    string inner = Path.Combine(dir, host);
+                    Directory.CreateDirectory(Path.Combine(inner, "live_response", "system"));
+                    File.WriteAllText(Path.Combine(inner, "uac.log"), uacLog, new UTF8Encoding(false));
+                }
+                Directory.CreateDirectory(Path.Combine(dir, "hostA", "[root]", "run"));
+                File.WriteAllBytes(Path.Combine(dir, "hostA", "[root]", "run", "utmp"),
+                    UacSelfTestBuildLinuxUtmpRecord(7, 1, "pts/1", "s1", "alpha", "a", tv, 0, new int[4], 0, 0, 1));
+                File.WriteAllText(Path.Combine(dir, "hostB", "live_response", "system", "utmpdump_[root]run_utmp.txt"),
+                    "[7] [2] [s2] [bravo] [pts/2] [] [10.2.2.2] [2026-07-27T10:00:00,000000+00:00]\r\n",
+                    new UTF8Encoding(false));
+
+                // Host A: a current wtmp with one invalid record after the probe is
+                // incomplete, so its last.txt must still be parsed.
+                Directory.CreateDirectory(Path.Combine(dir, "hostA", "[root]", "var", "log"));
+                byte[] wtmp = new byte[0];
+                for (int i = 0; i < 120; i++)
+                {
+                    wtmp = UacSelfTestConcat(wtmp, UacSelfTestBuildLinuxUtmpRecord(
+                        7, 100 + i, "pts/3", "w3", "w" + i.ToString(CultureInfo.InvariantCulture), "",
+                        tv + i, i == 60 ? 2000000 : 0, new int[4], 0, 0, i));
+                }
+                File.WriteAllBytes(Path.Combine(dir, "hostA", "[root]", "var", "log", "wtmp"), wtmp);
+                File.WriteAllText(Path.Combine(dir, "hostA", "live_response", "system", "last.txt"),
+                    "charlie pts/1 Mon Jul 27 18:00:00 2026 - still logged in\r\n", new UTF8Encoding(false));
+
+                // A dated rotation that is not a real date must not outrank a genuine rotation.
+                UacLoginEventDeriver.TestMaxBinaryRowsPerKindOverride = 120; // 119 valid rows in wtmp + 1 for one rotation
+                File.WriteAllBytes(Path.Combine(dir, "hostA", "[root]", "var", "log", "wtmp-99999999"),
+                    UacSelfTestBuildLinuxUtmpRecord(7, 9, "pts/9", "fk", "FAKEDATE", "", tv, 0, new int[4], 0, 0, 9));
+                File.WriteAllBytes(Path.Combine(dir, "hostA", "[root]", "var", "log", "wtmp.1"),
+                    UacSelfTestBuildLinuxUtmpRecord(7, 8, "pts/8", "g1", "GENUINEOLD", "", tv - 86400, 0, new int[4], 0, 0, 8));
+
+                CaseData c = CaseManager.LoadCaseFromFolder(dir);
+                UacLoginEventDeriver.TestMaxBinaryRowsPerKindOverride = prevRows;
+                List<Dictionary<string, string>> rows = CorrelationCsvHelper.ReadCsv(
+                    CaseManager.ResolveArtifactPath(c, ArtifactNames.UacLoginEventsCsv));
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "bravo", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Host A's utmp suppressed host B's utmpdump.");
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "charlie", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("An incompletely parsed wtmp suppressed last.txt.");
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "GENUINEOLD", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("A fake dated rotation took the budget of wtmp.1.");
+                if (rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "FAKEDATE", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("The fake dated rotation was read before the genuine one.");
+
+                // More than 16 rotations: the warning names the ones not read.
+                string many = Path.Combine(Path.GetTempPath(), "ircol_uac_binmany_" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    string log = Path.Combine(many, "[root]", "var", "log");
+                    Directory.CreateDirectory(log);
+                    File.WriteAllText(Path.Combine(many, "uac.log"), uacLog, new UTF8Encoding(false));
+                    for (int i = 1; i <= 17; i++)
+                        File.WriteAllBytes(Path.Combine(log, "wtmp." + i.ToString(CultureInfo.InvariantCulture)),
+                            UacSelfTestBuildLinuxUtmpRecord(7, i, "pts/1", "r", "rot" + i.ToString(CultureInfo.InvariantCulture), "",
+                                tv - i, 0, new int[4], 0, 0, i));
+                    CaseData mc = CaseManager.LoadCaseFromFolder(many);
+                    if (mc.LoadWarnings == null || !mc.LoadWarnings.Any(x =>
+                            x.IndexOf("1 not read: [root]/var/log/wtmp.17", StringComparison.OrdinalIgnoreCase) >= 0))
+                        throw new InvalidOperationException("The rotation-count warning did not name the skipped file.");
+                }
+                finally
+                {
+                    TryDeleteDir(many);
+                }
+                return true;
+            }
+            finally
+            {
+                UacLoginEventDeriver.TestMaxBinaryRowsPerKindOverride = prevRows;
+                TryDeleteDir(dir);
+            }
+        }
+
+        private static bool AnalyzeFolder_uac_binary_btmp_newest_first_per_kind_budget()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ircol_uac_btmp_cap_" + Guid.NewGuid().ToString("N"));
+            int? prevRows = UacLoginEventDeriver.TestMaxBinaryRowsPerKindOverride;
+            int? prevTextRows = UacLoginEventDeriver.TestMaxTextRowsOverride;
+            try
+            {
+                string logDir = Path.Combine(dir, "[root]", "var", "log");
+                string liveSystemDir = Path.Combine(dir, "live_response", "system");
+                Directory.CreateDirectory(liveSystemDir);
+                File.WriteAllText(Path.Combine(liveSystemDir, "lastlog.txt"),
+                    "Username         Port     From             Latest\r\n" +
+                    "erin             pts/2    192.0.2.44       Mon Jul 27 18:00:00 +0000 2026\r\n",
+                    new UTF8Encoding(false));
+                Directory.CreateDirectory(logDir);
+                File.WriteAllText(Path.Combine(dir, "uac.log"),
+                    "2026-07-27 19:30:00 +0000 INF Unix-like Artifacts Collector\r\n" +
+                    "2026-07-27 19:30:00 +0000 INF Operating system: linux\r\n",
+                    new UTF8Encoding(false));
+
+                const int budget = 5;
+                UacLoginEventDeriver.TestMaxBinaryRowsPerKindOverride = budget;
+                UacLoginEventDeriver.TestMaxTextRowsOverride = budget;
+                byte[] btmpBytes = new byte[0];
+                long baseTv = UacSelfTestUnixSeconds(new DateTime(2026, 7, 27, 8, 0, 0, DateTimeKind.Utc));
+                for (int i = 0; i < budget + 3; i++)
+                {
+                    string user = i == budget + 2 ? "NEWEST" : "OLD" + i.ToString(CultureInfo.InvariantCulture);
+                    btmpBytes = UacSelfTestConcat(btmpBytes, UacSelfTestBuildLinuxUtmpRecord(
+                        7, 1000 + i, "ssh:notty", "f" + i.ToString(CultureInfo.InvariantCulture), user, "",
+                        baseTv + i, 0, new int[4], 0, 0, i));
+                }
+                File.WriteAllBytes(Path.Combine(logDir, "btmp"), btmpBytes);
+                byte[] hugeWtmp = new byte[0];
+                for (int i = 0; i < budget + 10; i++)
+                {
+                    hugeWtmp = UacSelfTestConcat(hugeWtmp, UacSelfTestBuildLinuxUtmpRecord(
+                        7, 2000 + i, "pts/9", "w" + i.ToString(CultureInfo.InvariantCulture), "wflood" + i.ToString(CultureInfo.InvariantCulture), "",
+                        baseTv + i, 0, new int[4], 0, 0, i));
+                }
+                File.WriteAllBytes(Path.Combine(logDir, "wtmp"), hugeWtmp);
+
+                CaseData c = CaseManager.LoadCaseFromFolder(dir);
+                UacLoginEventDeriver.TestMaxBinaryRowsPerKindOverride = prevRows;
+                UacLoginEventDeriver.TestMaxTextRowsOverride = prevTextRows;
+                List<Dictionary<string, string>> rows = CorrelationCsvHelper.ReadCsv(
+                    CaseManager.ResolveArtifactPath(c, ArtifactNames.UacLoginEventsCsv));
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "erin", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Binary rows used up the text-source budget; lastlog.txt row is missing.");
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "NEWEST", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("btmp newest record was not kept under per-kind budget.");
+                if (rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "User"), "OLD0", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Oldest btmp record was kept instead of newest-first budget.");
+                if (!rows.Any(x => string.Equals(CorrelationCsvHelper.Get(x, "SourceType"), "btmp-binary", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("btmp-binary rows missing under wtmp load.");
+                if (c.LoadWarnings == null || !c.LoadWarnings.Any(x =>
+                        x.IndexOf("binary btmp login records were capped", StringComparison.OrdinalIgnoreCase) >= 0))
+                    throw new InvalidOperationException("Per-kind btmp cap warning was not recorded.");
+                return true;
+            }
+            finally
+            {
+                UacLoginEventDeriver.TestMaxBinaryRowsPerKindOverride = prevRows;
+                UacLoginEventDeriver.TestMaxTextRowsOverride = prevTextRows;
+                TryDeleteDir(dir);
+            }
+        }
+
+        private static bool AnalyzeFolder_uac_binary_wtmp_oversized_tail_window()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ircol_uac_wtmp_tail_" + Guid.NewGuid().ToString("N"));
+            long? previousBinaryLimit = UacLoginEventDeriver.TestMaxBinarySourceBytesOverride;
+            try
+            {
+                string wtmpPath = Path.Combine(dir, "[root]", "var", "log");
+                Directory.CreateDirectory(wtmpPath);
+                File.WriteAllText(Path.Combine(dir, "uac.log"),
+                    "2026-07-27 19:30:00 +0000 INF Unix-like Artifacts Collector\r\n" +
+                    "2026-07-27 19:30:00 +0000 INF Operating system: linux\r\n",
+                    new UTF8Encoding(false));
+                byte[] tailRecords = new byte[0];
+                for (int i = 0; i < 10; i++)
+                {
+                    tailRecords = UacSelfTestConcat(tailRecords, UacSelfTestBuildLinuxUtmpRecord(
+                        7, 6000 + i, "pts/9", "tw/0", "tail" + i.ToString(CultureInfo.InvariantCulture), "",
+                        UacSelfTestUnixSeconds(new DateTime(2026, 7, 27, 12, 0, i, DateTimeKind.Utc)), 0,
+                        new int[4], 0, 0, i + 1));
+                }
+                File.WriteAllBytes(Path.Combine(wtmpPath, "wtmp-20260728"), tailRecords);
+                UacLoginEventDeriver.TestMaxBinarySourceBytesOverride = UtmpRecordSizeForSelfTest * 3L;
+                CaseData c = CaseManager.LoadCaseFromFolder(dir);
+                UacLoginEventDeriver.TestMaxBinarySourceBytesOverride = previousBinaryLimit;
+                string csvPath = CaseManager.ResolveArtifactPath(c, ArtifactNames.UacLoginEventsCsv);
+                List<Dictionary<string, string>> rows = CorrelationCsvHelper.ReadCsv(csvPath);
+                int tailRows = rows.Count(x =>
+                    CorrelationCsvHelper.Get(x, "User").StartsWith("tail", StringComparison.Ordinal));
+                if (tailRows != 3)
+                    throw new InvalidOperationException("Oversized wtmp tail window did not retain only the last three records.");
+                if (c.LoadWarnings == null || !c.LoadWarnings.Any(x =>
+                        x.IndexOf("earlier records were skipped", StringComparison.OrdinalIgnoreCase) >= 0))
+                    throw new InvalidOperationException("Oversized wtmp tail warning was not recorded.");
+                return true;
+            }
+            finally
+            {
+                UacLoginEventDeriver.TestMaxBinarySourceBytesOverride = previousBinaryLimit;
+                TryDeleteDir(dir);
+            }
+        }
+
+        private const int UtmpRecordSizeForSelfTest = 384;
+
+        private static long UacSelfTestUnixSeconds(DateTime utc)
+        {
+            return (long)(utc.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        }
+
+        private static byte[] UacSelfTestConcat(byte[] left, byte[] right)
+        {
+            byte[] combined = new byte[left.Length + right.Length];
+            if (left.Length > 0)
+                Buffer.BlockCopy(left, 0, combined, 0, left.Length);
+            if (right.Length > 0)
+                Buffer.BlockCopy(right, 0, combined, left.Length, right.Length);
+            return combined;
+        }
+
+        private static int[] UacSelfTestIpv4Words(string address)
+        {
+            byte[] bytes = IPAddress.Parse(address).GetAddressBytes();
+            int w0 = BitConverter.ToInt32(new byte[] { bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0 }, 0);
+            return new int[] { w0, 0, 0, 0 };
+        }
+
+        private static int[] UacSelfTestIpv6Words(string address)
+        {
+            byte[] bytes = IPAddress.Parse(address).GetAddressBytes();
+            int[] words = new int[4];
+            for (int i = 0; i < 4; i++)
+                words[i] = BitConverter.ToInt32(bytes, i * 4); // written back little-endian: raw network-order bytes on disk
+            return words;
+        }
+
+        private static byte[] UacSelfTestBuildLinuxUtmpRecord(short utType, int pid, string line, string id,
+            string user, string host, long tvSec, int tvUsec, int[] addrWords, short eTermination, short eExit,
+            int session)
+        {
+            return UacSelfTestBuildLinuxUtmpRecord(utType, pid, line, id,
+                string.IsNullOrEmpty(user) ? null : Encoding.UTF8.GetBytes(user), host, tvSec, tvUsec,
+                addrWords, eTermination, eExit, session);
+        }
+
+        private static byte[] UacSelfTestBuildLinuxUtmpRecord(short utType, int pid, string line, string id,
+            byte[] userBytes, string host, long tvSec, int tvUsec, int[] addrWords, short eTermination, short eExit,
+            int session)
+        {
+            var record = new byte[UtmpRecordSizeForSelfTest];
+            using (var ms = new MemoryStream(record))
+            using (var bw = new BinaryWriter(ms))
+            {
+                bw.Write(utType);
+                bw.Write((short)0);
+                bw.Write(pid);
+                UacSelfTestWriteFixedField(bw, line, 32);
+                UacSelfTestWriteFixedField(bw, id, 4);
+                if (userBytes == null)
+                    UacSelfTestWriteFixedField(bw, "", 32);
+                else
+                    UacSelfTestWriteFixedBytes(bw, userBytes, 32);
+                UacSelfTestWriteFixedField(bw, host, 256);
+                ms.Position = 332;
+                bw.Write(eTermination);
+                bw.Write(eExit);
+                bw.Write(session);
+                bw.Write((int)tvSec);
+                bw.Write(tvUsec);
+                for (int i = 0; i < 4; i++)
+                    bw.Write(addrWords != null && i < addrWords.Length ? addrWords[i] : 0);
+            }
+            return record;
+        }
+
+        private static void UacSelfTestWriteFixedField(BinaryWriter bw, string value, int length)
+        {
+            UacSelfTestWriteFixedBytes(bw, Encoding.UTF8.GetBytes(value ?? ""), length);
+        }
+
+        private static void UacSelfTestWriteFixedBytes(BinaryWriter bw, byte[] bytes, int length)
+        {
+            int copy = Math.Min(length, bytes != null ? bytes.Length : 0);
+            if (copy > 0)
+                bw.Write(bytes, 0, copy);
+            for (int i = copy; i < length; i++)
+                bw.Write((byte)0);
         }
 
         private static bool AnalyzeFolder_uac_auditd_groups_compound_events_and_decodes_commands()
