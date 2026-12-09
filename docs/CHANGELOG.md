@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+## [0.26.3] — 2026-12-09
+
+> 本版主題：**操作 log 改用新產品名稱**。無資料格式或相容性變更。
+
 ### Changed
 - **操作 log 檔名**：EXE 旁的操作 log 由 `logs/ir_collect.log` 改為 `logs/9SEC_EvidW.log`，與 EXE 名稱一致（`BuildInfo.LogFileName`）；GUI／主控台提示同步更新。升級後舊的 `ir_collect.log` 不再寫入，可自行保留或刪除。
 
