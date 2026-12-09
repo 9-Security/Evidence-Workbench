@@ -533,6 +533,9 @@ Feeds dumps to **your** external analyzer and ingests outputs. Tool **orchestrat
 
 - `Enable Guided Hunt Pack overlay` (`GuidedHuntEnabled`, default on): shows ATT&CK-mapped hunt leads in Summary and adds `guided_hunt` to `-analyze` output. When off, no rule matches are produced.
 - `Show "Collection Complete" message when Local Collect finishes` (default on).
+- **Event log message formatting budget per log** (`EventLogMessageFormatBudgetSeconds`, default `90`, `0` = always format): past the budget every event is still kept with its structured fields; only the display text falls back to cheaper values.
+- **Recent-file (7-day) scan time budget** (`RecentFileScanMaxSeconds`, default `120`, `0` = unlimited): bounds the `filesystem_7days.csv` scan; a truncated scan writes a `[TRUNCATED: …]` row.
+- **Collection ZIP compression** (`CollectionZipCompression`): `Fastest` (default, quicker packaging), `Optimal` (smallest ZIP), or `NoCompression`.
 
 ## 10. Troubleshooting
 

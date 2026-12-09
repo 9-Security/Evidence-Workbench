@@ -53,6 +53,7 @@ flag — the rules key on user-writable / non-standard locations, not on executi
 alone.
 
 > The self-test `GuidedHunt_demo_case_trips_expected_rules` loads this folder and
-> asserts that these rule IDs fire. It locates the folder by walking up from the
-> test EXE and skips silently when the folder is not found (for example, when the
-> review EXE runs from `%TEMP%`), so the standard regression does not always cover it.
+> asserts that these rule IDs fire and that the shared hash links both hosts. It
+> searches upward from the current directory and the test EXE; in a source checkout
+> (where `build_common.rsp` exists) a missing sample fails the test, so the standard
+> regression always covers it.
