@@ -12,7 +12,7 @@ namespace IR_Collect.Analysis
     /// Phase 3.1 - the "analysis layer" front door. Ingests a folder or supported evidence archive
     /// (another tool's triage output, a UAC archive, or an unzipped native case), runs the SAME facts-only
     /// correlation pipeline a loaded case uses (FactStoreBuildCoordinator + GuidedHunt), and emits a
-    /// summary_v3 JSON. No live host, no GUI. This is what turns IR_Collect from "a collector that also
+    /// summary_v3 JSON. No live host, no GUI. This is what turns the Workbench from "a collector that also
     /// analyzes" into "an analyzer you can point at anyone's collection".
     /// </summary>
     public static class AnalysisCli

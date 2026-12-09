@@ -8,7 +8,7 @@ namespace IR_Collect.Analysis
 {
     /// <summary>
     /// Phase 3.1b: when an ingested folder contains RAW hive/ESE files (Amcache.hve / SYSTEM / SRUDB.dat)
-    /// but not the derived CSVs the normalizers read, parse them offline with IR_Collect's own validated
+    /// but not the derived CSVs the normalizers read, parse them offline with the Workbench's own validated
     /// parsers and write canonical collector CSVs to the requested analysis output root (via the shared
     /// ExecutionArtifactCsvWriter, so the format cannot drift). This is what lets `-analyze` produce
     /// Amcache/ShimCache/SRUM facts from a foreign triage package. Existing output CSVs are never overwritten. Best-effort: a parser that falls back

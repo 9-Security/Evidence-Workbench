@@ -51,7 +51,7 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 | **SBOM.md** | 建置輸入、runtime dependencies、簽章與相依治理 |
 | **DEMO.md** / **DEMO.zh-TW.md** | 合成雙主機案卷的離線分析導覽 |
 
-**Agent 規則**以專案根目錄 `AGENTS.md` 為跨工具入口，並與 `.cursor/rules/ir-collect-agents.mdc` 保持同義。
+**Agent 規則**以專案根目錄 `AGENTS.md` 為跨工具入口，並與 `.cursor/rules/evidence-workbench-agents.mdc` 保持同義。
 
 ### 2. 執行 (Usage)
 

@@ -481,7 +481,7 @@ namespace IR_Collect.Analysis
 
         /// <summary>
         /// Phase 3.1 (analysis layer): build a CaseData from an arbitrary folder of already-collected
-        /// artifacts - another tool's triage output, or an unzipped IR_Collect case - WITHOUT extracting a
+        /// artifacts - another tool's triage output, or an unzipped Workbench case - WITHOUT extracting a
         /// ZIP and WITHOUT touching the live host. The selected folder is an immutable evidence root;
         /// canonical CSVs, filtered EVTX, ShellBags, workflow, caches, and reports use separate locations.
         /// </summary>

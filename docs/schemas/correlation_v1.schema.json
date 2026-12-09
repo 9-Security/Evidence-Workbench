@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/9-Security/IR_Collect/docs/schemas/correlation_v1.schema.json",
+  "$id": "https://github.com/9-Security/Evidence-Workbench/docs/schemas/correlation_v1.schema.json",
   "title": "9SEC Evidence Workbench correlation_v1",
   "description": "Output of `9SEC_EvidW.exe -correlate` — cross-host shared-entity and temporal correlation.",
   "type": "object",
@@ -9,7 +9,7 @@
     "export_schema": { "const": "correlation_v1" },
     "generated_at": { "type": "string", "description": "UTC ISO-8601 generation time." },
     "tool_name": { "type": "string" },
-    "tool_version": { "type": "string", "description": "Major.Minor.Build of the producing IR_Collect build." },
+    "tool_version": { "type": "string", "description": "Major.Minor.Build of the producing 9SEC Evidence Workbench build." },
     "host_count": { "type": "integer" },
     "ready_hosts": { "type": "integer" },
     "skipped_hosts": { "type": "integer" },
