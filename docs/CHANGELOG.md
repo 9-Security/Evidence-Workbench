@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+## [0.26.2] — 2026-12-09
+
+> 本版主題：**發布封裝修正**。工具功能與 v0.26.1 相同，無相容性變更。
+
 ### Fixed
 - **Release checksum sidecar**：`PackageRelease.ps1` 產生的 `.zip.sha256` 改用 LF 換行（`sha256sum` 格式），Linux／macOS 可直接 `sha256sum -c` 驗證；既有各版 Release 的 sidecar 已重新產生為相同格式（雜湊不變）。
 

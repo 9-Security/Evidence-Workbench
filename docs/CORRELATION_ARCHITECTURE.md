@@ -9,7 +9,7 @@ time-window correlation 與 multi-hop Investigation Graph 均已實作。第 6 �
 
 **最後更新**: 2026-12-09
 
-**對齊版本**: v0.26.1
+**對齊版本**: v0.26.2
 
 ---
 
