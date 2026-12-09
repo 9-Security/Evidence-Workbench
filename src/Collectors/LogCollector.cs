@@ -45,7 +45,7 @@ namespace IR_Collect.Collectors
             }
             if (failed > 0)
             {
-                Console.WriteLine("    Event logs: {0} exported, {1} failed (check logs/ir_collect.log).", exported, failed);
+                Console.WriteLine("    Event logs: {0} exported, {1} failed (check {2}).", exported, failed, BuildInfo.LogFileRelativePath);
                 throw new InvalidOperationException(string.Format("Event log export incomplete: {0} failed.", failed));
             }
 

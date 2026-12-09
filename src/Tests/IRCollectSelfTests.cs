@@ -213,6 +213,7 @@ namespace IR_Collect.Tests
             failed += RunOne("Security_ConfigManager_export_never_plaintext_secrets", Security_ConfigManager_export_never_plaintext_secrets, sb) ? 0 : 1;
             failed += RunOne("Security_ConfigManager_export_readonly_live_config", Security_ConfigManager_export_readonly_live_config, sb) ? 0 : 1;
             failed += RunOne("ConfigManager_collection_tuning_keys_have_defaults_and_normalize", ConfigManager_collection_tuning_keys_have_defaults_and_normalize, sb) ? 0 : 1;
+            failed += RunOne("Logger_writes_operator_log_under_product_name", Logger_writes_operator_log_under_product_name, sb) ? 0 : 1;
             failed += RunOne("CollectionModeProfile_normalize_and_cases", CollectionModeProfile_normalize_and_cases, sb) ? 0 : 1;
             failed += RunOne("CollectionModeProfile_forensic_strict_blocks_outbound_helpers", CollectionModeProfile_forensic_strict_blocks_outbound_helpers, sb) ? 0 : 1;
             failed += RunOne("CollectionModeProfile_standard_allows_outbound_helpers", CollectionModeProfile_standard_allows_outbound_helpers, sb) ? 0 : 1;
@@ -6101,6 +6102,21 @@ namespace IR_Collect.Tests
 
         // The ZIP compression, Event Log formatting budget and recent-file scan budget keys are editable in
         // Settings: they need ConfigManager defaults, and the Settings normalizers must keep collector semantics.
+        private static bool Logger_writes_operator_log_under_product_name()
+        {
+            if (BuildInfo.LogFileName != "9SEC_EvidW.log") return false;
+            if (BuildInfo.LogFileRelativePath != "logs\\9SEC_EvidW.log") return false;
+            string marker = "selftest-log-marker-" + Guid.NewGuid().ToString("N");
+            Logger.Info(marker);
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory ?? "", "logs", BuildInfo.LogFileName);
+            if (!File.Exists(path)) return false;
+            string text;
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var sr = new StreamReader(fs))
+                text = sr.ReadToEnd();
+            return text.IndexOf(marker, StringComparison.Ordinal) >= 0;
+        }
+
         private static bool ConfigManager_collection_tuning_keys_have_defaults_and_normalize()
         {
             var cm = new ConfigManager();
