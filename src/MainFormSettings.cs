@@ -255,6 +255,15 @@ namespace IR_Collect
             TextBox tEventLogDays = new TextBox() { Left = 20, Top = y, Width = 120, Text = config.Get("EventLogDays") }; y += 28;
             Label l7 = new Label() { Text = "Event log max events per log (1–100000):", Left = 20, Top = y, Width = 460 }; y += 22;
             TextBox tEventLogMax = new TextBox() { Left = 20, Top = y, Width = 120, Text = config.Get("EventLogMaxEvents") }; y += 28;
+            Label lEventLogFmt = new Label() { Text = "Event log message formatting budget per log (seconds, 0 = always format; 0–3600). Past the budget, events are kept with structured fields only:", Left = 20, Top = y, Width = 460, Height = 32 }; y += 34;
+            TextBox tEventLogFmt = new TextBox() { Left = 20, Top = y, Width = 120, Text = config.Get("EventLogMessageFormatBudgetSeconds") }; y += 28;
+            Label lRecentScan = new Label() { Text = "Recent-file (7-day) scan time budget (seconds, 0 = unlimited; 0–86400):", Left = 20, Top = y, Width = 460 }; y += 22;
+            TextBox tRecentScan = new TextBox() { Left = 20, Top = y, Width = 120, Text = config.Get("RecentFileScanMaxSeconds") }; y += 28;
+            Label lZipLevel = new Label() { Text = "Collection ZIP compression (Fastest = quicker packaging, larger ZIP):", Left = 20, Top = y, Width = 460 }; y += 22;
+            ComboBox cbZipLevel = new ComboBox() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 20, Top = y, Width = 200 };
+            cbZipLevel.Items.AddRange(new object[] { ConfigManager.ZipCompressionFastest, ConfigManager.ZipCompressionOptimal, ConfigManager.ZipCompressionNone });
+            cbZipLevel.SelectedItem = ConfigManager.NormalizeZipCompression(config.Get("CollectionZipCompression"));
+            y += 30;
 
             CheckBox chkDeleteOutput = new CheckBox() { Text = "Delete output directory after creating ZIP", Left = 20, Top = y, Width = 460, Checked = config.Get("DeleteOutputDirAfterZip") != "0" }; y += 26;
             CheckBox chkSqlite = new CheckBox() { Text = "Write Fact Store to SQLite when building (Phase B3)", Left = 20, Top = y, Width = 460, Checked = config.Get("FactStoreWriteSqlite") == "1" }; y += 24;
@@ -382,6 +391,14 @@ namespace IR_Collect
                 if (int.TryParse(tEventLogMax.Text.Trim(), out n) && n > 0)
                     eventLogMax = Math.Min(n, 100000);
                 config.Set("EventLogMaxEvents", eventLogMax.ToString());
+                config.Set("EventLogMessageFormatBudgetSeconds", ConfigManager.NormalizeSecondsSetting(
+                    tEventLogFmt.Text, IR_Collect.Utils.EventLogFilteredCsvExporter.DefaultFilteredEventLogFormatBudgetSeconds, 3600).ToString());
+                // A negative value already in config.ini means "unlimited" to the collector; keep that meaning as 0.
+                string recentScanText = (tRecentScan.Text ?? "").Trim();
+                if (int.TryParse(recentScanText, out n) && n < 0) recentScanText = "0";
+                config.Set("RecentFileScanMaxSeconds", ConfigManager.NormalizeSecondsSetting(
+                    recentScanText, ConfigManager.DefaultRecentFileScanMaxSeconds, 86400).ToString());
+                config.Set("CollectionZipCompression", ConfigManager.NormalizeZipCompression(cbZipLevel.SelectedItem as string));
                 config.Set("DeleteOutputDirAfterZip", chkDeleteOutput.Checked ? "1" : "0");
                 config.Set("FactStoreWriteSqlite", chkSqlite.Checked ? "1" : "0");
                 config.Set("FactStoreAutoBuild", chkAutoBuild.Checked ? "1" : "0");
@@ -457,6 +474,9 @@ namespace IR_Collect
             f.Controls.Add(l5); f.Controls.Add(t4);
             f.Controls.Add(l6); f.Controls.Add(tEventLogDays);
             f.Controls.Add(l7); f.Controls.Add(tEventLogMax);
+            f.Controls.Add(lEventLogFmt); f.Controls.Add(tEventLogFmt);
+            f.Controls.Add(lRecentScan); f.Controls.Add(tRecentScan);
+            f.Controls.Add(lZipLevel); f.Controls.Add(cbZipLevel);
             f.Controls.Add(chkDeleteOutput);
             f.Controls.Add(chkSqlite);
             f.Controls.Add(chkAutoBuild);

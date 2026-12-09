@@ -60,7 +60,33 @@ namespace IR_Collect
             Settings["MemoryAnalyzeValidationMode"] = "directory_has_files";
             Settings["MemoryAnalyzeRequiredPatterns"] = "";
             Settings["GuidedHuntEnabled"] = "1";
+            Settings["CollectionZipCompression"] = ZipCompressionFastest;
+            Settings["EventLogMessageFormatBudgetSeconds"] = IR_Collect.Utils.EventLogFilteredCsvExporter.DefaultFilteredEventLogFormatBudgetSeconds.ToString();
+            Settings["RecentFileScanMaxSeconds"] = DefaultRecentFileScanMaxSeconds.ToString();
             Load();
+        }
+
+        public const string ZipCompressionFastest = "Fastest";
+        public const string ZipCompressionOptimal = "Optimal";
+        public const string ZipCompressionNone = "NoCompression";
+        public const int DefaultRecentFileScanMaxSeconds = 120;
+
+        /// <summary>Canonical CollectionZipCompression value; unknown or empty input falls back to Fastest.</summary>
+        public static string NormalizeZipCompression(string value)
+        {
+            string v = (value ?? "").Trim();
+            if (v.Equals(ZipCompressionOptimal, StringComparison.OrdinalIgnoreCase)) return ZipCompressionOptimal;
+            if (v.Equals(ZipCompressionNone, StringComparison.OrdinalIgnoreCase) || v.Equals("None", StringComparison.OrdinalIgnoreCase))
+                return ZipCompressionNone;
+            return ZipCompressionFastest;
+        }
+
+        /// <summary>Parse a non-negative seconds value from Settings, clamped to max; invalid or negative input yields fallback.</summary>
+        public static int NormalizeSecondsSetting(string text, int fallback, int max)
+        {
+            int n;
+            if (!int.TryParse((text ?? "").Trim(), out n) || n < 0) return fallback;
+            return Math.Min(n, max);
         }
 
         public void Load()

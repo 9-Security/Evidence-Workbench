@@ -141,8 +141,8 @@ namespace IR_Collect.Collectors
 
             // Wall-clock budget so the recursive scan can't run away on a large profile (the recursive
             // walk + per-file SHA-256 of C:\Users + ProgramData can take tens of minutes on a dev box).
-            // Configurable; 0 or negative = unlimited (full forensic scan). Truncation is logged honestly.
-            int maxSeconds = 120;
+            // Configurable in Advanced -> Settings; 0 or negative = unlimited (full forensic scan). Truncation is logged honestly.
+            int maxSeconds = ConfigManager.DefaultRecentFileScanMaxSeconds;
             try { int p; if (int.TryParse(new ConfigManager().Get("RecentFileScanMaxSeconds"), out p)) maxSeconds = p; } catch { }
             DateTime deadline = maxSeconds > 0 ? DateTime.UtcNow.AddSeconds(maxSeconds) : DateTime.MaxValue;
             bool truncated = false;
@@ -179,7 +179,7 @@ namespace IR_Collect.Collectors
                     }
                     if (truncated)
                     {
-                        sw.WriteLine(string.Format("\"[TRUNCATED: recent-file scan stopped to bound live-response time after ~{0}s / {1} files scanned; set config.ini RecentFileScanMaxSeconds higher (0 = unlimited) for a fuller scan]\",0,\"\",\"\",\"\",\"\"", maxSeconds, scannedFilesCount));
+                        sw.WriteLine(string.Format("\"[TRUNCATED: recent-file scan stopped to bound live-response time after ~{0}s / {1} files scanned; raise the recent-file scan budget in Advanced -> Settings (RecentFileScanMaxSeconds; 0 = unlimited) for a fuller scan]\",0,\"\",\"\",\"\",\"\"", maxSeconds, scannedFilesCount));
                         Console.WriteLine(string.Format("    (Scan truncated at {0}s budget: {1} files scanned, {2} recent files captured.)", maxSeconds, scannedFilesCount, count));
                     }
                     if (skipAccessDenied > 0 || skipPathTooLong > 0)

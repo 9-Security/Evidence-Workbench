@@ -990,7 +990,7 @@ namespace IR_Collect
                 stagedZip = AtomicFile.CreateTempPath(zipFile);
                 CompressionLevel level = GetConfiguredCompressionLevel();
                 var sw = Stopwatch.StartNew();
-                Console.WriteLine("[i] Packaging (compression: " + level + "; set config.ini CollectionZipCompression=Optimal for smallest output)...");
+                Console.WriteLine("[i] Packaging (compression: " + level + "; choose Optimal in Advanced -> Settings for smallest output)...");
                 ZipFile.CreateFromDirectory(sourceDir, stagedZip, level, false);
                 File.Move(stagedZip, Path.GetFullPath(zipFile));
                 stagedZip = null;
@@ -1052,20 +1052,15 @@ namespace IR_Collect
         }
 
         // Live-response packaging favors speed: the ZIP is a transient transport artifact and the large
-        // MFT/raw files compress slowly. Configurable via config.ini CollectionZipCompression
-        // (Fastest | Optimal | NoCompression); default Fastest (packs notably faster, somewhat larger).
+        // MFT/raw files compress slowly. Configurable in Advanced -> Settings (CollectionZipCompression:
+        // Fastest | Optimal | NoCompression); default Fastest (packs notably faster, somewhat larger).
         private static CompressionLevel GetConfiguredCompressionLevel()
         {
             try
             {
-                string v = new ConfigManager().Get("CollectionZipCompression");
-                if (!string.IsNullOrWhiteSpace(v))
-                {
-                    v = v.Trim();
-                    if (v.Equals("Optimal", StringComparison.OrdinalIgnoreCase)) return CompressionLevel.Optimal;
-                    if (v.Equals("NoCompression", StringComparison.OrdinalIgnoreCase) || v.Equals("None", StringComparison.OrdinalIgnoreCase)) return CompressionLevel.NoCompression;
-                    if (v.Equals("Fastest", StringComparison.OrdinalIgnoreCase)) return CompressionLevel.Fastest;
-                }
+                string v = ConfigManager.NormalizeZipCompression(new ConfigManager().Get("CollectionZipCompression"));
+                if (v == ConfigManager.ZipCompressionOptimal) return CompressionLevel.Optimal;
+                if (v == ConfigManager.ZipCompressionNone) return CompressionLevel.NoCompression;
             }
             catch (Exception ex) { Logger.Warning("GetConfiguredCompressionLevel: " + (ex.Message ?? "")); }
             return CompressionLevel.Fastest;
@@ -1183,7 +1178,9 @@ namespace IR_Collect
         }
 
 
-        /// <summary>Run external command via cmd. Paths/args with " or &amp; are escaped via EscapeArgForCmd.</summary>
+        /// <summary>Run allow-listed System32 tools, via cmd.exe or directly (RunProcessDirect). Callers pass fixed
+        /// literal arguments or values validated upstream (drive letter A-Z, SID format); EscapeArgForCmd is not
+        /// applied on these paths.</summary>
         public static class CommandHelper
         {
             private sealed class CommandResult

@@ -7,6 +7,11 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Settings 完整性**：`CollectionZipCompression`、`EventLogMessageFormatBudgetSeconds`、`RecentFileScanMaxSeconds` 原本只能在 `config.ini` 修改，現在可在 **Advanced → Settings** 設定，並由 `ConfigManager` 提供預設值（`Fastest`／`90`／`120`，與既有行為相同）。主控台與 `filesystem_7days.csv` 截斷列的提示改指向 Settings。新增自測 `ConfigManager_collection_tuning_keys_have_defaults_and_normalize`。
+- **範例案卷自測**：`GuidedHunt_demo_case_trips_expected_rules` 改從目前目錄與 EXE 目錄向上尋找 `docs/sample-case`；review EXE 在 `%TEMP%` 執行時原本找不到範例而靜默通過，現在會實際執行，且在原始碼 checkout 中缺少範例時判定失敗。
+- `CommandHelper` 的程式註解更正為實際的參數處理方式（固定字面參數或上游驗證值，未套用 `EscapeArgForCmd`）。
+
 ### Changed
 - **文件校準**：README（雙語）、docs/README、SPEC、ARTIFACTS、CORRELATION_ARCHITECTURE、SECURITY、雙語使用手冊與 FIELD_SOP、SMOKE_RUN、REGRESSION_RUN、DEMO 對齊 v0.26.0 程式行為：Diff 需先按 **Compare**、Summary 實際區塊順序（Load warnings 改為載入對話框）、Correlation 選單完整項目、GUI 分頁實際名稱、CLI 預設輸出位置與完整 exit code、記憶體 preset／驗證模式值、analyst workflow 存放位置、`system_info.txt`、WMI 網路來源、瀏覽器範圍、`collection_timing.txt`、normalizer 實際行為與 ShellBags 已內建解析；`summary_v3`／`correlation_v1`／`graph_v1` JSON Schema 補上程式實際輸出的欄位與型別（Key/Value 計數陣列、可為 null 的 `source_evidence_sha256`）。`CURSOR_ENGINEERING_PLAN` 的本機絕對路徑改為相對連結。未變更程式行為。
 

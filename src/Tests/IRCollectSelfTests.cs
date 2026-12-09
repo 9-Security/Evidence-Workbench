@@ -212,6 +212,7 @@ namespace IR_Collect.Tests
             failed += RunOne("Security_MemoryHandoff_fully_qualified_paths", Security_MemoryHandoff_fully_qualified_paths, sb) ? 0 : 1;
             failed += RunOne("Security_ConfigManager_export_never_plaintext_secrets", Security_ConfigManager_export_never_plaintext_secrets, sb) ? 0 : 1;
             failed += RunOne("Security_ConfigManager_export_readonly_live_config", Security_ConfigManager_export_readonly_live_config, sb) ? 0 : 1;
+            failed += RunOne("ConfigManager_collection_tuning_keys_have_defaults_and_normalize", ConfigManager_collection_tuning_keys_have_defaults_and_normalize, sb) ? 0 : 1;
             failed += RunOne("CollectionModeProfile_normalize_and_cases", CollectionModeProfile_normalize_and_cases, sb) ? 0 : 1;
             failed += RunOne("CollectionModeProfile_forensic_strict_blocks_outbound_helpers", CollectionModeProfile_forensic_strict_blocks_outbound_helpers, sb) ? 0 : 1;
             failed += RunOne("CollectionModeProfile_standard_allows_outbound_helpers", CollectionModeProfile_standard_allows_outbound_helpers, sb) ? 0 : 1;
@@ -1041,9 +1042,10 @@ namespace IR_Collect.Tests
         {
             try
             {
-                string sampleRoot = LocateSampleCaseRoot();
+                bool inRepoCheckout;
+                string sampleRoot = LocateSampleCaseRoot(out inRepoCheckout);
                 if (string.IsNullOrEmpty(sampleRoot))
-                    return true; // committed sample not on disk here; nothing to guard
+                    return !inRepoCheckout; // a source checkout must ship the sample; elsewhere nothing to guard
 
                 string wkstn = Path.Combine(sampleRoot, "WKSTN-07");
                 string srv = Path.Combine(sampleRoot, "FILE-SRV01");
@@ -1085,21 +1087,33 @@ namespace IR_Collect.Tests
             return set;
         }
 
-        // Walk up from the executable directory looking for the committed sample case.
-        private static string LocateSampleCaseRoot()
+        // Walk up from the current directory and the executable directory looking for the committed sample
+        // case. The review EXE runs from %TEMP%, so the executable directory alone never reaches the repo;
+        // run_review_regression.bat sets the current directory to the repo root. inRepoCheckout is true when
+        // a start directory (or a parent) holds build_common.rsp, i.e. the test runs from a source checkout
+        // where the committed sample must exist.
+        private static string LocateSampleCaseRoot(out bool inRepoCheckout)
         {
-            try
+            inRepoCheckout = false;
+            var starts = new List<string>();
+            try { starts.Add(Environment.CurrentDirectory); } catch { /* best-effort */ }
+            try { starts.Add(AppDomain.CurrentDomain.BaseDirectory); } catch { /* best-effort */ }
+            foreach (string start in starts)
             {
-                var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
-                for (int i = 0; i < 8 && dir != null; i++)
+                try
                 {
-                    string candidate = Path.Combine(dir.FullName, Path.Combine("docs", "sample-case"));
-                    if (File.Exists(Path.Combine(candidate, "WKSTN-07", IR_Collect.ArtifactNames.SystemInfoTxt)))
-                        return candidate;
-                    dir = dir.Parent;
+                    var dir = new DirectoryInfo(start);
+                    for (int i = 0; i < 8 && dir != null; i++)
+                    {
+                        if (File.Exists(Path.Combine(dir.FullName, "build_common.rsp"))) inRepoCheckout = true;
+                        string candidate = Path.Combine(dir.FullName, Path.Combine("docs", "sample-case"));
+                        if (File.Exists(Path.Combine(candidate, "WKSTN-07", IR_Collect.ArtifactNames.SystemInfoTxt)))
+                            return candidate;
+                        dir = dir.Parent;
+                    }
                 }
+                catch { /* best-effort: try the next start directory */ }
             }
-            catch { /* best-effort */ }
             return null;
         }
 
@@ -6083,6 +6097,25 @@ namespace IR_Collect.Tests
             {
                 TryDeleteDir(dir);
             }
+        }
+
+        // The ZIP compression, Event Log formatting budget and recent-file scan budget keys are editable in
+        // Settings: they need ConfigManager defaults, and the Settings normalizers must keep collector semantics.
+        private static bool ConfigManager_collection_tuning_keys_have_defaults_and_normalize()
+        {
+            var cm = new ConfigManager();
+            foreach (string key in new[] { "CollectionZipCompression", "EventLogMessageFormatBudgetSeconds", "RecentFileScanMaxSeconds" })
+                if (!cm.Settings.ContainsKey(key)) return false;
+            if (ConfigManager.NormalizeZipCompression(null) != ConfigManager.ZipCompressionFastest) return false;
+            if (ConfigManager.NormalizeZipCompression("bogus") != ConfigManager.ZipCompressionFastest) return false;
+            if (ConfigManager.NormalizeZipCompression(" optimal ") != ConfigManager.ZipCompressionOptimal) return false;
+            if (ConfigManager.NormalizeZipCompression("None") != ConfigManager.ZipCompressionNone) return false;
+            if (ConfigManager.NormalizeZipCompression("NoCompression") != ConfigManager.ZipCompressionNone) return false;
+            if (ConfigManager.NormalizeSecondsSetting("abc", 90, 3600) != 90) return false;
+            if (ConfigManager.NormalizeSecondsSetting("-5", 90, 3600) != 90) return false;
+            if (ConfigManager.NormalizeSecondsSetting("0", 90, 3600) != 0) return false;
+            if (ConfigManager.NormalizeSecondsSetting(" 45 ", 90, 3600) != 45) return false;
+            return ConfigManager.NormalizeSecondsSetting("999999", 90, 3600) == 3600;
         }
 
         private static bool Security_ConfigManager_export_readonly_live_config()

@@ -638,6 +638,9 @@ Cache 採原子發布，並以 best effort 將 ACL 限制為目前使用者。�
 
 - `Enable Guided Hunt Pack overlay`（`GuidedHuntEnabled`，預設開啟）：在 Summary 顯示對應 ATT&CK 的 hunt leads，並在 `-analyze` 輸出加入 `guided_hunt`。關閉時不產生任何規則命中。
 - `Show "Collection Complete" message when Local Collect finishes`（預設開啟）。
+- **Event log message formatting budget per log**（`EventLogMessageFormatBudgetSeconds`，預設 `90`，`0` 為一律格式化）：超過預算後仍保留每筆事件與結構化欄位，只有顯示文字改用較省時的值。
+- **Recent-file (7-day) scan time budget**（`RecentFileScanMaxSeconds`，預設 `120`，`0` 為不限）：限制 `filesystem_7days.csv` 掃描時間；被截斷時會寫入一列 `[TRUNCATED: …]`。
+- **Collection ZIP compression**（`CollectionZipCompression`）：`Fastest`（預設，打包較快）、`Optimal`（ZIP 最小）或 `NoCompression`。
 
 ## 10. 常見問題排除
 
