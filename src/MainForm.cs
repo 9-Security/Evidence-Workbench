@@ -741,7 +741,7 @@ namespace IR_Collect
             this.comboCorrelationSource.Location = new Point(92, filterRowY);
             this.comboCorrelationSource.Size = new Size(110, 24);
             this.comboCorrelationSource.Font = new Font("Segoe UI", 10F);
-            this.comboCorrelationSource.Items.AddRange(new object[] { "(All)", "Process", "EventLog", "MFT", "ActivityTimeline", "Autorun", "Service", "ScheduledTask", "StoredCredential", "KerberosTicketCache", "USN", "BAM", "DAM", "BITS", "JumpList", "WmiPersistence", "Amcache", "ShimCache", "ShellBags", "SRUMNetwork", "SRUMApp", "UacEvidence", "UacAccount", "UacPackage", "UacWebServer", "UacShellHistory", "UacPersistence", "UacJournalFile", "UacBootSession", "UacLoginEvent", "UacAudit", "UacSystemLog", "UacAuth", "UacNetworkConnection" });
+            this.comboCorrelationSource.Items.AddRange(new object[] { "(All)", "Process", "EventLog", "MFT", "ActivityTimeline", "Autorun", "Service", "ScheduledTask", "StoredCredential", "KerberosTicketCache", "USN", "BAM", "DAM", "BITS", "JumpList", "WmiPersistence", "Amcache", "ShimCache", "ShellBags", "SRUMNetwork", "SRUMApp", "UacEvidence", "UacAccount", "UacPackage", "UacWebServer", "UacShellHistory", "UacPersistence", "UacJournalFile", "UacBootSession", "UacLoginEvent", "UacAudit", "UacSystemLog", "UacAuth", "UacNetworkConnection", "UacProcessLink", "UacHiddenProcess" });
             this.comboCorrelationSource.SelectedIndex = 0;
 
             var lblFilterConfidence = new Label();
@@ -1125,6 +1125,8 @@ namespace IR_Collect
             TabControl subBasic = CreateSubTabControl();
             AddTabIfExists(subBasic, CreateSystemInfoTab(c));
             AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.ProcessListCsv) != null ? CreateDeferredTab("Processes", () => LoadCsvDataForTab(c, "Processes", ArtifactNames.ProcessListCsv), data => BuildCsvTabFromData("Processes", data as CsvTabData)) : null);
+            AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.UacProcessLinksCsv) != null ? CreateDeferredTab("UAC Process Links", () => LoadCsvDataForTab(c, "UAC Process Links", ArtifactNames.UacProcessLinksCsv), data => BuildCsvTabFromData("UAC Process Links", data as CsvTabData)) : null);
+            AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.UacHiddenProcessesCsv) != null ? CreateDeferredTab("UAC Hidden Processes", () => LoadCsvDataForTab(c, "UAC Hidden Processes", ArtifactNames.UacHiddenProcessesCsv), data => BuildCsvTabFromData("UAC Hidden Processes", data as CsvTabData)) : null);
             AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.UacNetworkConnectionsCsv) != null ? CreateDeferredTab("UAC Network Connections", () => LoadCsvDataForTab(c, "UAC Network Connections", ArtifactNames.UacNetworkConnectionsCsv), data => BuildCsvTabFromData("UAC Network Connections", data as CsvTabData)) : null);
             AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.UacAccountsCsv) != null ? CreateDeferredTab("UAC Accounts", () => LoadCsvDataForTab(c, "UAC Accounts", ArtifactNames.UacAccountsCsv), data => BuildCsvTabFromData("UAC Accounts", data as CsvTabData)) : null);
             AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.UacPackagesCsv) != null ? CreateDeferredTab("UAC Packages", () => LoadCsvDataForTab(c, "UAC Packages", ArtifactNames.UacPackagesCsv), data => BuildCsvTabFromData("UAC Packages", data as CsvTabData)) : null);
@@ -2219,6 +2221,8 @@ namespace IR_Collect
             sb.AppendLine("<tr><td>Artifacts (files)</td><td>" + GetExtractedArtifactFileCount(c) + "</td></tr>");
             sb.AppendLine("<tr><td>MFT records</td><td>" + ((c.MftEntries != null) ? c.MftEntries.Count.ToString("N0") : "0") + "</td></tr>");
             AppendHtmlCountRow(sb, "Processes", CountCsvRows(GetArtifactPath(c, ArtifactNames.ProcessListCsv)));
+            AppendHtmlCountRow(sb, "UAC process links", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacProcessLinksCsv)));
+            AppendHtmlCountRow(sb, "UAC hidden processes", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacHiddenProcessesCsv)));
             AppendHtmlCountRow(sb, "UAC network connections", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacNetworkConnectionsCsv)));
             AppendHtmlCountRow(sb, "UAC accounts", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacAccountsCsv)));
             AppendHtmlCountRow(sb, "UAC packages", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacPackagesCsv)));
@@ -2429,6 +2433,8 @@ namespace IR_Collect
 
             payload.Counts = new Dictionary<string, int>();
             payload.Counts["processes"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.ProcessListCsv)));
+            payload.Counts["uac_process_links"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacProcessLinksCsv)));
+            payload.Counts["uac_hidden_processes"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacHiddenProcessesCsv)));
             payload.Counts["uac_network_connections"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacNetworkConnectionsCsv)));
             payload.Counts["uac_accounts"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacAccountsCsv)));
             payload.Counts["uac_packages"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacPackagesCsv)));

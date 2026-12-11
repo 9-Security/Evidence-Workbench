@@ -38,23 +38,26 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 fact.SourceFile = ArtifactNames.UacPersistenceCsv;
                 fact.RawRef = ArtifactNames.UacPersistenceCsv + ":" + (i + 2);
                 fact.ParseLevel = FactProvenanceMetadata.StructuredParseLevel;
-                fact.Details = "platform=" + (platform ?? "") +
-                    "; mechanism=" + (mechanism ?? "") +
-                    "; scope=" + (scope ?? "") +
-                    "; name=" + (name ?? "") +
-                    "; enabled_state=" + (enabledState ?? "") +
-                    "; trigger=" + (trigger ?? "") +
-                    "; source=" + (sourcePath ?? "") +
-                    "; source_line=" + (lineNumber ?? "") +
+                fact.Details = "platform=" + UacAuthDetailEscape.EscapeValue(platform ?? "") +
+                    "; mechanism=" + UacAuthDetailEscape.EscapeValue(mechanism ?? "") +
+                    "; scope=" + UacAuthDetailEscape.EscapeValue(scope ?? "") +
+                    "; name=" + UacAuthDetailEscape.EscapeValue(name ?? "") +
+                    "; enabled_state=" + UacAuthDetailEscape.EscapeValue(enabledState ?? "") +
+                    "; trigger=" + UacAuthDetailEscape.EscapeValue(trigger ?? "") +
+                    "; source=" + UacAuthDetailEscape.EscapeValue(sourcePath ?? "") +
+                    "; source_line=" + UacAuthDetailEscape.EscapeValue(lineNumber ?? "") +
                     (string.IsNullOrWhiteSpace(details) ? "" : "; " + details.Trim());
                 fact.ParserNote = "Configuration presence does not by itself prove execution, maliciousness, or current enablement.";
 
                 AddEntity(fact, "PersistenceMechanism", mechanism);
                 AddEntity(fact, "PersistenceName", name);
                 AddEntity(fact, "User", user);
+                AddEntity(fact, "PersistenceExecutable", executable);
+                AddEntity(fact, "PersistenceSource", sourcePath);
                 AddEntity(fact, "Path", executable);
                 AddEntity(fact, "Path", sourcePath);
-                AddEntity(fact, "CommandLine", JoinCommand(executable, arguments));
+                string bodyCommand = CorrelationCsvHelper.Get(row, "CommandLine");
+                AddEntity(fact, "CommandLine", string.IsNullOrEmpty(bodyCommand) ? JoinCommand(executable, arguments) : bodyCommand);
                 AddEntity(fact, "Hash", fingerprint);
                 if (IsServiceMechanism(mechanism)) AddEntity(fact, "ServiceName", name);
                 if (IsTaskMechanism(mechanism)) AddEntity(fact, "TaskName", name);

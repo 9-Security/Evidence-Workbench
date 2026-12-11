@@ -21,6 +21,7 @@ namespace IR_Collect.Analysis
             return StringLen(row.TimeUtc) + StringLen(row.TimeParseStatus) + StringLen(row.Host) +
                 StringLen(row.Identifier) + StringLen(row.ProcessId) + StringLen(row.Uid) + StringLen(row.Unit) +
                 StringLen(row.Priority) + StringLen(row.Transport) + StringLen(row.Executable) +
+                StringLen(row.JournalExe) + StringLen(row.JournalComm) +
                 StringLen(row.CommandLine) + StringLen(row.Message) + StringLen(row.BootId) +
                 StringLen(row.Seqnum) + StringLen(row.SourcePath) + StringLen(row.Details);
         }

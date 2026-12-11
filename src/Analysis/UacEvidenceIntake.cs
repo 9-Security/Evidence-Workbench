@@ -102,6 +102,8 @@ namespace IR_Collect.Analysis
             HashSet<string> normalizedPackageSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacPackagesCsv);
             HashSet<string> normalizedWebServerSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacWebServerEventsCsv);
             HashSet<string> normalizedFileHashSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacFileHashesCsv);
+            HashSet<string> normalizedProcessLinkSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacProcessLinksCsv);
+            HashSet<string> normalizedHiddenProcessSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacHiddenProcessesCsv);
             try
             {
                 AtomicFile.WriteText(output, new UTF8Encoding(false), delegate(StreamWriter sw)
@@ -110,13 +112,15 @@ namespace IR_Collect.Analysis
                     foreach (EvidenceFile evidence in evidenceFiles)
                     {
                         if (evidence == null || string.IsNullOrWhiteSpace(evidence.RelPath)) continue;
-                        string category = Classify(evidence.RelPath);
+                        string category = normalizedPersistenceSources.Contains(NormalizeRelativePath(evidence.RelPath))
+                            ? "Persistence" : Classify(evidence.RelPath);
                         string status = ResolveAnalysisStatus(outputRoot, evidence.RelPath, category,
                             normalizedPersistenceSources, normalizedJournalSources, normalizedJournalEventSources,
                             normalizedBootSources,
                             normalizedLoginSources, normalizedAuditSources, normalizedSystemLogSources,
                             normalizedPackageSources, normalizedWebServerSources,
-                            normalizedFileHashSources);
+                            normalizedFileHashSources, normalizedProcessLinkSources,
+                            normalizedHiddenProcessSources);
                         if (string.Equals(status, "normalized-source", StringComparison.Ordinal)) normalized++;
                         else if (string.Equals(status, "parser-eligible", StringComparison.Ordinal)) eligible++;
                         else if (string.Equals(status, "metadata-source", StringComparison.Ordinal)) normalized++;
@@ -213,7 +217,9 @@ namespace IR_Collect.Analysis
             HashSet<string> normalizedAuditSources, HashSet<string> normalizedSystemLogSources,
             HashSet<string> normalizedPackageSources,
             HashSet<string> normalizedWebServerSources,
-            HashSet<string> normalizedFileHashSources)
+            HashSet<string> normalizedFileHashSources,
+            HashSet<string> normalizedProcessLinkSources,
+            HashSet<string> normalizedHiddenProcessSources)
         {
             if (string.Equals(category, "AcquisitionMetadata", StringComparison.Ordinal))
                 return "metadata-source";
@@ -226,6 +232,10 @@ namespace IR_Collect.Analysis
             else if (string.Equals(category, "LiveResponseProcess", StringComparison.Ordinal))
             {
                 if (!sourceName.EndsWith(".txt", StringComparison.Ordinal)) return "indexed-raw";
+                string canonical = NormalizeRelativePath(normalizedPath);
+                if ((normalizedProcessLinkSources != null && normalizedProcessLinkSources.Contains(canonical)) ||
+                    (normalizedHiddenProcessSources != null && normalizedHiddenProcessSources.Contains(canonical)))
+                    return "normalized-source";
                 return "parser-eligible";
             }
             else if (string.Equals(category, "LiveResponseNetwork", StringComparison.Ordinal))
@@ -293,8 +303,6 @@ namespace IR_Collect.Analysis
                 normalizedOutput = ArtifactNames.UacShellHistoryCsv;
             else if (string.Equals(category, "Persistence", StringComparison.Ordinal))
             {
-                if (!UacPersistenceDeriver.IsSupportedSourceRelativePath(normalizedPath))
-                    return "indexed-raw";
                 return normalizedPersistenceSources != null &&
                     normalizedPersistenceSources.Contains(NormalizeRelativePath(normalizedPath))
                     ? "normalized-source"

@@ -60,7 +60,9 @@ namespace IR_Collect.Analysis.Correlation
 
             if (source.StartsWith("EventLog", StringComparison.OrdinalIgnoreCase) || ArtifactNames.IsEventLogFilteredCsv(sourceFile))
                 return "Event Logs";
-            if (string.Equals(source, "Process", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(source, "Process", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(source, "UacProcessLink", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(source, "UacHiddenProcess", StringComparison.OrdinalIgnoreCase))
                 return "System Info";
             if (string.Equals(source, "UacAuth", StringComparison.OrdinalIgnoreCase))
                 return "Event Logs";
@@ -164,6 +166,8 @@ namespace IR_Collect.Analysis.Correlation
             if (source.StartsWith("EventLog", StringComparison.OrdinalIgnoreCase))
                 return FactProvenanceMetadata.StructuredParseLevel;
             if (string.Equals(source, "Process", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(source, "UacProcessLink", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(source, "UacHiddenProcess", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(source, "UacAuth", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(source, "UacNetworkConnection", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(source, "UacFileHash", StringComparison.OrdinalIgnoreCase) ||

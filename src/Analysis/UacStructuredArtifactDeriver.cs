@@ -51,6 +51,8 @@ namespace IR_Collect.Analysis
             catch (Exception ex) { Warn(warnings, "UAC web-server log derive failed: " + (ex.Message ?? "")); }
             try { UacFileHashDeriver.DeriveInto(sourceRoot, outputRoot, warnings); }
             catch (Exception ex) { Warn(warnings, "UAC file-hash derive failed: " + (ex.Message ?? "")); }
+            try { UacProcessLinkDeriver.DeriveInto(sourceRoot, outputRoot, warnings); }
+            catch (Exception ex) { Warn(warnings, "UAC process-link derive failed: " + (ex.Message ?? "")); }
         }
 
         private static void DeriveAccounts(string sourceRoot, string outputRoot, List<string> warnings)

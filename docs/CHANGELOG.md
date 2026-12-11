@@ -7,11 +7,76 @@
 
 ## [Unreleased]
 
+### Unix Guided Hunt round 8
+- Require interpreter stdin execution for download pipes; keep unresolved variable targets as Low fetch pointers. Exclude wrapper inspection modes and consume curl/wget option values correctly.
+- Scan assignment substitutions, preserve command-local assignment scope, follow only the first shell -c command, and classify original quoted periodic text.
+- Restore authorized_keys intake for validated /etc/passwd homes (4,096-line cap), including normalized evidence-index status; accept root launch agents under /var/root.
+- Add eleven round-8 regression tests and document substitution-depth and authorized_keys coverage limits. Full regression remains assigned to Claude.
+
+
+### Unix Guided Hunt round 7
+- Replace whole-command download/fetch matching with bounded quote-aware clauses, pipelines, wrappers, ordered assignments and nested shell -c handling; retain fetch/run context across periodic body lines. Require command-position netcat execution and lower PERSIST-003 to Low.
+- Anchor launchd and authorized_keys intake; restore systemd system/user, XDG, wants and requires paths.
+- Bound web remote labels and all shared Unix labels by UTF-8 bytes. Rank conflicting candidates by numeric risk, lexical source position and last-seen fallback; include up to five distinct ROOTKIT candidate facts and retain the last candidate in abbreviated summaries.
+- Add round-7 command/corpus, intake, summary-bound, timing and c14 evidence regression tests. Update round-6 expectations for Low fetch pointers and later-clause fetch/run semantics. Full regression is reserved for Claude.
+- Document shell-pattern and ls-newline limitations in SPEC.md.
+
+
+### Unix Guided Hunt round 6
+- Bound conflict and rootkit candidate summaries to at most 10 groups and 3 candidates per group, risky first, 256 characters per label, with omitted counts and a 5,500-byte candidate budget. Bound persistence mechanism and SSH peer summaries; retain the existing five-evidence limit.
+- Anchor cron, systemd, rc.local and ld.so.preload intake at the supplied collection root's [root] tree; periodic scripts must be immediate children of the four cron period directories.
+- Recognize download command/process substitution, interpreter pipes, same-line download/file execution, and variable pipe targets. Track at most 64 periodic assignments with 256-character values; retain 4,096-character command inspection bounds. Explicit base64 decoding into eval is a High execution-pattern lead.
+- Add GH-UNIX-PERSIST-003 Medium for non-comment periodic fetch tokens without a PERSIST-001 match, recording body_fetch_line and providing a hypothesis/evidence notice. Package-maintenance and libcurl negatives remain quiet.
+- Require uid:0 for the ACCT-003 system executable shortcut. Cover malformed Perl versions, TAB classification, and the scan-limit comment tail; the latter yields PERSIST-002 and PERSIST-003 Medium, never High.
+- Add 19 round-6 regression tests; update the older decoy-summary assertion for the intentional three-candidate cap. Compile-check has zero errors. Allowed -analyze checks: c16 has no lead, c17 has 12 High persistence matches plus one Medium fetch lead, and c19 has a 5,263-byte conflict summary. Claude owns full regression.
+
+### Unix Guided Hunt round 5
+- Dispatch periodic cron scripts to the bounded reader before other parsers, including files named authorized_keys; preserve other parser size limits.
+- Drop physical comments before continuation joining; strip controls and scan binary-like bodies with a flag. Emit GH-UNIX-PERSIST-002 Medium coverage leads, hypotheses, and evidence notices for incomplete scans without a persistence match.
+- Separate exe/cwd conflict flags and rule gating. Keep 16 distinct candidates per type/PID with priority ordering and overflow counts, preserving real exe candidates behind decoys.
+- Recognize whitespace after shell pipes. Preserve the existing ACCT-003 system-directory/Perl-wrapper trust fix and add positive/negative origin tests plus real journal intake coverage.
+- Add 12 round-5 tests and update superseded round-3/4 expectations. Compile-check uses the dispatch command; full regression remains with Claude.
+
+
+### Unix Guided Hunt round 4
+- Preserve conflicting process facts and independent hidden-PID High leads. Compare target/deleted pairs, retain risky rows first under each per-PID cap, and fold conflicting deleted/staging findings into Medium (otherwise Low) integrity leads with quoted candidates.
+- Anchor both ps and process-link intake to the selected collection root; exclude link filenames from generic ps parsing.
+- Scan non-dot periodic scripts up to 1 MiB, retaining the first reverse-shell/download-exec match ahead of other categories. Inspect long-line prefixes, strip isolated NULs, join up to eight continued lines, and report binary/limit incompleteness. Debian-skipped names remain visible with a note. Reparse checks stop at the evidence root; file errors remain isolated.
+- Require journal account-change transport and executable-family agreement, including root adduser/addgroup Perl wrappers. Honor literal log-redirection tokens, escape evidence backslashes, and repair the process hypothesis text.
+- Add round-4 self-tests and update superseded round-3 assertions. Validation: dispatch compile command (zero errors), 13 round-4 and 11 round-3 focused tests passed; full regression remains with Claude.
+
+### Unix Guided Hunt round 3
+- Process-link intake accepts only the exact `live_response/process/` command directory beside a collection's `uac.log`, never copied `[root]` paths. All PID joins retain collection scope; missing scope cannot borrow another fact's executable.
+- Intake retains at most four exe and four cwd rows per collection/PID, 50,000 link rows total, and 1,024 target characters. Deleted/staging rows have priority under the total cap. A conservative 90 MiB serialized-byte budget protects the 100 MiB normalizer limit. Limits emit warnings; truncated targets carry `target_truncated=1`.
+- Distinct exe or cwd targets set `link_conflict=1` on retained link/hidden-PID facts. These PIDs are excluded from PROC-002/003 and ROOTKIT-001 escalation and receive a Low `GH-UNIX-PROC-CONFLICT-001` integrity lead. Newline-injected `ls` output is a known forgery method. Exe correlation uses a single precomputed, scoped index.
+- Persistence Details values are percent-escaped; consumers split before decoding once. Source and executable entities come directly from CSV columns, so launchd Labels, quotes and SSH home-directory names cannot override later keys.
+- Run-parts-compatible files directly inside `[root]/etc/cron.{hourly,daily,weekly,monthly}/` have bounded body inspection (64 KiB, 2,000 lines, 4,096 characters per line). A NUL in the first 8 KiB skips body inspection. The first suspicious command is retained in `CommandLine`, with `body_line` provenance; configuration still does not prove execution.
+- Quoted/escaped redirection tokens remain literals. Unix evidence paths are quoted and capped at 256 characters, entity delimiters are rendered as broken bars, ROOTKIT-001 summaries list at most five PIDs, and every Unix hypothesis labels host-written evidence as data rather than instructions.
+- Journal account-change leads require an allowlisted `_EXE`, or `_UID=0` with matching `_COMM`, for Medium severity. Otherwise ACCT-003 is Low and labels the identifier unverified. Audit behavior is unchanged. `JournalExe` and `JournalComm` preserve original metadata separately from the display executable fallback.
+
+Known limits: `.well-known` and `~/.local/bin` staging exclusions can hide payloads. A filename literally ending in ` (deleted)` is indistinguishable from a deleted executable in this text output. A deleted payload whose path contains a newline can lose its ` (deleted)` suffix during line-oriented parsing. Collection limits can omit evidence; retained facts and warnings are investigative leads, not completeness guarantees.
+
+
 ### Added
+- **Linux/macOS Guided Hunt 規則**：於 `src/Analysis/GuidedHunt.Unix.cs`（與拆分後的 `GuidedHunt.Unix.Auth.cs`、`GuidedHunt.Unix.Persistence.cs`、`GuidedHunt.Unix.Activity.cs`、`GuidedHunt.Unix.Helpers.cs`）新增 16 條 ATT&CK 對應的 Unix 調查線索規則與 `GH-HYP-UNIX-*` hypothesis 範本，僅消費 UAC 與共享 `Process` facts，不輸出自動 verdict：
+  - SSH 暴力破解：`GH-UNIX-SSHBRUTE-001`（單一 `RemoteIP` 累計 ≥ 10 次**嚴格早於** `SshLoginAccepted` 的有效時戳失敗登入；依 auth trust 分級：journal `origin=verified` 且無旗標為 High，無 `origin` 鍵的文字列為 Medium 並於 Explanation 提醒本機使用者可偽造文字日誌，`origin=unverified` 或帶 `user_suspicious=1`／`remote_ambiguous=1` 旗標一律不計入成功登入）、`GH-UNIX-SSHBRUTE-002`（單一 IP ≥ 50 次失敗且無有效成功登入，含無時戳失敗，Low，Summary 列出前 5 個 IP）。
+  - 帳號與群組：`GH-UNIX-ACCT-001`（非 `root` 之 UID 0 帳號，High）、`GH-UNIX-ACCT-002`（`password_state=empty` 且互動式 `LoginShell`，Medium）、`GH-UNIX-ACCT-003`（`UacAudit` `AccountCreated`/`GroupCreated` 或 `UacJournalEvent` `useradd`/`groupadd`/`usermod`，Medium）。
+  - 持久化：`GH-UNIX-SSHKEY-001`（`root` 的 `ssh-authorized-key` 或第一個經 %-unescape 的 `options=` 欄位含 `command=`，Medium）、`GH-UNIX-PERSIST-001`（cron／systemd／rc-local／launchd 指向 staging／隱藏路徑或命中可疑命令樣式，High；`cron-periodic-script` 套用 Debian `run-parts` 檔名規則 `^[A-Za-z0-9_-]+$`，略過 `.placeholder` 與含 `.` 的檔案）、`GH-UNIX-LAUNCHAGENT-001`（macOS `launchd-agent`／`launchd-daemon` 執行檔位於標準系統與 `/Applications/` 之外且未由 `GH-UNIX-PERSIST-001` 命中，Medium）、`GH-UNIX-PRELOAD-001`（`/etc/ld.so.preload` 項目，High）。
+  - 執行、行程連結、Rootkit、反鑑識與 Web Shell：`GH-UNIX-SHELL-001`（`UacShellHistory`／`UacAudit` `ProcessExecutionObserved` 命中 `reverse-shell` 或 `download-exec`，High）、`GH-UNIX-ANTIFOR-001`（`history-tamper` 需具備明確修改動作，或破壞性 `/var/log/` `log-tamper`，High；單獨出現 `journalctl --rotate`／`--vacuum-*` 時降為 **Low** 並標註可能為例行維護，與其他竄改樣式或 `HISTCONTROL=ignorespace` 併發時升為 **High**）、`GH-UNIX-PROC-001`（`Process` `Executed` 的 Unix 絕對 staging／隱藏路徑，不誤觸 Windows 路徑，Medium）、`GH-UNIX-PROC-002`（`UacProcessLink` `ProcessExeLink` 目標為 `(deleted)`：位於 staging／隱藏路徑為 High，其餘為 Low 並提示檢查近期套件更新 `check for recent package upgrades`）、`GH-UNIX-PROC-003`（`UacProcessLink` `ProcessCwdLink` 位於 `/tmp`、`/var/tmp`、`/dev/shm` 或隱藏 staging 目錄，Medium；同 PID 的 exe 亦屬 staging 或 deleted 時為 High）、`GH-UNIX-ROOTKIT-001`（`UacHiddenProcess` 具對應 `/proc/<pid>/exe` 的隱藏 PID 為 High，ATT&CK `T1014, T1564`，Summary 列出 `<pid> -> <target>[ (deleted)]` 並記錄無 exe 連結之 race PID 忽略筆數；僅有 race PID 時不觸發）、`GH-UNIX-WEBSHELL-001`（`UacWebServer` HTTP 200 命中 web shell 查詢鍵／函式或上傳目錄腳本，High）。
+  - 超出初始規格的樣式延伸：`python2 -c` / `python3 -c`（搭配 `socket`）、絕對路徑管線目標 `| /bin/sh` / `|/bin/sh` / `| /bin/bash` / `|/bin/bash`、緊湊型 `base64 -d|sh` / `|bash` 管線，以及 URL 編碼的 `system%28` 與 `eval%28`。
+  - 輔以無 regex 的線性命令與子句比對（上限 4,096 字元）、`UacAuth` Details %-unescape 信任解析、Unix staging 路徑判斷（排除 `.`、`..`、`/.well-known/` 與 XDG `~/.local/bin/`、`~/.local/share/flatpak/` 前綴），並於 `IRCollectSelfTests` 補齊 26 項 Unix Guided Hunt 與 UAC 行程連結自測。
+- **UAC process links 與 hidden PIDs intake**：`UacProcessLinkDeriver` 解析 UAC 3.x `live_response/process/` 下的 `running_processes_full_paths.txt`（及 `ls_-l_proc_pid_exe.txt`）、`ls_-l_proc_pid_cwd.txt` 與 `hidden_pids_for_ps_command.txt`（每檔上限 50,000 行、單行 4,096 字元，線性切分 `/proc/<pid>/(exe|cwd) -> ` 並保留含 ` -> ` 的目標路徑、清理控制字元並於 Details 跳脫分隔符），衍生 `uac_process_links.csv` 與 `uac_hidden_processes.csv`（後者附帶已知 exe 目標與 deleted 狀態）；經 `UacProcessLinkNormalizer`（`Source=UacProcessLink`，actions `ProcessExeLink` / `ProcessCwdLink`）與 `UacHiddenProcessNormalizer`（`Source=UacHiddenProcess`，action `HiddenProcessObserved`）進入 Fact Store、GUI **Basic Info** 分頁、Correlation 來源選單、HTML/Summary 計數與 `uac_evidence_index.csv`（`normalized-source`）。
 - **UAC native journal events**：從 UAC 收集的 `.journal` / `.journal~` 解析 allowlisted identifier 與 emerg..err 優先級項目，衍生 `uac_journal_events.csv`（header 連結的 entry 與線性掃描合併、壓縮欄位僅計數不解碼）；已解析的 journal 檔在 evidence index 標為 `normalized-source`。Journal 中的 sshd/sshd-session/sudo/su/login 一律併入 `uac_auth_events.csv`（`Origin` / `Journal*` 欄位標記來源，可與文字 auth.log 重複）；已移除文字/journal 語意抑制。
 - **UAC binary login databases**：`uac_login_events.csv` 現可解析 UAC 收集的 Linux glibc binary `wtmp` / `btmp` / `utmp`（little-endian、384-byte `struct utmp`）；採錨定路徑（`root`/`[root]` 下 `var/log`、`run`/`var/run` 的 canonical 檔名）、每種資料庫獨立 100k 列預算並以輪替檔由新到舊、檔內由尾到頭保留最新紀錄；僅在**目前** `wtmp`/`btmp` 或對應 binary 檔完整解析時才抑制 `last`/`lastb`/匹配的 `utmpdump`；時鐘異常紀錄保留 `epoch-utc-implausible`；不支援的壓縮輪替檔與格式不符檔仍為 `indexed-raw`。 輪替檔的日期後綴若不是真實日期或晚於分析當日（UTC）加一天的時區緩衝，排在最後；超過 16 個輪替檔時，警告會列出未讀的檔案；跳過紀錄或讀取失敗的檔案不算完整解析，不會抑制文字來源；文字來源只被同一收集包（同一外層資料夾）的二進位檔抑制；負的 `tv_sec` 保留為 `epoch-utc-implausible`。上限：每種二進位資料庫 100k 列、每種最多 16 個輪替檔、每檔最多讀 64 MiB，加上文字來源 100k 列，`uac_login_events.csv` 最多約 400k 列。
 
 ### Fixed
+- **Unix Guided Hunt 實測與審查修正**：
+  - `GH-UNIX-SSHBRUTE-001`：僅將具備有效時戳且**嚴格早於** `SshLoginAccepted` 的失敗登入計入 10 次門檻（無時戳或同時戳不再誤判為先前失敗；無時戳失敗仍計入 `GH-UNIX-SSHBRUTE-002`），並改為每個 IP 排序一次後二分搜尋，消除 O(N×M) 平方耗時。
+  - `GH-UNIX-SSHKEY-001` / `UacPersistenceDeriver`：`ssh-authorized-key` 的 `Details` 改為先寫 `options=` 再寫 `comment=`，並對兩者值套用 `%`/`|` /`;`/`=` 的 %-escaping；規則端僅取第一個 `options=` 並單次解碼，防止 comment 注入假 `options=command=...`。
+  - `GH-UNIX-PERSIST-001`：`cron-periodic-script` 套用 Debian `run-parts` 檔名規則，消除 `/etc/cron.{hourly,daily,weekly,monthly}/.placeholder` 與 dotfile 的全機誤報。
+  - `GH-UNIX-ANTIFOR-001`：`history-tamper` 改為按 shell 子句檢查明確修改動作（刪除／覆寫／導向／連結至 `/dev/null`／`unset HISTFILE`／`HISTSIZE=0`／`HISTFILESIZE=0`／`history -c`／`history -w /dev/null`／`set +o history`，以及搭配其他竄改的 `HISTCONTROL=ignorespace`），消除 `find / -name .bash_history ...` 類搜尋命令誤報；例行 `journalctl --rotate` 與 `--vacuum-*` 單獨出現時降為 Low。
+  - Unix staging 路徑判斷排除 XDG 標準使用者前綴 `~/.local/bin/` 與 `~/.local/share/flatpak/`（`/tmp`、`/var/tmp`、`/dev/shm` 及其他隱藏段維持旗標）。
+  - `GH-UNIX-WEBSHELL-001`：Summary 措辭改為 `distinct remote(s):`，涵蓋僅有 `RemoteName` 的請求列。
 - **UAC auth events**：OpenSSH ≥ 9.8 的 `sshd-session[PID]:` 登入字串現可與 `sshd` 一併解析。
 - **UAC login events**：`utmpdump` 與 binary utmp 的 `RUN_LVL` / `BOOT_TIME` 紀錄中，`ut_host` 是核心版本（例如 `6.1.0`），先前會被當成 `RemoteAddress`；現改寫入 `Details` 的 `kernel=`，只有 `LOGIN_PROCESS` / `USER_PROCESS` / `DEAD_PROCESS` 與 btmp 紀錄填入遠端欄位。
 

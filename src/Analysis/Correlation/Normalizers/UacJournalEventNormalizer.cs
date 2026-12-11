@@ -47,6 +47,8 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
 
                 if (!string.IsNullOrWhiteSpace(uid))
                     fact.AddEntity("User", "uid:" + uid.Trim());
+                AddEntity(fact, "JournalExe", CorrelationCsvHelper.Get(row, "JournalExe"));
+                AddEntity(fact, "JournalComm", CorrelationCsvHelper.Get(row, "JournalComm"));
                 AddEntity(fact, "Process", executable);
                 AddEntity(fact, "CommandLine", commandLine);
                 AddEntity(fact, "Host", host);
@@ -97,7 +99,9 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
 
         private static bool IsAccountFamily(string id)
         {
-            return string.Equals(id, "useradd", StringComparison.Ordinal) ||
+            return string.Equals(id, "adduser", StringComparison.Ordinal) ||
+                string.Equals(id, "addgroup", StringComparison.Ordinal) ||
+                string.Equals(id, "useradd", StringComparison.Ordinal) ||
                 string.Equals(id, "usermod", StringComparison.Ordinal) ||
                 string.Equals(id, "userdel", StringComparison.Ordinal) ||
                 string.Equals(id, "groupadd", StringComparison.Ordinal) ||

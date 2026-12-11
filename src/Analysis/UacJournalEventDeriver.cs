@@ -19,7 +19,7 @@ namespace IR_Collect.Analysis
         private static readonly HashSet<string> IdentifierAllowlist = new HashSet<string>(StringComparer.Ordinal)
         {
             "sshd", "sshd-session", "sudo", "su", "login", "systemd-logind",
-            "useradd", "usermod", "userdel", "groupadd", "groupmod", "groupdel",
+            "adduser", "addgroup", "useradd", "usermod", "userdel", "groupadd", "groupmod", "groupdel",
             "passwd", "chpasswd", "chage", "gpasswd", "newusers",
             "polkitd", "pkexec", "cron", "CRON", "crond", "anacron", "atd", "at", "systemd-sysusers"
         };
@@ -121,7 +121,7 @@ namespace IR_Collect.Analysis
 
             AtomicFile.WriteText(output, new UTF8Encoding(false), delegate(StreamWriter sw)
             {
-                sw.WriteLine("TimeUtc,TimeParseStatus,Host,Identifier,ProcessId,Uid,Unit,Priority,Transport,Executable,CommandLine,Message,BootId,Seqnum,SourcePath,EntryIndex,Details");
+                sw.WriteLine("TimeUtc,TimeParseStatus,Host,Identifier,ProcessId,Uid,Unit,Priority,Transport,Executable,CommandLine,Message,BootId,Seqnum,SourcePath,EntryIndex,Details,JournalExe,JournalComm");
                 foreach (JournalEventRow row in collected)
                 {
                     sw.WriteLine(string.Join(",", new string[]
@@ -142,7 +142,9 @@ namespace IR_Collect.Analysis
                         CsvUtils.EscapeField(row.Seqnum),
                         CsvUtils.EscapeField(row.SourcePath),
                         row.EntryIndex.ToString(CultureInfo.InvariantCulture),
-                        CsvUtils.EscapeField(row.Details)
+                        CsvUtils.EscapeField(row.Details),
+                        CsvUtils.EscapeField(row.JournalExe),
+                        CsvUtils.EscapeField(row.JournalComm)
                     }));
                 }
             });
@@ -213,6 +215,8 @@ namespace IR_Collect.Analysis
             entry.Fields.TryGetValue("_UID", out row.Uid);
             entry.Fields.TryGetValue("_SYSTEMD_UNIT", out row.Unit);
             row.Priority = priText ?? "";
+            entry.Fields.TryGetValue("_EXE", out row.JournalExe);
+            entry.Fields.TryGetValue("_COMM", out row.JournalComm);
             entry.Fields.TryGetValue("_TRANSPORT", out row.Transport);
             entry.Fields.TryGetValue("_EXE", out row.Executable);
             if (string.IsNullOrEmpty(row.Executable))
@@ -303,6 +307,8 @@ namespace IR_Collect.Analysis
             public string Priority = "";
             public string Transport = "";
             public string Executable = "";
+            public string JournalExe = "";
+            public string JournalComm = "";
             public string CommandLine = "";
             public string Message = "";
             public string BootId = "";
