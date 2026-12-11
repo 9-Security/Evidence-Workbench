@@ -1,8 +1,8 @@
 # 9SEC Evidence Workbench 證據項目與可行性評估 (Artifact Feasibility Map)
 
-**最後更新**: 2026-12-09
+**最後更新**: 2026-12-11
 
-**對齊版本**: v0.26.4
+**對齊版本**: v0.27.0
 
 以下是本專案目前已實作能力、部分能力與明確範圍外項目的對照；Windows live collection 與 UAC Linux/macOS evidence intake 都納入本表。
 符號說明：
@@ -106,9 +106,9 @@
 - 表中 `[v]` 只代表程式已實作，不代表每次收集都完整成功；實案仍須以 `collection_coverage.json`、load warnings、parser notes 與原始證據核對。
 
 
-### Unix round 3 artifact compatibility
+### Unix artifact compatibility (v0.27.0)
 Existing UAC process-link, hidden-process, persistence and journal artifacts continue through case discovery, Fact Store, UI tables and full LOG JSON export. Additive CSV fields are documented in [SPEC.md](SPEC.md): process conflict/truncation flags; the preferred suspicious periodic-cron `CommandLine` with `body_line`/`body_category` provenance and scan/debian-name flags; and journal `_EXE`/`_COMM` as `JournalExe`/`JournalComm`. No separate export or new artifact is introduced. Link intake is collection-scoped, row/target/byte bounded, and conflicting PIDs retain facts and produce Medium integrity leads for risky candidates (otherwise Low); independently hidden PIDs with exe candidates retain High rootkit leads. Persistence Details values use percent escaping with one decode by consumers.
 
-Round 5 appends `ExeConflict`/`CwdConflict` to `uac_process_links.csv`, preserving aggregate `LinkConflict` compatibility. Normalized Details retain separate conflict flags through Fact Store and LOG export. Periodic Details add `body_binary_like=1` and `body_scan_limits`; incomplete scans without persistence matches produce GH-UNIX-PERSIST-002. No new artifact or intake path is introduced.
+`uac_process_links.csv` also carries `ExeConflict`/`CwdConflict` to `uac_process_links.csv`, preserving aggregate `LinkConflict` compatibility. Normalized Details retain separate conflict flags through Fact Store and LOG export. Periodic Details add `body_binary_like=1` and `body_scan_limits`; incomplete scans without persistence matches produce GH-UNIX-PERSIST-002. No new artifact or intake path is introduced.
 
-Unix persistence intake: `authorized_keys` and `authorized_keys2` are accepted in standard homes and absolute homes listed in `[root]/etc/passwd` (read once, at most 4,096 lines, existing 20 MiB file bound; empty paths and `..` segments rejected; case-insensitive matching). `/var/root/Library/LaunchAgents/<file>.plist` is also accepted. These sources retain the existing `uac_persistence.csv` schema and normalized evidence-index status.
+Unix persistence intake: `authorized_keys` and `authorized_keys2` are accepted in standard homes and absolute homes listed in `[root]/etc/passwd` (read once, at most 4,096 lines, existing 20 MiB file bound; empty paths, `..` segments and shared scratch homes such as `/tmp` rejected; case-insensitive matching). `/var/root/Library/LaunchAgents/<file>.plist` is also accepted. These sources retain the existing `uac_persistence.csv` schema and normalized evidence-index status.
