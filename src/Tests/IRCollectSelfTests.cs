@@ -82,6 +82,9 @@ namespace IR_Collect.Tests
             failed += RunOne("AnalyzeFolder_uac_network_snapshot_derives_network_connection_facts", AnalyzeFolder_uac_network_snapshot_derives_network_connection_facts, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_persistence_derives_linux_macos_facts", AnalyzeFolder_uac_persistence_derives_linux_macos_facts, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_journal_derives_header_and_boot_facts", AnalyzeFolder_uac_journal_derives_header_and_boot_facts, sb) ? 0 : 1;
+            failed += RunOne("AnalyzeFolder_uac_native_journal_parses_events_and_auth", AnalyzeFolder_uac_native_journal_parses_events_and_auth, sb) ? 0 : 1;
+            failed += RunOne("UacJournalReader_synthetic_edge_cases", UacJournalReader_synthetic_edge_cases, sb) ? 0 : 1;
+            failed += JournalSelfTests.RunAll(sb);
             failed += RunOne("AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc", AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources", AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_binary_wtmp_oversized_tail_window", AnalyzeFolder_uac_binary_wtmp_oversized_tail_window, sb) ? 0 : 1;
@@ -275,11 +278,12 @@ namespace IR_Collect.Tests
 
         private static bool RunOne(string name, Func<bool> test, StringBuilder sb)
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 if (test())
                 {
-                    sb.AppendLine("PASS: " + name);
+                    sb.AppendLine("PASS: " + name + (sw.ElapsedMilliseconds >= 5000 ? " (slow: " + (sw.ElapsedMilliseconds / 1000).ToString(CultureInfo.InvariantCulture) + " s)" : ""));
                     return true;
                 }
                 sb.AppendLine("FAIL: " + name + " (returned false)");
@@ -1737,7 +1741,8 @@ namespace IR_Collect.Tests
                 File.WriteAllText(Path.Combine(authDir, "auth.log"),
                     "Jul 26 15:20:01 uac-host sshd[111]: Failed password for invalid user backup from 203.0.113.50 port 51123 ssh2\r\n" +
                     "Jul 26 15:21:22 uac-host sudo[222]: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/id\r\n" +
-                    "Jul 26 15:22:33 uac-host sshd[333]: Accepted publickey for bob from vpn.example.com port 61234 ssh2\r\n",
+                    "Jul 26 15:22:33 uac-host sshd[333]: Accepted publickey for bob from vpn.example.com port 61234 ssh2\r\n" +
+                    "Jul 26 15:23:44 uac-host sshd-session[77]: Accepted publickey for carol from 192.0.2.7 port 4444 ssh2\r\n",
                     new UTF8Encoding(false));
 
                 var c = IR_Collect.Analysis.CaseManager.LoadCaseFromFolder(dir);
@@ -1748,7 +1753,7 @@ namespace IR_Collect.Tests
                 if (!File.Exists(authCsv)) return false;
 
                 var store = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(c);
-                if (store == null || store.Facts == null || store.Facts.Count < 3) return false;
+                if (store == null || store.Facts == null || store.Facts.Count < 4) return false;
 
                 Fact failed = store.Facts.FirstOrDefault(f =>
                     f != null &&
@@ -1776,6 +1781,13 @@ namespace IR_Collect.Tests
                     HasEntity(f, "TargetUser", "bob"));
                 if (accepted == null) return false;
                 if (!HasEntity(accepted, "RemoteName", "vpn.example.com")) return false;
+
+                Fact carol = store.Facts.FirstOrDefault(f =>
+                    f != null &&
+                    string.Equals(f.Source, UacAuthEventNormalizer.SourceName, StringComparison.Ordinal) &&
+                    string.Equals(f.Action, "SshLoginAccepted", StringComparison.Ordinal) &&
+                    HasEntity(f, "TargetUser", "carol"));
+                if (carol == null || !HasEntity(carol, "RemoteIP", "192.0.2.7")) return false;
 
                 return c.Artifacts != null &&
                     c.Artifacts.Keys.Any(k => string.Equals(Path.GetFileName(k), IR_Collect.ArtifactNames.UacAuthEventsCsv, StringComparison.OrdinalIgnoreCase));
@@ -2093,6 +2105,415 @@ namespace IR_Collect.Tests
             {
                 TryDeleteDir(dir);
             }
+        }
+
+        private static ulong JournalUsec(int year, int month, int day, int hour, int minute, int second)
+        {
+            DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            DateTime value = new DateTime(year, month, day, hour, minute, second, DateTimeKind.Utc);
+            return (ulong)((value - epoch).Ticks / 10L);
+        }
+
+        private static List<SyntheticJournalWriter.EntrySpec> BuildJournalEntryFixture()
+        {
+            var list = new List<SyntheticJournalWriter.EntrySpec>();
+            ulong t1 = JournalUsec(2026, 6, 1, 10, 0, 0);
+            ulong t2 = JournalUsec(2026, 6, 1, 10, 1, 0);
+            ulong t3 = JournalUsec(2026, 6, 1, 10, 2, 0);
+            ulong t4 = JournalUsec(2026, 6, 1, 10, 3, 0);
+            ulong t5 = JournalUsec(2026, 6, 1, 10, 4, 0);
+            ulong t6 = JournalUsec(2026, 6, 1, 10, 5, 0);
+            ulong t7 = JournalUsec(2026, 6, 1, 10, 6, 0);
+
+            list.Add(MakeEntry(1, t1, "sshd", "111",
+                "Accepted password for alice from 203.0.113.5 port 5000 ssh2"));
+            list.Add(MakeEntry(2, t2, "sshd-session", "112",
+                "Failed password for root from 198.51.100.9 port 22 ssh2"));
+            list.Add(MakeEntry(3, t3, "sudo", "113",
+                "bob : TTY=pts/0 ; PWD=/root ; USER=root ; COMMAND=/bin/id"));
+            list.Add(MakeEntry(4, t4, "useradd", "1", "new user: name=audit-user"));
+            var noisy = MakeEntry(5, t5, "random-daemon", "99", "background noise");
+            noisy.Fields["PRIORITY"] = "6";
+            list.Add(noisy);
+            var err = MakeEntry(6, t6, "random-service", "1", "disk error");
+            err.Fields["PRIORITY"] = "2";
+            list.Add(err);
+            list.Add(MakeEntry(7, t7, "cron", "1", "message with bidi"));
+            list[6].Fields["MESSAGE"] = "cron \u202Etest\U000E0001";
+            return list;
+        }
+
+        private static SyntheticJournalWriter.EntrySpec MakeEntry(ulong seq, ulong realtime, string id, string pid, string message)
+        {
+            var entry = new SyntheticJournalWriter.EntrySpec();
+            entry.Seqnum = seq;
+            entry.RealtimeUsec = realtime;
+            entry.Fields["MESSAGE"] = message;
+            entry.Fields["SYSLOG_IDENTIFIER"] = id;
+            entry.Fields["_PID"] = pid;
+            entry.Fields["PRIORITY"] = "6";
+            entry.Fields["_TRANSPORT"] = "syslog";
+            return entry;
+        }
+
+        private static bool AnalyzeFolder_uac_native_journal_parses_events_and_auth()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ircol_uac_native_journal_" + Guid.NewGuid().ToString("N"));
+            string compactOnlyCleanup = null;
+            string dualDirCleanup = null;
+            try
+            {
+                string journalDir = Path.Combine(dir, "[root]", "var", "log", "journal", "deadbeef");
+                Directory.CreateDirectory(journalDir);
+                File.WriteAllText(Path.Combine(dir, "uac.log"),
+                    "2026-06-01 10:00:00 +0000 INF Unix-like Artifacts Collector\r\n" +
+                    "2026-06-01 10:00:00 +0000 INF Operating system: linux\r\n" +
+                    "2026-06-01 10:00:00 +0000 INF Hostname: UAC-JNATIVE-01\r\n",
+                    new UTF8Encoding(false));
+
+                List<SyntheticJournalWriter.EntrySpec> entries = BuildJournalEntryFixture();
+                ulong tail = entries[entries.Count - 1].RealtimeUsec;
+                byte[] regular = SyntheticJournalWriter.BuildRegular(entries, tail);
+                string journalPath = Path.Combine(journalDir, "system.journal");
+                File.WriteAllBytes(journalPath, regular);
+                JournalReadResult probe = UacJournalReader.Read(journalPath, null, 20);
+                if (probe.Entries.Count < 7 || probe.Entries[0].Fields.Count == 0)
+                    throw new InvalidOperationException("reader probe resolved=" + probe.Entries.Count.ToString(CultureInfo.InvariantCulture) +
+                        " fields0=" + (probe.Entries.Count > 0 ? probe.Entries[0].Fields.Count.ToString(CultureInfo.InvariantCulture) : "0") +
+                        " invalid=" + probe.InvalidItems.ToString(CultureInfo.InvariantCulture) +
+                        " rej=" + (probe.RejectionReason ?? "") + " discovered=" + probe.DiscoveredEntries.ToString(CultureInfo.InvariantCulture));
+
+                string deriveOut = Path.Combine(Path.GetTempPath(), "ircol_native_derive_" + Guid.NewGuid().ToString("N"));
+                var deriveWarnings = new List<string>();
+                UacArtifactCsvDeriver.DeriveInto(dir, deriveOut, deriveWarnings);
+                CaseData c = CaseManager.LoadCaseFromFolder(dir);
+                if (c == null || c.UacEvidence == null || !c.UacEvidence.IsUac)
+                    throw new InvalidOperationException("UAC case not detected");
+
+                string eventsCsv = Path.Combine(deriveOut, ArtifactNames.UacJournalEventsCsv);
+                string authCsv = Path.Combine(deriveOut, ArtifactNames.UacAuthEventsCsv);
+                if (!File.Exists(eventsCsv))
+                    throw new InvalidOperationException("events csv missing; warnings=" + string.Join(" | ", deriveWarnings.ToArray()));
+                if (!File.Exists(authCsv))
+                    throw new InvalidOperationException("auth csv missing; warnings=" + string.Join(" | ", deriveWarnings.ToArray()));
+
+                string eventsText = File.ReadAllText(eventsCsv);
+                string expectedTime = new DateTime(2026, 6, 1, 10, 0, 0, DateTimeKind.Utc).ToString("o", CultureInfo.InvariantCulture);
+                if (eventsText.IndexOf(expectedTime, StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("missing expected TimeUtc in events: " + eventsText);
+                int eventRows = CountCsvDataRows(eventsCsv);
+                if (eventRows != 6)
+                    throw new InvalidOperationException("expected 6 journal event rows, got " + eventRows.ToString(CultureInfo.InvariantCulture) + ": " + eventsText);
+                if (eventsText.IndexOf("random-daemon", StringComparison.Ordinal) >= 0)
+                    throw new InvalidOperationException("random-daemon should be excluded");
+                if (eventsText.IndexOf("random-service", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("priority-only row missing");
+                if (eventsText.IndexOf("cron", StringComparison.OrdinalIgnoreCase) < 0)
+                    throw new InvalidOperationException("cron journal row missing after bidi sanitization");
+                if (eventsText.IndexOf("\u202E", StringComparison.Ordinal) >= 0)
+                    throw new InvalidOperationException("bidi characters not sanitized in events csv");
+                if (eventsText.IndexOf("\uFFFD", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("expected replacement char in sanitized message");
+
+                string authText = File.ReadAllText(authCsv);
+                int authRows = CountCsvDataRows(authCsv);
+                if (authRows != 3)
+                    throw new InvalidOperationException("expected 3 auth rows, got " + authRows.ToString(CultureInfo.InvariantCulture) + ": " + authText);
+                if (authText.IndexOf(expectedTime, StringComparison.Ordinal) < 0 &&
+                    authText.IndexOf("2026-06-01T10:00:00", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("auth TimeUtc missing: " + authText);
+                if (!JournalSelfTests.AuthCsvHasJournalOriginLabelPublic(authCsv, authText))
+                    throw new InvalidOperationException("auth journal Origin column missing: " +
+                        authText.Substring(0, Math.Min(600, authText.Length)));
+
+                string evidenceIndex = File.ReadAllText(CaseManager.ResolveArtifactPath(c, ArtifactNames.UacEvidenceIndexCsv));
+                string journalEvidenceRow = evidenceIndex.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                    .FirstOrDefault(x => x.IndexOf("system.journal", StringComparison.OrdinalIgnoreCase) >= 0) ?? "";
+                if (journalEvidenceRow.IndexOf("\"normalized-source\"", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("journal evidence status: " + journalEvidenceRow);
+
+                string compactDir = Path.Combine(dir, "compact_collection", "[root]", "var", "log", "journal", "cafebabe");
+                Directory.CreateDirectory(compactDir);
+                byte[] compact = SyntheticJournalWriter.BuildCompact(entries, tail);
+                File.WriteAllBytes(Path.Combine(compactDir, "user.journal"), compact);
+                string compactOnly = Path.Combine(Path.GetTempPath(), "ircol_uac_native_compact_" + Guid.NewGuid().ToString("N"));
+                compactOnlyCleanup = compactOnly;
+                Directory.CreateDirectory(compactOnly);
+                File.Copy(Path.Combine(dir, "uac.log"), Path.Combine(compactOnly, "uac.log"));
+                CopyDirectory(Path.Combine(dir, "compact_collection"), compactOnly);
+                CaseData compactCase = CaseManager.LoadCaseFromFolder(compactOnly);
+                string compactEvents = CaseManager.ResolveArtifactPath(compactCase, ArtifactNames.UacJournalEventsCsv);
+                if (!File.Exists(compactEvents) || CountCsvDataRows(compactEvents) < 6)
+                    throw new InvalidOperationException("compact journal events missing or short");
+
+                string dualDir = Path.Combine(Path.GetTempPath(), "ircol_uac_native_dual_" + Guid.NewGuid().ToString("N"));
+                dualDirCleanup = dualDir;
+                Directory.CreateDirectory(Path.Combine(dualDir, "[root]", "var", "log"));
+                File.Copy(Path.Combine(dir, "uac.log"), Path.Combine(dualDir, "uac.log"));
+                CopyDirectory(journalDir, Path.Combine(dualDir, "[root]", "var", "log", "journal", "deadbeef"));
+                File.WriteAllText(Path.Combine(dualDir, "[root]", "var", "log", "auth.log"),
+                    "Jun  1 10:00:00 host sshd[9]: Accepted password for alice from 203.0.113.5 port 5000 ssh2\r\n",
+                    new UTF8Encoding(false));
+                CaseData dual = CaseManager.LoadCaseFromFolder(dualDir);
+                string dualAuth = CaseManager.ResolveArtifactPath(dual, ArtifactNames.UacAuthEventsCsv);
+                string dualEvents = CaseManager.ResolveArtifactPath(dual, ArtifactNames.UacJournalEventsCsv);
+                if (!File.Exists(dualEvents) || !File.Exists(dualAuth))
+                    throw new InvalidOperationException("dual collection artifacts missing");
+                if (CountCsvDataRows(dualAuth) != 4)
+                    throw new InvalidOperationException("dual auth row count expected 4 (text plus all journal auth rows)");
+                string dualAuthText = File.ReadAllText(dualAuth);
+                if (!JournalSelfTests.AuthCsvHasJournalOriginLabelPublic(dualAuth, dualAuthText))
+                    throw new InvalidOperationException("dual collection must retain labeled journal auth rows: " +
+                        dualAuthText.Substring(0, Math.Min(600, dualAuthText.Length)));
+                if (dualAuthText.IndexOf("SshLoginFailed", StringComparison.Ordinal) < 0 ||
+                    dualAuthText.IndexOf("198.51.100.9", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("dual collection must keep journal failed-login row");
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("native journal test: " + (ex.Message ?? ""), ex);
+            }
+            finally
+            {
+                TryDeleteDir(dir);
+                if (!string.IsNullOrEmpty(compactOnlyCleanup)) TryDeleteDir(compactOnlyCleanup);
+                if (!string.IsNullOrEmpty(dualDirCleanup)) TryDeleteDir(dualDirCleanup);
+            }
+        }
+
+        private static void CopyDirectory(string source, string dest)
+        {
+            string sourceFull = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar, '/', '\\');
+            string destFull = Path.GetFullPath(dest);
+            foreach (string file in Directory.GetFiles(sourceFull, "*", SearchOption.AllDirectories))
+            {
+                string rel = file.Substring(sourceFull.Length).TrimStart(Path.DirectorySeparatorChar, '/', '\\');
+                string target = Path.Combine(destFull, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target, true);
+            }
+        }
+
+        private static int CountCsvDataRows(string csvPath)
+        {
+            if (string.IsNullOrEmpty(csvPath) || !File.Exists(csvPath))
+                return 0;
+            string[] lines = File.ReadAllLines(csvPath);
+            return lines.Length > 1 ? lines.Length - 1 : 0;
+        }
+
+        private static bool UacJournalReader_synthetic_edge_cases()
+        {
+            try
+            {
+                List<SyntheticJournalWriter.EntrySpec> entries = BuildJournalEntryFixture();
+                string tempFile = Path.Combine(Path.GetTempPath(), "jn_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(tempFile, SyntheticJournalWriter.BuildRegular(entries, entries[entries.Count - 1].RealtimeUsec));
+
+                byte[] compressedBytes = SyntheticJournalWriter.BuildRegular(
+                    new List<SyntheticJournalWriter.EntrySpec>
+                    {
+                        MakeEntry(1, JournalUsec(2026, 1, 1, 0, 0, 0), "sshd", "1", "test")
+                    }, JournalUsec(2026, 1, 1, 0, 0, 0));
+                compressedBytes[272 + 1] = 4;
+                string compressedPath = Path.Combine(Path.GetTempPath(), "jn_comp_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(compressedPath, compressedBytes);
+                JournalReadResult probeAll = UacJournalReader.Read(tempFile, null, 50);
+                if (probeAll.Entries.Count < 7)
+                    throw new InvalidOperationException("edge probe entries=" + probeAll.Entries.Count + " rej=" + probeAll.RejectionReason);
+                int probeAccept = 0;
+                foreach (JournalParsedEntry probeEntry in probeAll.Entries)
+                {
+                    if (probeEntry.Fields.Count == 0)
+                        throw new InvalidOperationException("edge probe empty fields seq=" + probeEntry.Seqnum.ToString(CultureInfo.InvariantCulture));
+                    if (UacJournalEventDeriver.AcceptJournalEventEntry(probeEntry))
+                        probeAccept++;
+                }
+                if (probeAccept < 6)
+                    throw new InvalidOperationException("edge probe accept=" + probeAccept.ToString(CultureInfo.InvariantCulture));
+
+                JournalReadResult compressed = UacJournalReader.Read(compressedPath, null, 10);
+                if (compressed.CompressedFieldCount <= 0)
+                    throw new InvalidOperationException("compressed count=" + compressed.CompressedFieldCount.ToString(CultureInfo.InvariantCulture));
+
+                byte[] badFlag = SyntheticJournalWriter.BuildCorruptUnknownFlag(entries);
+                string badFlagPath = Path.Combine(Path.GetTempPath(), "jn_flag_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(badFlagPath, badFlag);
+                JournalReadResult flagResult = UacJournalReader.Read(badFlagPath, null, 10);
+                if (string.IsNullOrEmpty(flagResult.RejectionReason))
+                    return false;
+
+                byte[] arenaBad = SyntheticJournalWriter.BuildWithHooks(delegate(SyntheticJournalWriter.BuilderHooks h)
+                {
+                    h.Entries.Add(MakeEntry(1, JournalUsec(2026, 1, 1, 0, 0, 0), "sshd", "1", "ok"));
+                    h.ArenaSizeOverride = 1024L * 1024L;
+                }, false);
+                string arenaPath = Path.Combine(Path.GetTempPath(), "jn_arena_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(arenaPath, arenaBad);
+                JournalReadResult arenaResult = UacJournalReader.Read(arenaPath, null, 5);
+                if (arenaResult.Entries.Count < 1)
+                    return false;
+
+                ulong tailRealtime = entries[entries.Count - 1].RealtimeUsec;
+                byte[] onlineBytes = SyntheticJournalWriter.BuildWithZeroChainSlot(entries, tailRealtime, 0);
+                string onlinePath = Path.Combine(Path.GetTempPath(), "jn_online_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(onlinePath, onlineBytes);
+                JournalReadResult onlineResult = UacJournalReader.Read(onlinePath, null, 50);
+                if (onlineResult.Entries.Count < entries.Count - 1)
+                    throw new InvalidOperationException("online zero slot entries=" + onlineResult.Entries.Count.ToString(CultureInfo.InvariantCulture));
+
+                byte[] cycleBytes = SyntheticJournalWriter.BuildWithHooks(delegate(SyntheticJournalWriter.BuilderHooks h)
+                {
+                    for (int ei = 0; ei < entries.Count; ei++)
+                        h.Entries.Add(entries[ei]);
+                    h.TailRealtimeUsec = tailRealtime;
+                    h.EntryArrayPointsToSelf = true;
+                }, false);
+                string cyclePath = Path.Combine(Path.GetTempPath(), "jn_cycle_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(cyclePath, cycleBytes);
+                JournalReadResult cycleResult = UacJournalReader.Read(cyclePath, null, 50);
+                if (cycleResult.Entries.Count < 7)
+                    throw new InvalidOperationException("entry-array cycle entries=" + cycleResult.Entries.Count.ToString(CultureInfo.InvariantCulture));
+                TryDeleteFile(onlinePath);
+                TryDeleteFile(cyclePath);
+
+                var filterFixture = new List<SyntheticJournalWriter.EntrySpec>();
+                ulong sshdBase = JournalUsec(2026, 3, 1, 10, 0, 0);
+                for (int si = 0; si < 3; si++)
+                    filterFixture.Add(MakeEntry((ulong)(si + 1), sshdBase + (ulong)si,
+                        "sshd", "22", "Accepted password for filter" + si.ToString(CultureInfo.InvariantCulture)));
+                ulong noiseBase = JournalUsec(2026, 3, 2, 0, 0, 0);
+                for (int ni = 0; ni < 5000; ni++)
+                    filterFixture.Add(MakeEntry((ulong)(ni + 100), noiseBase + (ulong)ni,
+                        "random-daemon", "99", "noise " + ni.ToString(CultureInfo.InvariantCulture)));
+                string filterPath = Path.Combine(Path.GetTempPath(), "jn_filter_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(filterPath, SyntheticJournalWriter.BuildRegular(filterFixture, noiseBase + 4999));
+                JournalReadResult filterResult = UacJournalReader.Read(filterPath, UacJournalEventDeriver.AcceptJournalEventEntry, 100);
+                if (filterResult.Entries.Count != 3)
+                    throw new InvalidOperationException("predicate filter accepted=" + filterResult.Entries.Count.ToString(CultureInfo.InvariantCulture));
+                TryDeleteFile(filterPath);
+
+                byte[] nulValue = Encoding.UTF8.GetBytes("Accepted password for a\0hidden");
+                string nulPath = Path.Combine(Path.GetTempPath(), "jn_nul_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(nulPath, SyntheticJournalWriter.BuildEntryWithNulInField("MESSAGE", nulValue));
+                JournalReadResult nulResult = UacJournalReader.Read(nulPath, null, 1);
+                if (nulResult.Entries.Count != 1 || !nulResult.Entries[0].Fields.ContainsKey("MESSAGE"))
+                    throw new InvalidOperationException("nul message missing");
+                string nulMessage;
+                nulResult.Entries[0].Fields.TryGetValue("MESSAGE", out nulMessage);
+                if (nulMessage == null || nulMessage.IndexOf('\uFFFD') < 0)
+                    throw new InvalidOperationException("nul message not sanitized: " + (nulMessage ?? ""));
+                TryDeleteFile(nulPath);
+
+                string repeatPath = Path.Combine(Path.GetTempPath(), "jn_repeat_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(repeatPath,
+                    SyntheticJournalWriter.BuildSingleEntryWithRepeatedDataOffset(1024, "MESSAGE", "cached once", false));
+                var repeatSw = System.Diagnostics.Stopwatch.StartNew();
+                JournalReadResult repeatResult = UacJournalReader.Read(repeatPath, null, 1);
+                repeatSw.Stop();
+                if (repeatSw.ElapsedMilliseconds >= 2000)
+                    throw new InvalidOperationException("repeat data read ms=" + repeatSw.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture));
+                if (repeatResult.Entries.Count != 1 || !repeatResult.Entries[0].Fields.ContainsKey("MESSAGE"))
+                    throw new InvalidOperationException("repeat data field missing");
+                TryDeleteFile(repeatPath);
+
+                UacJournalReader.TestMaxItemResolutionsOverride = 8;
+                try
+                {
+                    string truncPath = Path.Combine(Path.GetTempPath(), "jn_trunc_" + Guid.NewGuid().ToString("N") + ".journal");
+                    File.WriteAllBytes(truncPath,
+                        SyntheticJournalWriter.BuildSingleEntryWithRepeatedDataOffset(32, "MESSAGE", "x", false));
+                    string truncDir = Path.Combine(Path.GetTempPath(), "jn_truncdir_" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(Path.Combine(truncDir, "[root]", "var", "log", "journal", "zz"));
+                    File.WriteAllText(Path.Combine(truncDir, "uac.log"),
+                        "2026-06-01 00:00:00 +0000 INF Unix-like Artifacts Collector\r\n" +
+                        "2026-06-01 00:00:00 +0000 INF Hostname: TRUNC\r\n",
+                        new UTF8Encoding(false));
+                    File.Copy(truncPath, Path.Combine(truncDir, "[root]", "var", "log", "journal", "zz", "system.journal"));
+                    string truncOut = Path.Combine(Path.GetTempPath(), "jn_trunc_out_" + Guid.NewGuid().ToString("N"));
+                    var truncWarnings = new List<string>();
+                    UacArtifactCsvDeriver.DeriveInto(truncDir, truncOut, truncWarnings);
+                    if (!truncWarnings.Any(w => w.IndexOf("budget", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        w.IndexOf("truncat", StringComparison.OrdinalIgnoreCase) >= 0))
+                        throw new InvalidOperationException("work budget truncation warning missing");
+                    TryDeleteDir(truncOut);
+                    TryDeleteDir(truncDir);
+                    TryDeleteFile(truncPath);
+                }
+                finally
+                {
+                    UacJournalReader.TestMaxItemResolutionsOverride = null;
+                }
+
+                var stableFixture = new List<SyntheticJournalWriter.EntrySpec>();
+                for (int si = 0; si < 12; si++)
+                    stableFixture.Add(MakeEntry((ulong)(si + 1), JournalUsec(2026, 4, 1, 0, si, 0),
+                        "sshd", "1", "stable " + si.ToString(CultureInfo.InvariantCulture)));
+                string stablePath = Path.Combine(Path.GetTempPath(), "jn_stable_" + Guid.NewGuid().ToString("N") + ".journal");
+                File.WriteAllBytes(stablePath, SyntheticJournalWriter.BuildRegular(stableFixture, stableFixture[11].RealtimeUsec));
+                JournalReadResult stableLarge = UacJournalReader.Read(stablePath, null, 100);
+                JournalReadResult stableSmall = UacJournalReader.Read(stablePath, null, 10);
+                foreach (JournalParsedEntry small in stableSmall.Entries)
+                {
+                    bool matched = false;
+                    foreach (JournalParsedEntry large in stableLarge.Entries)
+                    {
+                        if (large.Seqnum != small.Seqnum) continue;
+                        if (large.EntryIndex != small.EntryIndex)
+                            throw new InvalidOperationException("entry index drift seq=" + small.Seqnum.ToString(CultureInfo.InvariantCulture));
+                        matched = true;
+                        break;
+                    }
+                    if (!matched)
+                        throw new InvalidOperationException("stable seq missing");
+                }
+                TryDeleteFile(stablePath);
+
+                UacJournalEventDeriver.TestMaxJournalEventRowsOverride = 3;
+                try
+                {
+                    string budgetDir = Path.Combine(Path.GetTempPath(), "jn_budget_" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(Path.Combine(budgetDir, "[root]", "var", "log", "journal", "ab"));
+                    File.WriteAllText(Path.Combine(budgetDir, "uac.log"),
+                        "2026-06-01 00:00:00 +0000 INF Unix-like Artifacts Collector\r\n" +
+                        "2026-06-01 00:00:00 +0000 INF Hostname: BUDGET\r\n",
+                        new UTF8Encoding(false));
+                    var five = new List<SyntheticJournalWriter.EntrySpec>();
+                    for (int i = 0; i < 5; i++)
+                        five.Add(MakeEntry((ulong)(i + 1), JournalUsec(2026, 6, 2, 10, i, 0), "sshd", "1",
+                            "Accepted password for u" + i.ToString(CultureInfo.InvariantCulture) + " from 203.0.113.1 port 22 ssh2"));
+                    File.WriteAllBytes(Path.Combine(budgetDir, "[root]", "var", "log", "journal", "ab", "system.journal"),
+                        SyntheticJournalWriter.BuildRegular(five, five[4].RealtimeUsec));
+                    CaseData budgetCase = CaseManager.LoadCaseFromFolder(budgetDir);
+                    string budgetCsv = CaseManager.ResolveArtifactPath(budgetCase, ArtifactNames.UacJournalEventsCsv);
+                    if (CountCsvDataRows(budgetCsv) != 3)
+                        return false;
+                    if (budgetCase.LoadWarnings == null || !budgetCase.LoadWarnings.Any(w => w.IndexOf("capped", StringComparison.OrdinalIgnoreCase) >= 0))
+                        throw new InvalidOperationException("budget cap warning missing");
+                    TryDeleteDir(budgetDir);
+                }
+                finally
+                {
+                    UacJournalEventDeriver.TestMaxJournalEventRowsOverride = null;
+                }
+
+                TryDeleteFile(tempFile);
+                TryDeleteFile(compressedPath);
+                TryDeleteFile(badFlagPath);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("journal edge cases: " + (ex.Message ?? ""), ex);
+            }
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            try { if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path); }
+            catch { }
         }
 
         private static bool AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc()

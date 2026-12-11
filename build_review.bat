@@ -12,7 +12,8 @@ if not exist "%CSC%" (
 
 if exist "%TARGET_EXE%" del /q "%TARGET_EXE%" >nul 2>&1
 echo [+] Compiling temporary review executable with INCLUDE_TESTS...
-"%CSC%" /nologo /define:INCLUDE_TESTS /out:"%TARGET_EXE%" @build_common.rsp src\Tests\IRCollectSelfTests.cs src\Tests\FixtureCorpus.cs src\Tests\ParserCli.cs
+cd /d "%~dp0"
+"%CSC%" /nologo /define:INCLUDE_TESTS /out:"%TARGET_EXE%" @"%~dp0build_common.rsp" "%~dp0src\Tests\SyntheticJournalWriter.cs" "%~dp0src\Tests\JournalSelfTests.cs" "%~dp0src\Tests\IRCollectSelfTests.cs" "%~dp0src\Tests\FixtureCorpus.cs" "%~dp0src\Tests\ParserCli.cs"
 if errorlevel 1 (
     echo [!] Build failed.
     exit /b 1

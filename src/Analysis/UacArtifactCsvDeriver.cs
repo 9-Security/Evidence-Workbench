@@ -30,13 +30,15 @@ namespace IR_Collect.Analysis
         private const int MaxDerivedActivityRows = 200000;
         private const int MaxDerivedAuthRows = 50000;
         private const int MaxDerivedNetworkRows = 50000;
-        private static readonly Regex UacTimestampPrefixRegex = new Regex(@"^(?<stamp>\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})?(?:\s*[+-]\d{4}|Z)?)", RegexOptions.CultureInvariant);
+        private static readonly Regex UacTimestampPrefixRegex = new Regex(@"^(?<stamp>\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,9})?)?(?:\s*[+-]\d{2}:?\d{2}|Z)?)", RegexOptions.CultureInvariant);
         private static readonly Regex SyslogPrefixRegex = new Regex(@"^(?<stamp>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+(?<host>\S+)\s+(?<message>.+)$", RegexOptions.CultureInvariant);
-        private static readonly Regex SshAcceptedRegex = new Regex(@"sshd(?:\[\d+\])?:\s+Accepted\s+\S+\s+for\s+(?:invalid user\s+)?(?<user>\S+)\s+from\s+(?<remote>\S+)(?:\s+port\s+(?<port>\d+))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly Regex SshFailedRegex = new Regex(@"sshd(?:\[\d+\])?:\s+Failed\s+\S+\s+for\s+(?:invalid user\s+)?(?<user>\S+)\s+from\s+(?<remote>\S+)(?:\s+port\s+(?<port>\d+))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly Regex SshInvalidUserRegex = new Regex(@"sshd(?:\[\d+\])?:\s+Invalid user\s+(?<user>\S+)\s+from\s+(?<remote>\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly Regex SessionRegex = new Regex(@"pam_unix\((?<service>[^:]+):session\):\s+session\s+(?<state>opened|closed)\s+for user\s+(?<user>\S+)\s+by\s+(?<actor>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly Regex SudoRegex = new Regex(@"sudo(?:\[\d+\])?:\s*(?<actor>[^:]+?)\s*:\s*TTY=(?<tty>[^;]+)\s*;\s*PWD=(?<pwd>[^;]+)\s*;\s*USER=(?<target>[^;]+)\s*;\s*COMMAND=(?<cmd>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private const int MaxAuthParseChars = 1024;
+        private const int MaxAuthTextLinesPerFile = 2000000;
+        private const int MaxAuthTextSecondsPerFile = 60;
+#if INCLUDE_TESTS
+        internal static int? TestMaxAuthTextLinesPerFileOverride;
+        internal static int? TestMaxAuthTextSecondsPerFileOverride;
+#endif
         private static readonly Regex SsProcessNameRegex = new Regex("\"(?<name>[^\"]+)\"", RegexOptions.CultureInvariant);
         private static readonly Regex SsProcessIdRegex = new Regex(@"pid=(?<pid>\d+)", RegexOptions.CultureInvariant);
 
@@ -50,12 +52,21 @@ namespace IR_Collect.Analysis
             if (string.IsNullOrEmpty(sourceRoot) || !Directory.Exists(sourceRoot)) return;
             if (string.IsNullOrEmpty(outputRoot)) return;
             Directory.CreateDirectory(outputRoot);
+            var journalSession = new JournalDeriveSession();
+            try
+            {
             try { DeriveSystemInfo(sourceRoot, outputRoot); } catch (Exception ex) { Warn(warnings, "system_info derive failed: " + ex.Message); }
             try { DeriveProcessList(sourceRoot, outputRoot, warnings); } catch (Exception ex) { Warn(warnings, "process_list derive failed: " + ex.Message); }
             try { DeriveActivityTimeline(sourceRoot, outputRoot, warnings); } catch (Exception ex) { Warn(warnings, "activity_timeline derive failed: " + ex.Message); }
-            try { DeriveAuthEvents(sourceRoot, outputRoot, warnings); } catch (Exception ex) { Warn(warnings, "uac_auth_events derive failed: " + ex.Message); }
+            try { DeriveAuthEvents(sourceRoot, outputRoot, warnings, journalSession); } catch (Exception ex) { Warn(warnings, "uac_auth_events derive failed: " + ex.Message); }
             try { DeriveNetworkConnections(sourceRoot, outputRoot, warnings); } catch (Exception ex) { Warn(warnings, "uac_network_connections derive failed: " + ex.Message); }
-            UacStructuredArtifactDeriver.DeriveInto(sourceRoot, outputRoot, warnings);
+            UacStructuredArtifactDeriver.DeriveInto(sourceRoot, outputRoot, warnings, journalSession);
+            }
+            finally
+            {
+                journalSession.EndParsing();
+                journalSession.EmitWarnings(warnings);
+            }
         }
 
         private static void DeriveSystemInfo(string sourceRoot, string outputRoot)
@@ -200,7 +211,7 @@ namespace IR_Collect.Analysis
             Logger.Info("Derived activity_timeline.csv from UAC bodyfile: " + bodyfilePath + " (" + rowsWritten + " rows).");
         }
 
-        private static void DeriveAuthEvents(string sourceRoot, string outputRoot, List<string> warnings)
+        private static void DeriveAuthEvents(string sourceRoot, string outputRoot, List<string> warnings, JournalDeriveSession journalSession)
         {
             string outCsv = Path.Combine(outputRoot, ArtifactNames.UacAuthEventsCsv);
             if (File.Exists(outCsv)) return;
@@ -209,61 +220,86 @@ namespace IR_Collect.Analysis
                 .OrderBy(f => GetAuthFilePriority(f))
                 .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            if (candidateFiles.Count == 0)
-                return;
 
             DateTimeOffset referenceTime;
             bool hasReferenceTime = TryGetUacReferenceTimestamp(sourceRoot, out referenceTime);
             int rowsWritten = 0;
             bool hitCap = false;
             bool sawInput = false;
+            var textAuthBudgetExhausted = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
 
             AtomicFile.WriteText(outCsv, new UTF8Encoding(false), delegate(StreamWriter sw)
             {
-                sw.WriteLine("Time,Source,Action,User,TargetUser,RemoteIP,RemoteName,Terminal,CommandLine,Details");
+                sw.WriteLine("Time,Source,Action,User,TargetUser,RemoteIP,RemoteName,Terminal,CommandLine,Details,TimeUtc,TimeParseStatus,Origin,JournalUid,JournalComm,JournalExe,JournalTransport,JournalEntryIndex,JournalPath");
 
                 for (int i = 0; i < candidateFiles.Count; i++)
                 {
                     string file = candidateFiles[i];
-                    using (var sr = OpenTextMaybeCompressed(file))
+                    try
                     {
-                        string line;
-                        while ((line = sr.ReadLine()) != null)
+                        var fileTimer = System.Diagnostics.Stopwatch.StartNew();
+                        int fileLines = 0;
+                        using (var sr = OpenTextMaybeCompressed(file))
                         {
-                            sawInput = true;
-                            UacAuthEventRow row;
-                            if (!TryParseAuthEventLine(line, hasReferenceTime ? (DateTimeOffset?)referenceTime : null, out row))
-                                continue;
-
-                            string key = BuildAuthDedupKey(row);
-                            if (!seen.Add(key))
-                                continue;
-
-                            sw.WriteLine(string.Format("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9}",
-                                CsvUtils.EscapeField(row.TimeText),
-                                CsvUtils.EscapeField(row.Source),
-                                CsvUtils.EscapeField(row.Action),
-                                CsvUtils.EscapeField(row.User),
-                                CsvUtils.EscapeField(row.TargetUser),
-                                CsvUtils.EscapeField(row.RemoteIp),
-                                CsvUtils.EscapeField(row.RemoteName),
-                                CsvUtils.EscapeField(row.Terminal),
-                                CsvUtils.EscapeField(row.CommandLine),
-                                CsvUtils.EscapeField(row.Details)));
-
-                            rowsWritten++;
-                            if (rowsWritten >= MaxDerivedAuthRows)
+                            string line;
+                            while ((line = sr.ReadLine()) != null)
                             {
-                                hitCap = true;
-                                break;
+                                sawInput = true;
+                                fileLines++;
+                                if (fileLines > EffectiveMaxAuthTextLinesPerFile() ||
+                                    fileTimer.Elapsed.TotalSeconds > EffectiveMaxAuthTextSecondsPerFile())
+                                {
+                                    textAuthBudgetExhausted.Add(
+                                        UacJournalDeriver.ToRelativeSourcePath(sourceRoot, file));
+                                    break;
+                                }
+                                UacAuthEventRow row;
+                                if (!TryParseAuthEventLine(line, hasReferenceTime ? (DateTimeOffset?)referenceTime : null, out row))
+                                    continue;
+
+                                string key = BuildAuthDedupKey(row);
+                                if (!seen.Add(key))
+                                    continue;
+
+                                WriteAuthEventRow(sw, row);
+
+                                rowsWritten++;
+                                if (rowsWritten >= MaxDerivedAuthRows)
+                                {
+                                    hitCap = true;
+                                    break;
+                                }
                             }
                         }
+                    }
+                    catch (Exception ex)
+                    {
+                        Warn(warnings, "auth log file skipped: " + UacJournalDeriver.ToRelativeSourcePath(sourceRoot, file) + ": " + (ex.Message ?? ""));
                     }
 
                     if (hitCap)
                         break;
                 }
+
+                EmitTextAuthBudgetWarning(warnings, textAuthBudgetExhausted);
+
+                if (!hitCap && rowsWritten < MaxDerivedAuthRows)
+                {
+                    if (journalSession != null)
+                        journalSession.BeginParsing();
+                    try
+                    {
+                        rowsWritten = UacJournalAuthDeriver.AppendAuthRowsFromJournals(
+                            sourceRoot, sw, seen, rowsWritten, MaxDerivedAuthRows, warnings);
+                    }
+                    finally
+                    {
+                        if (journalSession != null)
+                            journalSession.EndParsing();
+                    }
+                }
+
                 return rowsWritten > 0;
             });
 
@@ -274,9 +310,43 @@ namespace IR_Collect.Analysis
                 return;
             }
 
-            if (hitCap)
+            if (hitCap || rowsWritten >= MaxDerivedAuthRows)
                 Warn(warnings, "UAC auth events were capped at " + MaxDerivedAuthRows + " entries.");
             Logger.Info("Derived uac_auth_events.csv from UAC auth logs (" + rowsWritten + " rows).");
+        }
+
+        internal static void WriteAuthEventRow(StreamWriter sw, UacAuthEventRow row)
+        {
+            sw.WriteLine(string.Format("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18}",
+                CsvUtils.EscapeField(row.TimeText),
+                CsvUtils.EscapeField(row.Source),
+                CsvUtils.EscapeField(row.Action),
+                CsvUtils.EscapeField(row.User),
+                CsvUtils.EscapeField(row.TargetUser),
+                CsvUtils.EscapeField(row.RemoteIp),
+                CsvUtils.EscapeField(row.RemoteName),
+                CsvUtils.EscapeField(row.Terminal),
+                CsvUtils.EscapeField(row.CommandLine),
+                CsvUtils.EscapeField(row.Details),
+                CsvUtils.EscapeField(row.TimeUtc ?? ""),
+                CsvUtils.EscapeField(row.TimeParseStatus ?? ""),
+                CsvUtils.EscapeField(row.Origin ?? ""),
+                CsvUtils.EscapeField(row.JournalUid ?? ""),
+                CsvUtils.EscapeField(row.JournalComm ?? ""),
+                CsvUtils.EscapeField(row.JournalExe ?? ""),
+                CsvUtils.EscapeField(row.JournalTransport ?? ""),
+                CsvUtils.EscapeField(row.JournalEntryIndex ?? ""),
+                CsvUtils.EscapeField(row.JournalPath ?? "")));
+        }
+
+        internal static string BuildAuthDedupKeyPublic(UacAuthEventRow row)
+        {
+            return BuildAuthDedupKey(row);
+        }
+
+        internal static IEnumerable<string> EnumerateUacAuthLogFilesPublic(string folder)
+        {
+            return EnumerateUacAuthLogFiles(folder);
         }
 
         private static void DeriveNetworkConnections(string sourceRoot, string outputRoot, List<string> warnings)
@@ -565,6 +635,9 @@ namespace IR_Collect.Analysis
             string stamp = (m.Groups["stamp"].Value ?? "").Trim();
             if (stamp.Length == 0)
                 return false;
+            // RFC 3339 allows a comma before fractional seconds; .NET parses only the dot form.
+            if (stamp.Length > 19 && stamp[19] == ',')
+                stamp = stamp.Substring(0, 19) + "." + stamp.Substring(20);
 
             if (DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out timestamp))
                 return true;
@@ -578,99 +651,165 @@ namespace IR_Collect.Analysis
             return true;
         }
 
-        private static bool TryParseAuthEventLine(string line, DateTimeOffset? referenceTime, out UacAuthEventRow row)
+        internal static bool TryParseAuthEventLine(string line, DateTimeOffset? referenceTime, out UacAuthEventRow row)
         {
             row = null;
             if (string.IsNullOrWhiteSpace(line))
                 return false;
 
             Match prefix = SyslogPrefixRegex.Match(line);
-            if (!prefix.Success)
+            if (prefix.Success)
+            {
+                DateTime parsedTime;
+                if (!TryParseSyslogTimestamp(prefix.Groups["stamp"].Value, referenceTime, out parsedTime))
+                    return false;
+
+                string message = SudoAuthLineParser.StripLineTerminator((prefix.Groups["message"].Value ?? "").TrimStart());
+                if (message.Length == 0)
+                    return false;
+
+                return TryParseAuthMessage(parsedTime, message, out row);
+            }
+
+            DateTimeOffset isoTime;
+            string isoMessage;
+            if (!TrySplitIsoAuthLine(line, out isoTime, out isoMessage))
                 return false;
-
-            DateTime parsedTime;
-            if (!TryParseSyslogTimestamp(prefix.Groups["stamp"].Value, referenceTime, out parsedTime))
-                return false;
-
-            string message = (prefix.Groups["message"].Value ?? "").Trim();
-            if (message.Length == 0)
-                return false;
-
-            Match m = SudoRegex.Match(message);
-            if (m.Success)
-            {
-                row = new UacAuthEventRow();
-                row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
-                row.Source = "sudo";
-                row.Action = "SudoCommand";
-                row.User = CleanToken(m.Groups["actor"].Value);
-                row.TargetUser = CleanToken(m.Groups["target"].Value);
-                row.Terminal = CleanToken(m.Groups["tty"].Value);
-                row.CommandLine = CleanToken(m.Groups["cmd"].Value);
-                row.Details = "pwd=" + CleanToken(m.Groups["pwd"].Value);
-                return true;
-            }
-
-            m = SessionRegex.Match(message);
-            if (m.Success)
-            {
-                row = new UacAuthEventRow();
-                row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
-                row.Source = CleanToken(m.Groups["service"].Value);
-                row.Action = string.Equals((m.Groups["state"].Value ?? "").Trim(), "opened", StringComparison.OrdinalIgnoreCase)
-                    ? "SessionOpened"
-                    : "SessionClosed";
-                row.User = CleanToken(m.Groups["user"].Value);
-                row.Details = "by=" + CleanToken(m.Groups["actor"].Value);
-                return true;
-            }
-
-            m = SshAcceptedRegex.Match(message);
-            if (m.Success)
-            {
-                row = CreateSshAuthRow(parsedTime, "SshLoginAccepted", m);
-                return true;
-            }
-
-            m = SshFailedRegex.Match(message);
-            if (m.Success)
-            {
-                row = CreateSshAuthRow(parsedTime, "SshLoginFailed", m);
-                return true;
-            }
-
-            m = SshInvalidUserRegex.Match(message);
-            if (m.Success)
-            {
-                row = new UacAuthEventRow();
-                row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
-                row.Source = "sshd";
-                row.Action = "SshInvalidUser";
-                row.TargetUser = CleanToken(m.Groups["user"].Value);
-                string remoteValue = CleanToken(m.Groups["remote"].Value);
-                SplitRemoteValue(remoteValue, out row.RemoteIp, out row.RemoteName);
-                row.Details = "invalid-user";
-                return true;
-            }
-
-            return false;
+            return TryParseAuthMessage(isoTime.DateTime, isoMessage, out row);
         }
 
-        private static UacAuthEventRow CreateSshAuthRow(DateTime parsedTime, string action, Match match)
+        private static bool TrySplitIsoAuthLine(string line, out DateTimeOffset timestamp, out string message)
         {
-            var row = new UacAuthEventRow();
+            timestamp = default(DateTimeOffset);
+            message = null;
+            if (!TryParseTimestampPrefix(line, out timestamp))
+                return false;
+            // Trim only the leading side and the line terminator: a sudo COMMAND keeps trailing spaces.
+            string trimmed = SudoAuthLineParser.StripLineTerminator(line.TrimStart());
+            Match stamp = UacTimestampPrefixRegex.Match(trimmed);
+            if (!stamp.Success)
+                return false;
+            string rest = trimmed.Substring(stamp.Length).TrimStart();
+            if (rest.Length == 0)
+                return false;
+            int hostEnd = 0;
+            while (hostEnd < rest.Length && !char.IsWhiteSpace(rest[hostEnd]))
+                hostEnd++;
+            if (hostEnd <= 0 || hostEnd >= rest.Length)
+                return false;
+            message = rest.Substring(hostEnd).TrimStart();
+            return message.Length > 0;
+        }
+
+        internal static bool TryParseAuthMessage(DateTime parsedTime, string message, out UacAuthEventRow row)
+        {
+            row = null;
+            if (string.IsNullOrWhiteSpace(message))
+                return false;
+            if (message.Length > MaxAuthParseChars)
+                return false;
+
+            SudoAuthLineParser.SudoParseResult sudo;
+            if (SudoAuthLineParser.TryParseTextMessage(message, out sudo))
+            {
+                row = new UacAuthEventRow();
+                row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
+                UacJournalAuthMessageParser.ApplySudoParseResult(row, sudo);
+                return true;
+            }
+
+            PamSessionAuthLineParser.PamSessionParseResult pam;
+            string pamMessage = message;
+            string pamBody;
+            if (TryStripSyslogProgramField(message, out pamBody))
+                pamMessage = pamBody;
+            if (PamSessionAuthLineParser.TryParse(pamMessage, out pam))
+            {
+                row = new UacAuthEventRow();
+                row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
+                row.Source = CleanToken(pam.Service);
+                row.Action = string.Equals(pam.State, "opened", StringComparison.OrdinalIgnoreCase)
+                    ? "SessionOpened"
+                    : "SessionClosed";
+                row.User = CleanToken(pam.User);
+                row.Details = UacJournalAuthMessageParser.EscapeDetailPair("by", CleanToken(pam.Actor));
+                return true;
+            }
+
+            SshAuthLineParser.SshAuthParseResult ssh;
+            if (!SshAuthLineParser.TryParseTextAuthMessage(message, out ssh))
+                return false;
+
+            row = new UacAuthEventRow();
             row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
             row.Source = "sshd";
-            row.Action = action;
-            row.TargetUser = CleanToken(match.Groups["user"].Value);
+            string sshNote = string.Equals(ssh.Action, "SshInvalidUser", StringComparison.Ordinal) ? "invalid-user" : null;
+            SshAuthLineParser.ApplySshAuthRow(row, ssh, sshNote);
+            return true;
+        }
 
-            string remoteValue = CleanToken(match.Groups["remote"].Value);
-            SplitRemoteValue(remoteValue, out row.RemoteIp, out row.RemoteName);
+        private static bool TryStripSyslogProgramField(string message, out string body)
+        {
+            body = null;
+            if (string.IsNullOrEmpty(message))
+                return false;
+            int cursor = 0;
+            while (cursor < message.Length && message[cursor] != ':' && message[cursor] != '[')
+                cursor++;
+            if (cursor <= 0)
+                return false;
+            if (cursor < message.Length && message[cursor] == '[')
+            {
+                int close = message.IndexOf(']', cursor);
+                if (close < 0)
+                    return false;
+                cursor = close + 1;
+            }
+            if (cursor >= message.Length || message[cursor] != ':')
+                return false;
+            cursor++;
+            if (cursor < message.Length && message[cursor] == ' ')
+                cursor++;
+            if (cursor >= message.Length)
+                return false;
+            body = message.Substring(cursor);
+            return body.Length > 0;
+        }
 
-            string port = CleanToken(match.Groups["port"].Value);
-            if (!string.IsNullOrWhiteSpace(port))
-                row.Details = "port=" + port;
-            return row;
+        private static int EffectiveMaxAuthTextLinesPerFile()
+        {
+#if INCLUDE_TESTS
+            if (TestMaxAuthTextLinesPerFileOverride.HasValue)
+                return TestMaxAuthTextLinesPerFileOverride.Value;
+#endif
+            return MaxAuthTextLinesPerFile;
+        }
+
+        private static int EffectiveMaxAuthTextSecondsPerFile()
+        {
+#if INCLUDE_TESTS
+            if (TestMaxAuthTextSecondsPerFileOverride.HasValue)
+                return TestMaxAuthTextSecondsPerFileOverride.Value;
+#endif
+            return MaxAuthTextSecondsPerFile;
+        }
+
+        private static void EmitTextAuthBudgetWarning(List<string> warnings, List<string> exhaustedFiles)
+        {
+            if (warnings == null || exhaustedFiles == null || exhaustedFiles.Count == 0)
+                return;
+            exhaustedFiles.Sort(StringComparer.OrdinalIgnoreCase);
+            int count = exhaustedFiles.Count;
+            int take = count < 5 ? count : 5;
+            var named = new List<string>();
+            for (int i = 0; i < take; i++)
+                named.Add(exhaustedFiles[i]);
+            string files = string.Join(", ", named.ToArray());
+            string extra = count > 5
+                ? " and " + (count - 5).ToString(CultureInfo.InvariantCulture) + " more"
+                : "";
+            Warn(warnings, "text auth log parse budget exhausted for " +
+                count.ToString(CultureInfo.InvariantCulture) + " file(s): " + files + extra + ".");
         }
 
         private static bool TryParseSyslogTimestamp(string stamp, DateTimeOffset? referenceTime, out DateTime parsed)
@@ -728,6 +867,26 @@ namespace IR_Collect.Analysis
         private static string BuildAuthDedupKey(UacAuthEventRow row)
         {
             if (row == null) return "";
+            if (!string.IsNullOrEmpty(row.JournalPath) || !string.IsNullOrEmpty(row.JournalEntryIndex))
+            {
+                return string.Join("|", new string[]
+                {
+                    row.TimeUtc ?? row.TimeText ?? "",
+                    row.JournalPath ?? "",
+                    row.JournalEntryIndex ?? ""
+                });
+            }
+            if (IsPamSessionAuthRow(row))
+            {
+                return string.Join("|", new string[]
+                {
+                    row.TimeUtc ?? row.TimeText ?? "",
+                    row.Source ?? "",
+                    row.Action ?? "",
+                    row.User ?? "",
+                    ExtractPamActorFromDetails(row.Details ?? "")
+                });
+            }
             return string.Join("|", new string[]
             {
                 row.TimeText ?? "",
@@ -741,6 +900,43 @@ namespace IR_Collect.Analysis
                 row.CommandLine ?? "",
                 row.Details ?? ""
             });
+        }
+
+        private static bool IsPamSessionAuthRow(UacAuthEventRow row)
+        {
+            if (row == null)
+                return false;
+            return string.Equals(row.Action, "SessionOpened", StringComparison.Ordinal) ||
+                string.Equals(row.Action, "SessionClosed", StringComparison.Ordinal);
+        }
+
+        private static string ExtractPamActorFromDetails(string details)
+        {
+            if (string.IsNullOrEmpty(details))
+                return "";
+            string[] fields = details.Split(new[] { " | " }, StringSplitOptions.None);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                string field = fields[i];
+                if (field.StartsWith("by=", StringComparison.OrdinalIgnoreCase))
+                    return field.Substring(3);
+            }
+            return "";
+        }
+
+        private static string ExtractDetailToken(string details, string key)
+        {
+            if (string.IsNullOrEmpty(details) || string.IsNullOrEmpty(key))
+                return "";
+            string needle = key + "=";
+            int idx = details.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+                return "";
+            string tail = details.Substring(idx + needle.Length);
+            int semi = tail.IndexOf(';');
+            if (semi >= 0)
+                tail = tail.Substring(0, semi);
+            return tail.Trim();
         }
 
         private static List<UacNetworkConnectionRow> TryParseNetworkSnapshot(string path, string[] lines, DateTimeOffset? referenceTime)
@@ -1542,10 +1738,10 @@ namespace IR_Collect.Analysis
         private static StreamReader OpenTextMaybeCompressed(string path)
         {
             FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+                return new StreamReader(new GZipStream(fs, CompressionMode.Decompress), Encoding.UTF8);
             try
             {
-                if (path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
-                    return new StreamReader(new GZipStream(fs, CompressionMode.Decompress), Encoding.UTF8);
                 return new StreamReader(fs, Encoding.UTF8, true);
             }
             catch
@@ -1810,9 +2006,11 @@ namespace IR_Collect.Analysis
             public long CreatedTime;
         }
 
-        private sealed class UacAuthEventRow
+        internal sealed class UacAuthEventRow
         {
             public string TimeText;
+            public string TimeUtc;
+            public string TimeParseStatus;
             public string Source;
             public string Action;
             public string User;
@@ -1822,6 +2020,13 @@ namespace IR_Collect.Analysis
             public string Terminal;
             public string CommandLine;
             public string Details;
+            public string Origin;
+            public string JournalUid;
+            public string JournalComm;
+            public string JournalExe;
+            public string JournalTransport;
+            public string JournalEntryIndex;
+            public string JournalPath;
         }
 
         private sealed class UacNetworkConnectionRow

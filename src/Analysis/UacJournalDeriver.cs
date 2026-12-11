@@ -28,6 +28,11 @@ namespace IR_Collect.Analysis
 
         public static void DeriveInto(string sourceRoot, string outputRoot, List<string> warnings)
         {
+            DeriveInto(sourceRoot, outputRoot, warnings, null);
+        }
+
+        public static void DeriveInto(string sourceRoot, string outputRoot, List<string> warnings, JournalDeriveSession journalSession)
+        {
             if (string.IsNullOrWhiteSpace(sourceRoot) || !Directory.Exists(sourceRoot)) return;
             if (string.IsNullOrWhiteSpace(outputRoot)) return;
             Directory.CreateDirectory(outputRoot);
@@ -35,6 +40,53 @@ namespace IR_Collect.Analysis
             catch (Exception ex) { Warn(warnings, "journal header derive failed: " + (ex.Message ?? "")); }
             try { DeriveBootSessions(sourceRoot, outputRoot, warnings); }
             catch (Exception ex) { Warn(warnings, "journal boot-session derive failed: " + (ex.Message ?? "")); }
+            if (journalSession != null)
+                journalSession.BeginParsing();
+            try
+            {
+                try { UacJournalEventDeriver.DeriveInto(sourceRoot, outputRoot, warnings); }
+                catch (Exception ex) { Warn(warnings, "journal event derive failed: " + (ex.Message ?? "")); }
+            }
+            finally
+            {
+                if (journalSession != null)
+                    journalSession.EndParsing();
+            }
+        }
+
+        public static string ToRelativeSourcePath(string root, string file)
+        {
+            return RelativePath(root, file);
+        }
+
+        public static bool TryReadJournalTailRealtime(string file, out ulong tailRealtimeUsec)
+        {
+            tailRealtimeUsec = 0;
+            try
+            {
+                FileInfo info = new FileInfo(file);
+                if (info.Length < MinimumJournalHeaderBytes)
+                    return false;
+                byte[] header = new byte[Math.Min(CurrentJournalHeaderBytes, (int)Math.Min(info.Length, CurrentJournalHeaderBytes))];
+                using (FileStream stream = File.OpenRead(file))
+                {
+                    int read = 0;
+                    while (read < header.Length)
+                    {
+                        int count = stream.Read(header, read, header.Length - read);
+                        if (count <= 0) return false;
+                        read += count;
+                    }
+                }
+                if (!string.Equals(Encoding.ASCII.GetString(header, 0, 8), "LPKSHHRH", StringComparison.Ordinal))
+                    return false;
+                uint incompatible = ReadUInt32LittleEndian(header, 12);
+                if ((incompatible & ~31U) != 0)
+                    return false;
+                tailRealtimeUsec = ReadUInt64LittleEndian(header, 192);
+                return true;
+            }
+            catch { return false; }
         }
 
         public static bool IsJournalFilePath(string path)

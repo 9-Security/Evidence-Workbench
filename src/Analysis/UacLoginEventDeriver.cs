@@ -412,8 +412,8 @@ namespace IR_Collect.Analysis
                     var row = new LoginEventRow();
                     row.Time = Field(fields, 7);
                     row.Action = action;
-                    row.User = SanitizeUtmpUtf8String(Field(fields, 3));
-                    row.Terminal = SanitizeUtmpUtf8String(Field(fields, 4));
+                    row.User = UntrustedText.SanitizeUtf8String(Field(fields, 3));
+                    row.Terminal = UntrustedText.SanitizeUtf8String(Field(fields, 4));
                     row.ProcessId = Field(fields, 1);
                     row.RecordId = Field(fields, 2);
                     row.SourceType = "utmpdump";
@@ -422,7 +422,7 @@ namespace IR_Collect.Analysis
                     row.Details = "ut_type=" + recordType.ToString(CultureInfo.InvariantCulture);
                     if (UtmpHostIsRemote(recordType))
                     {
-                        SetRemote(row, SanitizeUtmpUtf8String(Field(fields, 5)));
+                        SetRemote(row, UntrustedText.SanitizeUtf8String(Field(fields, 5)));
                         string address = Field(fields, 6);
                         if (!string.IsNullOrWhiteSpace(address) &&
                             !string.Equals(address, "0.0.0.0", StringComparison.Ordinal) &&
@@ -432,7 +432,7 @@ namespace IR_Collect.Analysis
                     else if (!string.IsNullOrWhiteSpace(Field(fields, 5)))
                     {
                         row.Details += ";kernel=" + SanitizeKernelDetailValue(
-                            SanitizeUtmpUtf8String(Field(fields, 5).Trim()));
+                            UntrustedText.SanitizeUtf8String(Field(fields, 5).Trim()));
                     }
 
                     DateTimeOffset parsed;

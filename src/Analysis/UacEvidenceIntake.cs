@@ -94,6 +94,7 @@ namespace IR_Collect.Analysis
             int rawOnly = 0;
             HashSet<string> normalizedPersistenceSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacPersistenceCsv);
             HashSet<string> normalizedJournalSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacJournalFilesCsv);
+            HashSet<string> normalizedJournalEventSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacJournalEventsCsv);
             HashSet<string> normalizedBootSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacBootSessionsCsv);
             HashSet<string> normalizedLoginSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacLoginEventsCsv);
             HashSet<string> normalizedAuditSources = LoadCanonicalSourcePaths(outputRoot, ArtifactNames.UacAuditEventsCsv);
@@ -111,7 +112,8 @@ namespace IR_Collect.Analysis
                         if (evidence == null || string.IsNullOrWhiteSpace(evidence.RelPath)) continue;
                         string category = Classify(evidence.RelPath);
                         string status = ResolveAnalysisStatus(outputRoot, evidence.RelPath, category,
-                            normalizedPersistenceSources, normalizedJournalSources, normalizedBootSources,
+                            normalizedPersistenceSources, normalizedJournalSources, normalizedJournalEventSources,
+                            normalizedBootSources,
                             normalizedLoginSources, normalizedAuditSources, normalizedSystemLogSources,
                             normalizedPackageSources, normalizedWebServerSources,
                             normalizedFileHashSources);
@@ -207,7 +209,7 @@ namespace IR_Collect.Analysis
 
         private static string ResolveAnalysisStatus(string root, string relativePath, string category,
             HashSet<string> normalizedPersistenceSources, HashSet<string> normalizedJournalSources,
-            HashSet<string> normalizedBootSources, HashSet<string> normalizedLoginSources,
+            HashSet<string> normalizedJournalEventSources, HashSet<string> normalizedBootSources, HashSet<string> normalizedLoginSources,
             HashSet<string> normalizedAuditSources, HashSet<string> normalizedSystemLogSources,
             HashSet<string> normalizedPackageSources,
             HashSet<string> normalizedWebServerSources,
@@ -301,10 +303,12 @@ namespace IR_Collect.Analysis
             else if (string.Equals(category, "SystemLog", StringComparison.Ordinal) &&
                 UacJournalDeriver.IsJournalFilePath(normalizedPath))
             {
-                return normalizedJournalSources != null &&
-                    normalizedJournalSources.Contains(NormalizeRelativePath(normalizedPath))
-                    ? "metadata-source"
-                    : "indexed-raw";
+                string canonical = NormalizeRelativePath(normalizedPath);
+                if (normalizedJournalEventSources != null && normalizedJournalEventSources.Contains(canonical))
+                    return "normalized-source";
+                if (normalizedJournalSources != null && normalizedJournalSources.Contains(canonical))
+                    return "metadata-source";
+                return "indexed-raw";
             }
 
             if (!string.IsNullOrEmpty(normalizedOutput))
