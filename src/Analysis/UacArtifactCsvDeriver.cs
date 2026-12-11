@@ -1411,7 +1411,9 @@ namespace IR_Collect.Analysis
                 catch { rel = file; }
 
                 string normalized = (rel ?? file).Replace('/', '\\');
-                if (normalized.IndexOf("live_response\\process\\", StringComparison.OrdinalIgnoreCase) < 0)
+                if (!normalized.StartsWith("live_response\\process\\", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (UacProcessLinkDeriver.IsSupportedSourceRelativePath("live_response/process/" + Path.GetFileName(file)))
                     continue;
 
                 long len = 0;

@@ -90,7 +90,7 @@ namespace IR_Collect.Analysis
         }
     }
 
-    public static class GuidedHuntPack
+    public static partial class GuidedHuntPack
     {
         public static GuidedHuntResult Evaluate(CaseData c)
         {
@@ -132,6 +132,7 @@ namespace IR_Collect.Analysis
             AddPrefetchSideLoadRule(result, facts);
             AddSuspiciousExecutionPathRule(result, facts);
             AddEventLogClearedRule(result, facts);
+            EvaluateUnixRules(result, facts);
 
             if (result.RuleMatches.Count == 0)
                 result.Notes.Add("No current Guided Hunt rules matched the loaded facts.");
@@ -567,20 +568,24 @@ namespace IR_Collect.Analysis
                 if (fact == null)
                     continue;
                 match.FactIds.Add(fact.Id ?? "");
-                match.Evidence.Add(BuildEvidenceLine(fact));
+                match.Evidence.Add(BuildEvidenceLine(fact, match.Id.StartsWith("GH-UNIX-", StringComparison.Ordinal)));
             }
         }
 
-        private static string BuildEvidenceLine(Fact fact)
+        private static string BuildEvidenceLine(Fact fact, bool unix = false)
         {
             string time = FactTimeMetadata.HasUsableTime(fact.Time) ? fact.Time.ToString("o") : "(time unavailable)";
             string user = FirstEntity(fact, "User");
+            if (string.IsNullOrWhiteSpace(user))
+                user = FirstEntity(fact, "TargetUser");
             string path = FirstEntity(fact, "Path");
             string remote = FirstEntity(fact, "RemoteName");
             if (string.IsNullOrWhiteSpace(remote))
                 remote = FirstEntity(fact, "Workstation");
             if (string.IsNullOrWhiteSpace(remote))
                 remote = FirstEntity(fact, "TargetServer");
+            if (string.IsNullOrWhiteSpace(remote))
+                remote = FirstEntity(fact, "RemoteIP");
             string share = FirstEntity(fact, "ShareName");
             string fileName = FirstEntity(fact, "FileName");
             string loaded = FirstEntity(fact, "ReferencedFile");
@@ -593,19 +598,19 @@ namespace IR_Collect.Analysis
             parts.Add(time);
             parts.Add(fact.Source + "/" + fact.Action);
             if (!string.IsNullOrWhiteSpace(user))
-                parts.Add("user=" + user);
+                parts.Add("user=" + (unix ? QuoteUnixEvidence(user) : user));
             if (!string.IsNullOrWhiteSpace(remote))
-                parts.Add("remote=" + remote);
+                parts.Add("remote=" + (unix ? QuoteUnixEvidence(remote) : remote));
             if (!string.IsNullOrWhiteSpace(share))
-                parts.Add("share=" + share);
+                parts.Add("share=" + (unix ? QuoteUnixEvidence(share) : share));
             if (!string.IsNullOrWhiteSpace(fileName))
-                parts.Add("file=" + fileName);
+                parts.Add("file=" + (unix ? QuoteUnixEvidence(fileName) : fileName));
             if (!string.IsNullOrWhiteSpace(loaded))
-                parts.Add("loaded=" + loaded);
+                parts.Add("loaded=" + (unix ? QuoteUnixEvidence(loaded) : loaded));
             if (!string.IsNullOrWhiteSpace(path))
-                parts.Add("path=" + path);
+                parts.Add("path=" + (unix ? QuoteUnixEvidence(path) : path));
             if (!string.IsNullOrWhiteSpace(detail))
-                parts.Add("detail=" + detail);
+                parts.Add("detail=" + (unix ? detail.Replace(" | ", " \u00a6 ") : detail));
             return string.Join(" | ", parts.ToArray());
         }
 
@@ -618,7 +623,7 @@ namespace IR_Collect.Analysis
             hypothesis.Id = id;
             hypothesis.Title = title;
             hypothesis.Question = question;
-            hypothesis.Why = why;
+            hypothesis.Why = why + (id.StartsWith("GH-HYP-UNIX-", StringComparison.Ordinal) ? " " + UnixEvidenceNotice : "");
             hypothesis.RelatedRuleIds = relatedRuleIds != null ? relatedRuleIds.ToList() : new List<string>();
             hypothesis.SuggestedTags = tags != null ? tags.ToList() : new List<string>();
             result.HypothesisTemplates.Add(hypothesis);

@@ -144,7 +144,8 @@ namespace IR_Collect.Analysis.Correlation
         private static string Classify(Fact fact)
         {
             string source = Normalize(fact != null ? fact.Source : "");
-            if (source == "process" || source == "prefetch" || source == "userassist" ||
+            if (source == "process" || source == "uacprocesslink" || source == "uachiddenprocess" ||
+                source == "prefetch" || source == "userassist" ||
                 source == "bamdam" || source == "bam/dam")
                 return "Process";
             if (source.Contains("autorun") || source.Contains("service") || source.Contains("scheduledtask") ||

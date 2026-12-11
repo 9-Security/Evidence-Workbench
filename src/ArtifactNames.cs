@@ -32,6 +32,8 @@ namespace IR_Collect
         public const string UacPackagesCsv = "uac_packages.csv";
         public const string UacWebServerEventsCsv = "uac_web_server_events.csv";
         public const string UacFileHashesCsv = "uac_file_hashes.csv";
+        public const string UacProcessLinksCsv = "uac_process_links.csv";
+        public const string UacHiddenProcessesCsv = "uac_hidden_processes.csv";
         public const string AnalysisWorkspaceManifestJson = "analysis_workspace_v1.json";
         public const string FactStoreDb = "fact_store.db";
         public const string SystemInfoTxt = "system_info.txt";

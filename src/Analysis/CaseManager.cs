@@ -810,6 +810,8 @@ namespace IR_Collect.Analysis
                 ArtifactNames.UacPackagesCsv,
                 ArtifactNames.UacWebServerEventsCsv,
                 ArtifactNames.UacFileHashesCsv,
+                ArtifactNames.UacProcessLinksCsv,
+                ArtifactNames.UacHiddenProcessesCsv,
                 ArtifactNames.FactStoreDb,
                 ArtifactNames.AnalysisWorkspaceManifestJson
             };
@@ -1053,6 +1055,8 @@ namespace IR_Collect.Analysis
                 ResolveArtifactPath(c, ArtifactNames.UacPackagesCsv),
                 ResolveArtifactPath(c, ArtifactNames.UacWebServerEventsCsv),
                 ResolveArtifactPath(c, ArtifactNames.UacFileHashesCsv),
+                ResolveArtifactPath(c, ArtifactNames.UacProcessLinksCsv),
+                ResolveArtifactPath(c, ArtifactNames.UacHiddenProcessesCsv),
                 ResolveArtifactPath(c, ArtifactNames.LogonSessionsCsv),
                 ResolveArtifactPath(c, ArtifactNames.NetworkResourcesCsv),
                 ResolveArtifactPath(c, ArtifactNames.ServerConnectionsCsv),

@@ -164,6 +164,20 @@ namespace IR_Collect.Analysis.Correlation
                 store.Facts.AddRange(uacFileHashFacts);
             }
 
+            string uacProcessLinksPath = ResolvePath(c, basePath, ArtifactNames.UacProcessLinksCsv);
+            if (!string.IsNullOrEmpty(uacProcessLinksPath))
+            {
+                var uacProcessLinkFacts = Normalizers.UacProcessLinkNormalizer.ToFacts(uacProcessLinksPath);
+                store.Facts.AddRange(uacProcessLinkFacts);
+            }
+
+            string uacHiddenProcessesPath = ResolvePath(c, basePath, ArtifactNames.UacHiddenProcessesCsv);
+            if (!string.IsNullOrEmpty(uacHiddenProcessesPath))
+            {
+                var uacHiddenProcessFacts = Normalizers.UacHiddenProcessNormalizer.ToFacts(uacHiddenProcessesPath);
+                store.Facts.AddRange(uacHiddenProcessFacts);
+            }
+
             string logonSessionsPath = ResolvePath(c, basePath, ArtifactNames.LogonSessionsCsv);
             if (!string.IsNullOrEmpty(logonSessionsPath))
             {
