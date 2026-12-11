@@ -182,6 +182,7 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 
 ## 最近更新 (Recent Updates)
 
+- **v0.27.0（2026-12-11）**：Linux/macOS（UAC）分析深化：原生 systemd journal 解析、`/proc` 行程連結與隱藏 PID、Linux/macOS Guided Hunt 規則、binary wtmp/btmp/utmp；只新增輸出，無相容性變更。
 - **v0.26.4（2026-12-09）**：舊產品名稱清理：`memory_*.json` 的 `args_governance_note` 改稱 9SEC Evidence Workbench（欄位不變），JSON Schema `$id` 改指向新 repo，Agent 規則檔改名為 `evidence-workbench-agents.mdc`。
 - **v0.26.3（2026-12-09）**：EXE 旁的操作 log 改名為 `logs/9SEC_EvidW.log`（原 `logs/ir_collect.log`），與 EXE 名稱一致；GUI／主控台提示同步更新。
 - **v0.26.2（2026-12-09）**：Release 的 `.zip.sha256` 改用 LF 換行（`sha256sum` 格式），Linux／macOS 可直接 `sha256sum -c` 驗證；工具功能不變。

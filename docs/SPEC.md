@@ -1,8 +1,8 @@
 # 9SEC Evidence Workbench 開發規格手冊 (Development Specification)
 
 **專案名稱**: 9SEC Evidence Workbench
-**版本**: v0.26.4
-**最後更新時間**: 2026-12-09
+**版本**: v0.27.0
+**最後更新時間**: 2026-12-11
 **開發者**: Antigravity (collaborating with User)
 
 ---
@@ -23,6 +23,7 @@
 
 | 版本 | 日期 | 變更類型 | 變更內容摘要 |
 | :--- | :--- | :--- | :--- |
+| **v0.27.0** | 2026-12-11 | **Linux/macOS (UAC) analysis** | 原生 systemd journal 解析（`uac_journal_events.csv`，journal auth 列標 `Origin=verified/unverified`）；`/proc` 行程連結與隱藏 PID（`uac_process_links.csv`、`uac_hidden_processes.csv`）；Linux/macOS Guided Hunt 規則（PROC、ROOTKIT、PERSIST-001/002/003、SHELL、SSHBRUTE、SSHKEY、ACCT 等）；binary wtmp/btmp/utmp。只新增輸出，無相容性變更。 |
 | **v0.26.4** | 2026-12-09 | **Name cleanup** | `args_governance_note` 文字與 JSON Schema `$id` 改用新名稱／新 repo（欄位與結構不變）；Agent 規則檔改名。C# namespace 與 DPAPI entropy 刻意保留。 |
 | **v0.26.3** | 2026-12-09 | **Operator log rename** | 操作 log 改為 `logs/9SEC_EvidW.log`（`BuildInfo.LogFileName`），GUI／主控台提示同步；舊 `ir_collect.log` 不再寫入、不自動刪除。 |
 | **v0.26.2** | 2026-12-09 | **Release packaging** | Release `.zip.sha256` 改為 LF 換行的標準 `sha256sum` 格式；既有各版 sidecar 已重新產生（雜湊不變）。工具功能不變。 |

@@ -7,9 +7,9 @@ time-window correlation 與 multi-hop Investigation Graph 均已實作。第 6 �
 規則格式只保留為歷史設計，不是現行執行路徑；目前可關閉的 Guided Hunt 是獨立 overlay，
 不改寫 Fact Store，也不輸出自動 verdict。
 
-**最後更新**: 2026-12-09
+**最後更新**: 2026-12-11
 
-**對齊版本**: v0.26.4
+**對齊版本**: v0.27.0
 
 ---
 
