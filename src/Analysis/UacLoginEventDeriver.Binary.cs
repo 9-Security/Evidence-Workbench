@@ -530,66 +530,7 @@ namespace IR_Collect.Analysis
             int count = end - offset;
             if (count <= 0)
                 return "";
-            return SanitizeUtmpUtf8String(Encoding.UTF8.GetString(buffer, offset, count));
-        }
-
-        private static string SanitizeUtmpUtf8String(string decoded)
-        {
-            if (string.IsNullOrEmpty(decoded))
-                return "";
-            StringBuilder builder = null;
-            for (int i = 0; i < decoded.Length; i++)
-            {
-                char ch = decoded[i];
-                if (char.IsHighSurrogate(ch) && i + 1 < decoded.Length && char.IsLowSurrogate(decoded[i + 1]))
-                {
-                    // Check the scalar's own category: supplementary Format
-                    // characters such as U+E0001 must not pass as a pair.
-                    if (IsReplacedUtmpCategory(CharUnicodeInfo.GetUnicodeCategory(decoded, i)))
-                    {
-                        if (builder == null)
-                        {
-                            builder = new StringBuilder();
-                            builder.Append(decoded, 0, i);
-                        }
-                        builder.Append('\uFFFD');
-                    }
-                    else if (builder != null)
-                    {
-                        builder.Append(ch);
-                        builder.Append(decoded[i + 1]);
-                    }
-                    i++;
-                    continue;
-                }
-                if (ShouldReplaceUtmpChar(ch))
-                {
-                    if (builder == null)
-                    {
-                        builder = new StringBuilder();
-                        builder.Append(decoded, 0, i);
-                    }
-                    builder.Append('\uFFFD');
-                }
-                else if (builder != null)
-                {
-                    builder.Append(ch);
-                }
-            }
-            return builder != null ? builder.ToString() : decoded;
-        }
-
-        private static bool ShouldReplaceUtmpChar(char ch)
-        {
-            return IsReplacedUtmpCategory(char.GetUnicodeCategory(ch));
-        }
-
-        private static bool IsReplacedUtmpCategory(UnicodeCategory category)
-        {
-            return category == UnicodeCategory.Control ||
-                category == UnicodeCategory.Format ||
-                category == UnicodeCategory.LineSeparator ||
-                category == UnicodeCategory.ParagraphSeparator;
+            return UntrustedText.SanitizeUtf8String(Encoding.UTF8.GetString(buffer, offset, count));
         }
 
         private static string SanitizeKernelDetailValue(string value)

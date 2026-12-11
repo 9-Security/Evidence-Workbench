@@ -24,6 +24,7 @@ namespace IR_Collect
         public const string UacShellHistoryCsv = "uac_shell_history.csv";
         public const string UacPersistenceCsv = "uac_persistence.csv";
         public const string UacJournalFilesCsv = "uac_journal_files.csv";
+        public const string UacJournalEventsCsv = "uac_journal_events.csv";
         public const string UacBootSessionsCsv = "uac_boot_sessions.csv";
         public const string UacLoginEventsCsv = "uac_login_events.csv";
         public const string UacAuditEventsCsv = "uac_audit_events.csv";

@@ -108,6 +108,13 @@ namespace IR_Collect.Analysis.Correlation
                 store.Facts.AddRange(uacJournalFacts);
             }
 
+            string uacJournalEventsPath = ResolvePath(c, basePath, ArtifactNames.UacJournalEventsCsv);
+            if (!string.IsNullOrEmpty(uacJournalEventsPath))
+            {
+                var uacJournalEventFacts = Normalizers.UacJournalEventNormalizer.ToFacts(uacJournalEventsPath);
+                store.Facts.AddRange(uacJournalEventFacts);
+            }
+
             string uacBootSessionsPath = ResolvePath(c, basePath, ArtifactNames.UacBootSessionsCsv);
             if (!string.IsNullOrEmpty(uacBootSessionsPath))
             {

@@ -1163,6 +1163,7 @@ namespace IR_Collect
             AddTabIfExists(subLogs, ResolveArtifactPathFlexible(c, ArtifactNames.UacAuthEventsCsv) != null ? CreateDeferredTab("UAC Auth Events", () => LoadCsvDataForTab(c, "UAC Auth Events", ArtifactNames.UacAuthEventsCsv), data => BuildCsvTabFromData("UAC Auth Events", data as CsvTabData)) : null);
             AddTabIfExists(subLogs, ResolveArtifactPathFlexible(c, ArtifactNames.UacShellHistoryCsv) != null ? CreateDeferredTab("UAC Shell History", () => LoadCsvDataForTab(c, "UAC Shell History", ArtifactNames.UacShellHistoryCsv), data => BuildCsvTabFromData("UAC Shell History", data as CsvTabData)) : null);
             AddTabIfExists(subLogs, ResolveArtifactPathFlexible(c, ArtifactNames.UacJournalFilesCsv) != null ? CreateDeferredTab("UAC Journal Files", () => LoadCsvDataForTab(c, "UAC Journal Files", ArtifactNames.UacJournalFilesCsv), data => BuildCsvTabFromData("UAC Journal Files", data as CsvTabData)) : null);
+            AddTabIfExists(subLogs, ResolveArtifactPathFlexible(c, ArtifactNames.UacJournalEventsCsv) != null ? CreateDeferredTab("UAC Journal Events", () => LoadCsvDataForTab(c, "UAC Journal Events", ArtifactNames.UacJournalEventsCsv), data => BuildCsvTabFromData("UAC Journal Events", data as CsvTabData)) : null);
             AddTabIfExists(subLogs, ResolveArtifactPathFlexible(c, ArtifactNames.UacBootSessionsCsv) != null ? CreateDeferredTab("UAC Boot Sessions", () => LoadCsvDataForTab(c, "UAC Boot Sessions", ArtifactNames.UacBootSessionsCsv), data => BuildCsvTabFromData("UAC Boot Sessions", data as CsvTabData)) : null);
             AddTabIfExists(subLogs, ResolveArtifactPathFlexible(c, ArtifactNames.UacLoginEventsCsv) != null ? CreateDeferredTab("UAC Login Events", () => LoadCsvDataForTab(c, "UAC Login Events", ArtifactNames.UacLoginEventsCsv), data => BuildCsvTabFromData("UAC Login Events", data as CsvTabData)) : null);
             AddTabIfExists(subLogs, ResolveArtifactPathFlexible(c, ArtifactNames.UacAuditEventsCsv) != null ? CreateDeferredTab("UAC Audit Events", () => LoadCsvDataForTab(c, "UAC Audit Events", ArtifactNames.UacAuditEventsCsv), data => BuildCsvTabFromData("UAC Audit Events", data as CsvTabData)) : null);
@@ -1551,6 +1552,7 @@ namespace IR_Collect
             AppendCount(sb, "UAC Shell History", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacShellHistoryCsv)));
             AppendCount(sb, "UAC Persistence", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacPersistenceCsv)));
             AppendCount(sb, "UAC Journal Files", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacJournalFilesCsv)));
+            AppendCount(sb, "UAC Journal Events", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacJournalEventsCsv)));
             AppendCount(sb, "UAC Boot Sessions", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacBootSessionsCsv)));
             AppendCount(sb, "UAC Login Events", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacLoginEventsCsv)));
             AppendCount(sb, "UAC Audit Events", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacAuditEventsCsv)));
@@ -2223,6 +2225,7 @@ namespace IR_Collect
             AppendHtmlCountRow(sb, "UAC shell history", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacShellHistoryCsv)));
             AppendHtmlCountRow(sb, "UAC persistence", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacPersistenceCsv)));
             AppendHtmlCountRow(sb, "UAC journal files", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacJournalFilesCsv)));
+            AppendHtmlCountRow(sb, "UAC journal events", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacJournalEventsCsv)));
             AppendHtmlCountRow(sb, "UAC boot sessions", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacBootSessionsCsv)));
             AppendHtmlCountRow(sb, "UAC login events", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacLoginEventsCsv)));
             AppendHtmlCountRow(sb, "UAC audit events", CountCsvRows(GetArtifactPath(c, ArtifactNames.UacAuditEventsCsv)));
@@ -2432,6 +2435,7 @@ namespace IR_Collect
             payload.Counts["uac_shell_history"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacShellHistoryCsv)));
             payload.Counts["uac_persistence"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacPersistenceCsv)));
             payload.Counts["uac_journal_files"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacJournalFilesCsv)));
+            payload.Counts["uac_journal_events"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacJournalEventsCsv)));
             payload.Counts["uac_boot_sessions"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacBootSessionsCsv)));
             payload.Counts["uac_login_events"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacLoginEventsCsv)));
             payload.Counts["uac_audit_events"] = NormalizeArtifactCountForExport(CountCsvRows(GetArtifactPath(c, ArtifactNames.UacAuditEventsCsv)));

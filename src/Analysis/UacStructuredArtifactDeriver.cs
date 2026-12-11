@@ -23,6 +23,11 @@ namespace IR_Collect.Analysis
 
         public static void DeriveInto(string sourceRoot, string outputRoot, List<string> warnings)
         {
+            DeriveInto(sourceRoot, outputRoot, warnings, null);
+        }
+
+        public static void DeriveInto(string sourceRoot, string outputRoot, List<string> warnings, JournalDeriveSession journalSession)
+        {
             if (string.IsNullOrWhiteSpace(sourceRoot) || !Directory.Exists(sourceRoot)) return;
             if (string.IsNullOrWhiteSpace(outputRoot)) return;
             Directory.CreateDirectory(outputRoot);
@@ -32,7 +37,7 @@ namespace IR_Collect.Analysis
             catch (Exception ex) { Warn(warnings, "uac_shell_history derive failed: " + (ex.Message ?? "")); }
             try { UacPersistenceDeriver.DeriveInto(sourceRoot, outputRoot, warnings); }
             catch (Exception ex) { Warn(warnings, "uac_persistence derive failed: " + (ex.Message ?? "")); }
-            try { UacJournalDeriver.DeriveInto(sourceRoot, outputRoot, warnings); }
+            try { UacJournalDeriver.DeriveInto(sourceRoot, outputRoot, warnings, journalSession); }
             catch (Exception ex) { Warn(warnings, "UAC journal derive failed: " + (ex.Message ?? "")); }
             try { UacLoginEventDeriver.DeriveInto(sourceRoot, outputRoot, warnings); }
             catch (Exception ex) { Warn(warnings, "UAC login-event derive failed: " + (ex.Message ?? "")); }
