@@ -28,6 +28,16 @@ namespace IR_Collect.Tests
             int failed = 0;
             failed += RunOne("Audit_split_arguments_are_joined", Audit_split_arguments_are_joined, sb) ? 0 : 1;
             failed += RunOne("Csv_line_breaks_do_not_start_rows", Csv_line_breaks_do_not_start_rows, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_shadow_read", UnixR9_shadow_read, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_recon_tools", UnixR9_recon_tools, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_sudo_shell_escape", UnixR9_sudo_shell_escape, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_preload_and_key_writes", UnixR9_preload_and_key_writes, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_unit_background_program", UnixR9_unit_background_program, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_dynamic_loader", UnixR9_dynamic_loader, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_backup_deletion", UnixR9_backup_deletion, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_security_service_stop", UnixR9_security_service_stop, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_account_deletion", UnixR9_account_deletion, sb) ? 0 : 1;
+            failed += RunOne("UnixR9_hostile_commands_stay_bounded", UnixR9_hostile_commands_stay_bounded, sb) ? 0 : 1;
             failed += RunOne("UnixR8_passwd_keys2_and_index", UnixR8_passwd_keys2_and_index, sb) ? 0 : 1;
             failed += RunOne("UnixR8_interpreter_stdin_modes", UnixR8_interpreter_stdin_modes, sb) ? 0 : 1;
             failed += RunOne("UnixR8_assignment_nested_substitution", UnixR8_assignment_nested_substitution, sb) ? 0 : 1;

@@ -102,12 +102,13 @@ namespace IR_Collect.Analysis
         private static int UnixCommand(List<string> words, Dictionary<string, string> variables)
         {
             // Only a bare assignment clause changes the enclosing shell state.
-            var local = new Dictionary<string, string>(variables);
+            var local = new Dictionary<string, string>();
             int assigned = 0;
             while (assigned < words.Count && UnixAssignment(words[assigned], local)) assigned++;
             if (assigned == words.Count)
             {
-                foreach (var pair in local) variables[pair.Key] = pair.Value;
+                foreach (var pair in local)
+                    if (variables.Count < 64 || variables.ContainsKey(pair.Key)) variables[pair.Key] = pair.Value;
                 return assigned;
             }
             int i = assigned;
@@ -123,19 +124,34 @@ namespace IR_Collect.Analysis
                     string option = words[i++];
                     if (option == "--") break;
                     if ((name == "command" && (option == "-v" || option == "-V")) ||
-                        (name == "sudo" && (option == "--list" || option == "--validate" || option == "--reset-timestamp" ||
+                        (name == "sudo" && (option == "--list" || option == "--validate" ||
                          (!option.StartsWith("--", StringComparison.Ordinal) && SudoShortInspection(option))))) return words.Count;
-                    if (i < words.Count && ((name == "sudo" && (option == "-u" || option == "-g" || option == "-h" || option == "-p" || option == "-C" || option == "-T" || option == "-r" || option == "-t" || option == "--user" || option == "--group" || option == "--host" || option == "--prompt" || option == "--chdir" || option == "--chroot")) ||
-                        (name == "env" && (option == "-u" || option == "--unset" || option == "-C" || option == "--chdir")) ||
-                        (name == "exec" && option == "-a") ||
-                        (name == "time" && (option == "-f" || option == "--format" || option == "-o" || option == "--output")) ||
-                        (name == "nice" && (option == "-n" || option == "--adjustment")) ||
-                        (name == "stdbuf" && (option == "-i" || option == "-o" || option == "-e")) ||
-                        (name == "timeout" && (option == "-k" || option == "--kill-after" || option == "-s" || option == "--signal")))) i++;
+                    if (i < words.Count && UnixWrapperTakesNext(name, option)) i++;
                 }
                 if (name == "timeout" && i < words.Count) i++;
             }
             return i;
+        }
+
+        private static bool UnixWrapperTakesNext(string name, string option)
+        {
+            if (option.StartsWith("--", StringComparison.Ordinal))
+            {
+                string[] valued = name == "sudo" ? new[] { "--user", "--group", "--host", "--prompt", "--chdir", "--chroot", "--role", "--type", "--command-timeout", "--close-from", "--other-user" } :
+                    name == "env" ? new[] { "--unset", "--chdir" } : name == "time" ? new[] { "--format", "--output" } :
+                    name == "nice" ? new[] { "--adjustment" } : name == "timeout" ? new[] { "--kill-after", "--signal" } : new string[0];
+                return Array.IndexOf(valued, option) >= 0;
+            }
+            return UnixClusterTakesNext(option, name == "sudo" ? "ughpCTrtDR" : name == "env" ? "uC" : name == "exec" ? "a" : name == "time" ? "fo" :
+                name == "nice" ? "n" : name == "stdbuf" ? "ioe" : name == "timeout" ? "ks" : "");
+        }
+
+        // -u takes the next word, -nu does too, and -uroot has its value attached.
+        private static bool UnixClusterTakesNext(string option, string valued)
+        {
+            for (int i = 1; i < option.Length; i++)
+                if (valued.IndexOf(option[i]) >= 0) return i == option.Length - 1;
+            return false;
         }
 
         private static bool IsUnixShellName(string name)
@@ -185,14 +201,14 @@ namespace IR_Collect.Analysis
             return i > start ? i : 0;
         }
 
-        // A sudo short-option cluster is inspection-only when l, v or k appears before any option that takes
+        // A sudo short-option cluster is inspection-only when l or v appears before any option that takes
         // an attached value (for example -ublack runs as user "black"; its letters are a value, not flags).
         private static bool SudoShortInspection(string option)
         {
             for (int i = 1; i < option.Length; i++)
             {
                 char c = option[i];
-                if (c == 'l' || c == 'v' || c == 'k') return true;
+                if (c == 'l' || c == 'v') return true;
                 if ("ughpCTrtDRU".IndexOf(c) >= 0) return false;
             }
             return false;

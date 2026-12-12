@@ -186,8 +186,11 @@ src\Tests\UnixHuntR4SelfTests.cs
 src\Tests\UnixHuntR5SelfTests.cs
 
 src\Analysis\GuidedHunt.Unix.Download.cs
+src\Analysis\GuidedHunt.Unix.CommandParser.cs
+src\Analysis\GuidedHunt.Unix.Commands.cs
 src\Tests\UnixHuntR6SelfTests.cs
 
 src\Tests\UnixHuntR7SelfTests.cs
 
 src\Tests\UnixHuntR8SelfTests.cs
+src\Tests\UnixHuntR9SelfTests.cs

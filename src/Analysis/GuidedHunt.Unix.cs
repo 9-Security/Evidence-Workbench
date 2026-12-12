@@ -27,6 +27,17 @@ namespace IR_Collect.Analysis
         //     - GH-UNIX-PROC-003       (High/Medium)  Process with /proc/<pid>/cwd in staging or hidden directory
         //     - GH-UNIX-ROOTKIT-001    (High)         Hidden PID present in /proc with exe link, absent from ps
         //     - GH-UNIX-WEBSHELL-001   (High)         HTTP 200 web-shell request pattern
+        //   Recorded commands (GuidedHunt.Unix.Commands.cs, parser in GuidedHunt.Unix.CommandParser.cs):
+        //     - GH-UNIX-CRED-001       (Medium)       Command read or copied /etc/shadow or /etc/gshadow
+        //     - GH-UNIX-RECON-001      (Medium)       Enumeration tool such as linpeas or pspy executed
+        //     - GH-UNIX-PRIVESC-001    (Medium)       Root shell after sudo of a program with a shell escape
+        //     - GH-UNIX-PRELOAD-001    (High)         Command wrote /etc/ld.so.preload (second match of the rule above)
+        //     - GH-UNIX-SSHKEY-002     (Medium)       Command wrote an authorized_keys file
+        //     - GH-UNIX-PERSIST-004    (Medium)       systemd Exec line starts a background program through a shell
+        //     - GH-UNIX-EXEC-001       (Medium/Low)   Dynamic loader executed a program outside the system folders
+        //     - GH-UNIX-IMPACT-001     (High/Medium/Low) Backup folder or snapshots deleted
+        //     - GH-UNIX-IMPACT-002     (Medium)       Logging or security service stopped
+        //     - GH-UNIX-ACCT-004       (Low)          Account or group deleted
         private static void EvaluateUnixRules(GuidedHuntResult result, List<Fact> facts)
         {
             AddUnixSshBruteRules(result, facts);
@@ -41,6 +52,7 @@ namespace IR_Collect.Analysis
             AddUnixLdSoPreloadRule(result, facts);
             AddUnixShellExecutionRule(result, facts);
             AddUnixAntiForensicRule(result, facts);
+            AddUnixCommandRules(result, facts, persistMatched);
             AddUnixStagingProcessRule(result, facts);
             facts = FilterConflictingProcessLinks(result, facts);
             var uncontested = facts.FindAll(f => !IsProcLinkFact(f) || GetSemicolonDetailValue(f.Details,

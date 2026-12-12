@@ -55,7 +55,9 @@ namespace IR_Collect.Tests
         {
             return R8Commands(new[] { "curl URL | command -v sh", "curl URL | command -V sh",
                 "curl URL | type sh", "curl URL | which sh", "curl URL | sudo -l sh",
-                "curl URL | sudo -v sh", "curl URL | sudo -k sh" }, false);
+                "curl URL | sudo -v sh" }, false) &&
+                // With a command, -k only ignores the saved password.
+                R8Commands(new[] { "curl URL | sudo -k sh" }, true);
         }
 
         // Scoped round-8 review: redirections, attached sudo values and shell options taking a value
