@@ -29,6 +29,10 @@ namespace IR_Collect.Analysis
         private const long MaxInspectableTextFileBytes = 20L * 1024 * 1024;
         private const int MaxDerivedActivityRows = 200000;
         private const int MaxDerivedAuthRows = 50000;
+#if INCLUDE_TESTS
+        internal static int? TestMaxDerivedAuthRowsOverride;
+        internal static int? TestJournalAuthReserveOverride;
+#endif
         private const int MaxDerivedNetworkRows = 50000;
         private static readonly Regex UacTimestampPrefixRegex = new Regex(@"^(?<stamp>\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,9})?)?(?:\s*[+-]\d{2}:?\d{2}|Z)?)", RegexOptions.CultureInvariant);
         private static readonly Regex SyslogPrefixRegex = new Regex(@"^(?<stamp>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+(?<host>\S+)\s+(?<message>.+)$", RegexOptions.CultureInvariant);
@@ -223,6 +227,18 @@ namespace IR_Collect.Analysis
 
             DateTimeOffset referenceTime;
             bool hasReferenceTime = TryGetUacReferenceTimestamp(sourceRoot, out referenceTime);
+            int maxRows = MaxDerivedAuthRows;
+            int reserve = 10000;
+#if INCLUDE_TESTS
+            maxRows = TestMaxDerivedAuthRowsOverride ?? maxRows;
+            reserve = TestJournalAuthReserveOverride ?? reserve;
+#endif
+            List<UacAuthEventRow> journalRows;
+            if (journalSession != null) journalSession.BeginParsing();
+            try { journalRows = UacJournalAuthDeriver.SelectAuthRowsFromJournals(sourceRoot, maxRows, warnings); }
+            finally { if (journalSession != null) journalSession.EndParsing(); }
+            int reserved = Math.Min(reserve, journalRows.Count);
+            int textLimit = Math.Max(0, maxRows - reserved);
             int rowsWritten = 0;
             bool hitCap = false;
             bool sawInput = false;
@@ -242,6 +258,16 @@ namespace IR_Collect.Analysis
                         int fileLines = 0;
                         using (var sr = OpenTextMaybeCompressed(file))
                         {
+                            var pending = new List<TextAuthPending>();
+                            Action flush = delegate
+                            {
+                                if (pending.Count == 0) return;
+                                var first = pending[0]; pending.RemoveAt(0);
+                                if (rowsWritten < textLimit && seen.Add(BuildAuthDedupKey(first.Row)))
+                                { WriteAuthEventRow(sw, first.Row); rowsWritten++; }
+                            };
+                            try
+                            {
                             string line;
                             while ((line = sr.ReadLine()) != null)
                             {
@@ -254,22 +280,37 @@ namespace IR_Collect.Analysis
                                         UacJournalDeriver.ToRelativeSourcePath(sourceRoot, file));
                                     break;
                                 }
-                                UacAuthEventRow row;
-                                if (!TryParseAuthEventLine(line, hasReferenceTime ? (DateTimeOffset?)referenceTime : null, out row))
-                                    continue;
-
-                                string key = BuildAuthDedupKey(row);
-                                if (!seen.Add(key))
-                                    continue;
-
-                                WriteAuthEventRow(sw, row);
-
-                                rowsWritten++;
-                                if (rowsWritten >= MaxDerivedAuthRows)
+                                while (pending.Count > 0 && fileLines - pending[0].Line > 256) flush();
+                                string linkKey, body;
+                                if (TryTextSudoKey(line, out linkKey, out body))
                                 {
-                                    hitCap = true;
-                                    break;
+                                    string actor, continuation;
+                                    if (SudoAuthLineParser.TryContinuation(body, out actor, out continuation))
+                                    {
+                                        for (int pi = pending.Count - 1; pi >= 0; pi--)
+                                            if (pending[pi].Key == linkKey + "\n" + actor)
+                                            {
+                                                int marker = pending[pi].Row.Details.IndexOf(" | continuation=", StringComparison.Ordinal);
+                                                if (marker < 0 || pending[pi].Row.Details.Length - marker - 16 < 1022)
+                                                    SudoAuthLineParser.MarkContinuation(pending[pi].Row, continuation);
+                                                break;
+                                            }
+                                    }
                                 }
+                                UacAuthEventRow row;
+                                if (TryParseAuthEventLine(line, hasReferenceTime ? (DateTimeOffset?)referenceTime : null, out row))
+                                {
+                                    if (pending.Count == 256) flush();
+                                    pending.Add(new TextAuthPending { Row = row, Line = fileLines,
+                                        Key = row.Action == "SudoCommand" && linkKey != null ? linkKey + "\n" + row.User : null });
+                                }
+                                if (rowsWritten >= textLimit) { hitCap = true; break; }
+                            }
+                            }
+                            finally
+                            {
+                                while (pending.Count > 0) flush();
+                                if (rowsWritten >= textLimit) hitCap = true;
                             }
                         }
                     }
@@ -284,21 +325,16 @@ namespace IR_Collect.Analysis
 
                 EmitTextAuthBudgetWarning(warnings, textAuthBudgetExhausted);
 
-                if (!hitCap && rowsWritten < MaxDerivedAuthRows)
+                if (hitCap && reserved > 0) Warn(warnings, "UAC text auth capped; journal reserve=" + reserved + " rows.");
+                int journalDropped = 0;
+                foreach (var row in journalRows)
                 {
-                    if (journalSession != null)
-                        journalSession.BeginParsing();
-                    try
-                    {
-                        rowsWritten = UacJournalAuthDeriver.AppendAuthRowsFromJournals(
-                            sourceRoot, sw, seen, rowsWritten, MaxDerivedAuthRows, warnings);
-                    }
-                    finally
-                    {
-                        if (journalSession != null)
-                            journalSession.EndParsing();
-                    }
+                    if (!seen.Add(BuildAuthDedupKey(row))) continue;
+                    if (rowsWritten >= maxRows) { journalDropped++; continue; }
+                    WriteAuthEventRow(sw, row);
+                    rowsWritten++;
                 }
+                if (journalDropped > 0) Warn(warnings, "UAC derive: journal auth capped; " + journalDropped + " selected row(s) not written.");
 
                 return rowsWritten > 0;
             });
@@ -310,9 +346,40 @@ namespace IR_Collect.Analysis
                 return;
             }
 
-            if (hitCap || rowsWritten >= MaxDerivedAuthRows)
-                Warn(warnings, "UAC auth events were capped at " + MaxDerivedAuthRows + " entries.");
+            if (hitCap || rowsWritten >= maxRows)
+                Warn(warnings, "UAC auth events were capped at " + maxRows + " entries.");
             Logger.Info("Derived uac_auth_events.csv from UAC auth logs (" + rowsWritten + " rows).");
+        }
+
+        private sealed class TextAuthPending
+        {
+            internal UacAuthEventRow Row;
+            internal int Line;
+            internal string Key;
+        }
+
+        private static bool TryTextSudoKey(string line, out string key, out string body)
+        {
+            key = null; body = null;
+            Match prefix = SyslogPrefixRegex.Match(line);
+            string host, message;
+            if (prefix.Success) { host = prefix.Groups["host"].Value; message = prefix.Groups["message"].Value; }
+            else
+            {
+                Match stamp = UacTimestampPrefixRegex.Match(line.TrimStart());
+                if (!stamp.Success) return false;
+                string rest = line.TrimStart().Substring(stamp.Length).TrimStart();
+                int space = rest.IndexOf(' ');
+                if (space < 0) return false;
+                host = rest.Substring(0, space); message = rest.Substring(space).TrimStart();
+            }
+            int colon = message.IndexOf(':');
+            if (colon < 0) return false;
+            string tag = message.Substring(0, colon);
+            if (tag != "sudo" && !(tag.StartsWith("sudo[", StringComparison.Ordinal) && tag.EndsWith("]", StringComparison.Ordinal))) return false;
+            key = host + "\n" + tag;
+            body = message.Substring(colon + 1).TrimStart();
+            return true;
         }
 
         internal static void WriteAuthEventRow(StreamWriter sw, UacAuthEventRow row)
@@ -865,6 +932,13 @@ namespace IR_Collect.Analysis
         }
 
         private static string BuildAuthDedupKey(UacAuthEventRow row)
+        {
+            string key = BuildAuthDedupIdentity(row);
+            if (row != null && (!string.IsNullOrEmpty(row.JournalPath) || !string.IsNullOrEmpty(row.JournalEntryIndex))) return key;
+            return row != null && row.Action == "SudoCommand" ? key + "|" + row.Origin + "|" + row.Details : key;
+        }
+
+        private static string BuildAuthDedupIdentity(UacAuthEventRow row)
         {
             if (row == null) return "";
             if (!string.IsNullOrEmpty(row.JournalPath) || !string.IsNullOrEmpty(row.JournalEntryIndex))

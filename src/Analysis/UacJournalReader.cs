@@ -71,7 +71,7 @@ namespace IR_Collect.Analysis
 
         private static readonly string[] KeptFieldNames = new string[]
         {
-            "MESSAGE", "PRIORITY", "SYSLOG_IDENTIFIER", "SYSLOG_FACILITY", "SYSLOG_PID", "_PID", "_UID",
+            "MESSAGE", "PRIORITY", "SYSLOG_IDENTIFIER", "SYSLOG_FACILITY", "SYSLOG_PID", "_PID", "_UID", "_BOOT_ID",
             "_GID", "_COMM", "_EXE", "_CMDLINE", "_SYSTEMD_UNIT", "_HOSTNAME", "_TRANSPORT"
         };
 

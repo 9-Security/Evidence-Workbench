@@ -55,13 +55,13 @@ namespace IR_Collect.Analysis
 
         public bool RetainedTextBudgetFull { get; private set; }
 
-        public void Consider(T item, ulong realtimeUsec, int fileOrdinal, long entryOffset)
+        public void Consider(T item, ulong realtimeUsec, int fileOrdinal, long entryOffset, bool consumeBudget = true)
         {
             if (_capacity <= 0 || item == null)
                 return;
 
             JournalWorkBudget budget = JournalWorkBudget.Current;
-            if (budget != null && !budget.TryConsume(1, null))
+            if (consumeBudget && budget != null && !budget.TryConsume(1, null))
                 return;
 
             int chars = _estimateChars != null ? _estimateChars(item) : 0;

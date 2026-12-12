@@ -1844,6 +1844,7 @@ namespace IR_Collect.Tests
                 File.WriteAllText(Path.Combine(authDir, "auth.log"),
                     "Jul 26 15:20:01 uac-host sshd[111]: Failed password for invalid user backup from 203.0.113.50 port 51123 ssh2\r\n" +
                     "Jul 26 15:21:22 uac-host sudo[222]: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/id\r\n" +
+                    "Jul 26 15:21:23 uac-host sudo[223]: webadmin : PWD=/home/webadmin ; USER=root ; COMMAND=/usr/bin/cat /etc/shadow\r\n" +
                     "Jul 26 15:22:33 uac-host sshd[333]: Accepted publickey for bob from vpn.example.com port 61234 ssh2\r\n" +
                     "Jul 26 15:23:44 uac-host sshd-session[77]: Accepted publickey for carol from 192.0.2.7 port 4444 ssh2\r\n",
                     new UTF8Encoding(false));
@@ -1876,6 +1877,14 @@ namespace IR_Collect.Tests
                 if (!HasEntity(sudo, "TargetUser", "root")) return false;
                 if (!HasEntity(sudo, "Terminal", "pts/0")) return false;
                 if (!HasEntity(sudo, "CommandLine", "/usr/bin/id")) return false;
+
+                Fact noTty = store.Facts.FirstOrDefault(f =>
+                    f != null && f.Source == UacAuthEventNormalizer.SourceName &&
+                    f.Action == "SudoCommand" && HasEntity(f, "User", "webadmin"));
+                if (noTty == null || !HasEntity(noTty, "TargetUser", "root") ||
+                    !HasEntity(noTty, "CommandLine", "/usr/bin/cat /etc/shadow")) return false;
+                if (noTty.EntityRefs.Any(e => e != null &&
+                    string.Equals(e.Type, "Terminal", StringComparison.OrdinalIgnoreCase))) return false;
 
                 Fact accepted = store.Facts.FirstOrDefault(f =>
                     f != null &&
