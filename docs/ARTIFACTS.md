@@ -1,8 +1,8 @@
 # 9SEC Evidence Workbench 證據項目與可行性評估 (Artifact Feasibility Map)
 
-**最後更新**: 2026-12-11
+**最後更新**: 2026-12-13
 
-**對齊版本**: v0.27.0
+**對齊版本**: v0.28.0
 
 以下是本專案目前已實作能力、部分能力與明確範圍外項目的對照；Windows live collection 與 UAC Linux/macOS evidence intake 都納入本表。
 符號說明：
@@ -105,6 +105,9 @@
 - 新增 collected artifact 時，必須同步 platform intake、案卷 discovery、適用的 UI/file-list 與 normalizer/export 管線；無法同次完成時需在規格 backlog 明列，不得留下孤兒產物。
 - 表中 `[v]` 只代表程式已實作，不代表每次收集都完整成功；實案仍須以 `collection_coverage.json`、load warnings、parser notes 與原始證據核對。
 
+
+### CSV text fields (v0.28.0)
+Columns are unchanged. A line break inside a field is written as `\n` or `\r`, so one row is always one line. In the Details of audit facts, `;` and `%` inside a value are written as `%3B` and `%25`, and `arguments_incomplete=1` marks a command with missing arguments. `services.csv` comes from WMI `Win32_Service` with quoted text fields. CSV files from older versions are not rewritten.
 
 ### Unix artifact compatibility (v0.27.0)
 Existing UAC process-link, hidden-process, persistence and journal artifacts continue through case discovery, Fact Store, UI tables and full LOG JSON export. Additive CSV fields are documented in [SPEC.md](SPEC.md): process conflict/truncation flags; the preferred suspicious periodic-cron `CommandLine` with `body_line`/`body_category` provenance and scan/debian-name flags; and journal `_EXE`/`_COMM` as `JournalExe`/`JournalComm`. No separate export or new artifact is introduced. Link intake is collection-scoped, row/target/byte bounded, and conflicting PIDs retain facts and produce Medium integrity leads for risky candidates (otherwise Low); independently hidden PIDs with exe candidates retain High rootkit leads. Persistence Details values use percent escaping with one decode by consumers.
