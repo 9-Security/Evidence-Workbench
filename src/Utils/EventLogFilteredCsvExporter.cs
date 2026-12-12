@@ -341,7 +341,7 @@ namespace IR_Collect.Utils
 
         private static string Csv(string value)
         {
-            string text = value ?? "";
+            string text = CsvUtils.EncodeLineBreaks(value ?? "");
             return "\"" + text.Replace("\"", "\"\"") + "\"";
         }
 

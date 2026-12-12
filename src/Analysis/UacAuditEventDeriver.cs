@@ -20,15 +20,22 @@ namespace IR_Collect.Analysis
         private const long MaxExpandedTextBytesPerFile = 256L * 1024 * 1024;
         private const int MaxRows = 100000;
         private const int MaxPendingEvents = 2048;
-        private const int MaxArguments = 256;
+        private const int MaxArguments = 2048;
+        // Characters kept of one argument that the kernel split into parts. Two hexadecimal digits can stand for one byte.
+        private const int MaxSplitArgumentChars = 32768;
         private const int MaxPaths = 64;
+        // The kernel limits a record to 8,970 characters.
+        private const int MaxRecordChars = 16384;
         private static readonly Regex RecordRegex = new Regex(
             @"^(?:node=(?<node>\S+)\s+)?type=(?<type>\S+)\s+msg=audit\((?<epoch>\d+(?:\.\d+)?):(?<serial>\d+)\):?\s*(?<body>.*)$",
             RegexOptions.CultureInvariant);
         private static readonly Regex FieldRegex = new Regex(
-            @"(?<key>[A-Za-z0-9_.-]+)=(?:""(?<double>(?:\\.|[^""])*)""|'(?<single>(?:\\.|[^'])*)'|(?<bare>[^\s]+))",
+            // Audit has no escapes: a value that contains a quote is written as hexadecimal, and a backslash is a plain character.
+            @"(?<![A-Za-z0-9_.-])(?<key>[A-Za-z0-9_.-]+)=(?:""(?<double>[^""]*)""|'(?<single>[^']*)'|(?<bare>[^\s]+))",
             RegexOptions.CultureInvariant);
-        private static readonly Regex ArgumentNameRegex = new Regex(@"^a(?<index>\d+)$",
+        // The kernel writes a long argument as a2_len=9000 a2[0]=... a2[1]=..., sometimes over several records.
+        // Quoted text is literal. Only text without quotes is hexadecimal, so a quoted "4755" stays 4755.
+        private static readonly Regex ArgumentRegex = new Regex(@"(?<=^|\s)a(?<index>[0-9]{1,6})(?:\[(?<part>[0-9]{1,6})\])?=(?:""(?<text>[^""]*)""|(?<text>\S+))",
             RegexOptions.CultureInvariant);
         private static readonly Regex AvcRegex = new Regex(
             @"\bavc:\s*(?<decision>[A-Za-z_]+)\s*\{(?<permissions>[^}]*)\}",
@@ -192,8 +199,10 @@ namespace IR_Collect.Analysis
 
                     string eventId = match.Groups["epoch"].Value + ":" +
                         match.Groups["serial"].Value;
+                    // A central log holds several hosts, and their event numbers can be equal.
+                    string groupId = eventId + " " + match.Groups["node"].Value;
                     AuditEventBuilder builder;
-                    if (!pending.TryGetValue(eventId, out builder))
+                    if (!pending.TryGetValue(groupId, out builder))
                     {
                         while (pending.Count >= MaxPendingEvents)
                         {
@@ -209,8 +218,8 @@ namespace IR_Collect.Analysis
 
                         builder = new AuditEventBuilder(eventId,
                             match.Groups["epoch"].Value, source, lineNumber);
-                        pending[eventId] = builder;
-                        order.Enqueue(eventId);
+                        pending[groupId] = builder;
+                        order.Enqueue(groupId);
                     }
 
                     builder.AddRecord(match.Groups["type"].Value,
@@ -220,7 +229,7 @@ namespace IR_Collect.Analysis
                         StringComparison.OrdinalIgnoreCase))
                     {
                         builder.MarkGroupingBoundary("eoe");
-                        pending.Remove(eventId);
+                        pending.Remove(groupId);
                         rows.Add(builder.ToRow());
                         if (rows.Count >= limit)
                             return true;
@@ -287,9 +296,9 @@ namespace IR_Collect.Analysis
                 string key = match.Groups["key"].Value;
                 string value;
                 if (match.Groups["double"].Success)
-                    value = UnescapeQuoted(match.Groups["double"].Value);
+                    value = match.Groups["double"].Value;
                 else if (match.Groups["single"].Success)
-                    value = UnescapeQuoted(match.Groups["single"].Value);
+                    value = match.Groups["single"].Value;
                 else
                     value = match.Groups["bare"].Value;
                 if (!result.ContainsKey(key))
@@ -308,20 +317,15 @@ namespace IR_Collect.Analysis
                         continue;
                     string value;
                     if (match.Groups["double"].Success)
-                        value = UnescapeQuoted(match.Groups["double"].Value);
+                        value = match.Groups["double"].Value;
                     else if (match.Groups["single"].Success)
-                        value = UnescapeQuoted(match.Groups["single"].Value);
+                        value = match.Groups["single"].Value;
                     else
                         value = match.Groups["bare"].Value;
                     result[key] = value ?? "";
                 }
             }
             return result;
-        }
-
-        private static string UnescapeQuoted(string value)
-        {
-            return (value ?? "").Replace("\\\"", "\"").Replace("\\\\", "\\");
         }
 
         private static bool TryFormatEpochUtc(string epoch, out string utc)
@@ -392,9 +396,10 @@ namespace IR_Collect.Analysis
             string text = value ?? "";
             if (text.Length == 0)
                 return "\"\"";
-            if (text.IndexOfAny(new char[] { ' ', '\t', '"' }) < 0)
+            if (text.IndexOfAny(new char[] { ' ', '\t', '"', '\r', '\n' }) < 0)
                 return text;
-            return "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            // Backslashes are doubled first, so \n inside the quotes always means a line break.
+            return "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
         }
 
         private static string EncodePathList(IEnumerable<string> paths)
@@ -496,6 +501,12 @@ namespace IR_Collect.Analysis
                 warnings.Add("UAC derive: " + (message ?? ""));
         }
 
+        private struct ArgumentPart
+        {
+            public string Text;
+            public bool Quoted;
+        }
+
         private sealed class AuditEventBuilder
         {
             private readonly string _eventId;
@@ -507,6 +518,9 @@ namespace IR_Collect.Analysis
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             private readonly SortedDictionary<int, string> _arguments =
                 new SortedDictionary<int, string>();
+            private readonly SortedDictionary<int, SortedDictionary<int, ArgumentPart>> _rawArguments =
+                new SortedDictionary<int, SortedDictionary<int, ArgumentPart>>();
+            private bool _argumentsIncomplete;
             private readonly List<string> _paths = new List<string>();
             private int _firstLine;
             private int _lastLine;
@@ -537,6 +551,11 @@ namespace IR_Collect.Analysis
                 _lastLine = lineNumber;
                 _recordCount++;
 
+                if (body != null && body.Length > MaxRecordChars)
+                {
+                    body = body.Substring(0, MaxRecordChars);
+                    _argumentsIncomplete |= type == "EXECVE";
+                }
                 Dictionary<string, string> fields = ParseFields(body);
                 foreach (KeyValuePair<string, string> pair in fields)
                 {
@@ -547,16 +566,7 @@ namespace IR_Collect.Analysis
 
                 if (type == "EXECVE")
                 {
-                    foreach (KeyValuePair<string, string> pair in fields)
-                    {
-                        Match argument = ArgumentNameRegex.Match(pair.Key);
-                        int index;
-                        if (argument.Success &&
-                            int.TryParse(argument.Groups["index"].Value,
-                                NumberStyles.None, CultureInfo.InvariantCulture, out index) &&
-                            index >= 0 && index < MaxArguments)
-                            _arguments[index] = DecodeAuditString(pair.Value, true);
-                    }
+                    AddArgumentParts(body ?? "");
                 }
 
                 if (type == "PATH" && _paths.Count < MaxPaths)
@@ -584,6 +594,68 @@ namespace IR_Collect.Analysis
                         !_paths.Contains(avcPath, StringComparer.Ordinal))
                         _paths.Add(avcPath);
                 }
+            }
+
+            private void AddArgumentParts(string body)
+            {
+                // auditd puts its own explanations after this separator.
+                int enrichment = body.IndexOf('\u001d');
+                if (enrichment >= 0) body = body.Substring(0, enrichment);
+                foreach (Match match in ArgumentRegex.Matches(body))
+                {
+                    int index = int.Parse(match.Groups["index"].Value, CultureInfo.InvariantCulture);
+                    if (index >= MaxArguments) continue;
+                    SortedDictionary<int, ArgumentPart> parts;
+                    if (!_rawArguments.TryGetValue(index, out parts)) _rawArguments[index] = parts = new SortedDictionary<int, ArgumentPart>();
+                    bool split = match.Groups["part"].Success;
+                    // A repeated argument or part replaces the earlier one.
+                    if (!split) parts.Clear();
+                    parts[split ? int.Parse(match.Groups["part"].Value, CultureInfo.InvariantCulture) : 0] = new ArgumentPart {
+                        Text = match.Groups["text"].Value, Quoted = match.Value.EndsWith("\"", StringComparison.Ordinal) };
+                }
+            }
+
+            private void JoinArgumentParts()
+            {
+                foreach (KeyValuePair<int, SortedDictionary<int, ArgumentPart>> argument in _rawArguments)
+                {
+                    var text = new StringBuilder();
+                    var encoded = new StringBuilder();
+                    int next = 0, length = 0;
+                    foreach (KeyValuePair<int, ArgumentPart> part in argument.Value)
+                    {
+                        length += part.Value.Text.Length;
+                        if (part.Key != next++ || length > MaxSplitArgumentChars)
+                        {
+                            _argumentsIncomplete = true;
+                            if (length > MaxSplitArgumentChars) break;
+                        }
+                        // A character of several bytes can continue in the next encoded part.
+                        if (!part.Value.Quoted) { encoded.Append(part.Value.Text); continue; }
+                        text.Append(DecodeArgument(encoded.ToString()));
+                        encoded.Length = 0;
+                        text.Append(part.Value.Text);
+                    }
+                    text.Append(DecodeArgument(encoded.ToString()));
+                    _arguments[argument.Key] = text.ToString();
+                }
+                int count;
+                // The argument numbers must be 0 to argc - 1.
+                if (_arguments.Count > 0 && (_arguments.Keys.Last() != _arguments.Count - 1 ||
+                    (int.TryParse(GetFirst(_values, "argc"), NumberStyles.None, CultureInfo.InvariantCulture, out count) && count != _arguments.Count)))
+                    _argumentsIncomplete = true;
+            }
+
+            private string DecodeArgument(string encoded)
+            {
+                string text = DecodeAuditString(encoded, true);
+                // When a part is missing, the end can fall inside a character.
+                for (int bytes = 1; _argumentsIncomplete && text == encoded && bytes <= 3 && encoded.Length > 2 * bytes; bytes++)
+                {
+                    string shorter = encoded.Substring(0, encoded.Length - 2 * bytes), decoded = DecodeAuditString(shorter, true);
+                    if (decoded != shorter) text = decoded;
+                }
+                return text;
             }
 
             public void MarkGroupingBoundary(string boundary)
@@ -623,6 +695,7 @@ namespace IR_Collect.Analysis
                     ? _firstLine.ToString(CultureInfo.InvariantCulture)
                     : _firstLine.ToString(CultureInfo.InvariantCulture) + "-" +
                         _lastLine.ToString(CultureInfo.InvariantCulture);
+                JoinArgumentParts();
                 row.CommandLine = BuildCommandLine();
                 row.Details = BuildDetails();
                 return row;
@@ -636,10 +709,10 @@ namespace IR_Collect.Analysis
                 string proctitle = GetFirst(_values, "proctitle");
                 if (!string.IsNullOrWhiteSpace(proctitle))
                 {
-                    string decoded = DecodeAuditString(proctitle, true)
-                        .Replace('\0', ' ').Trim();
-                    if (decoded.Length > 0)
-                        return Regex.Replace(decoded, @"\s+", " ");
+                    string decoded = DecodeAuditString(proctitle, true).TrimEnd('\0');
+                    // NUL separates the arguments. A title without NUL is one argument, or was set by the process itself.
+                    if (decoded.Trim().Length > 0)
+                        return string.Join(" ", decoded.Split('\0').Take(MaxArguments).Select(QuoteArgument).ToArray());
                 }
 
                 string command = GetFirst(_values, "cmd");
@@ -652,6 +725,7 @@ namespace IR_Collect.Analysis
             {
                 var parts = new List<string>();
                 parts.Add("record_count=" + _recordCount.ToString(CultureInfo.InvariantCulture));
+                if (_argumentsIncomplete) parts.Add("arguments_incomplete=1");
                 AddDetail(parts, "grouping_boundary", _groupingBoundary);
                 AddDetail(parts, "node", _node);
                 AddDetail(parts, "comm", DecodeAuditString(GetFirst(_values, "comm"), true));
@@ -667,7 +741,7 @@ namespace IR_Collect.Analysis
             private static void AddDetail(List<string> parts, string name, string value)
             {
                 if (!string.IsNullOrWhiteSpace(value))
-                    parts.Add(name + "=" + value.Trim());
+                    parts.Add(name + "=" + value.Trim().Replace("%", "%25").Replace(";", "%3B"));
             }
         }
 

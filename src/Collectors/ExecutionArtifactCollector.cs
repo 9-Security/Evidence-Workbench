@@ -140,7 +140,7 @@ namespace IR_Collect.Collectors
                 if (string.IsNullOrWhiteSpace(output))
                     output = "DisplayName,OwnerAccount,JobState,Priority,CreationTime,ModificationTime,TransferType,RemoteName,LocalName,Description\r\n";
 
-                File.WriteAllText(outFile, output, new UTF8Encoding(false));
+                File.WriteAllText(outFile, CsvUtils.EncodeQuotedLineBreaks(output), new UTF8Encoding(false));
                 Console.WriteLine("    + BITS jobs collected.");
                 return true;
             }

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Diagnostics;
+using System.Management;
 using Microsoft.Win32;
 using IR_Collect.Utils;
 
@@ -76,9 +77,19 @@ namespace IR_Collect.Collectors
         {
             try
             {
-                // wmic service get /format:csv
                 string outFile = Path.Combine(outputDir, ArtifactNames.ServicesCsv);
-                IR_Collect.Collector.CommandHelper.RunWmicToFile("service get Name,DisplayName,PathName,StartMode,State /format:csv", outFile);
+                // The same columns as "wmic service get ... /format:csv", which does not quote commas or line breaks.
+                using (var searcher = new ManagementObjectSearcher("SELECT Name, DisplayName, PathName, StartMode, State FROM Win32_Service"))
+                using (ManagementObjectCollection rows = searcher.Get())
+                using (var sw = new StreamWriter(outFile, false, new System.Text.UTF8Encoding(false)))
+                {
+                    string[] columns = { "DisplayName", "Name", "PathName", "StartMode", "State" };
+                    sw.WriteLine("Node," + string.Join(",", columns));
+                    foreach (ManagementBaseObject row in rows)
+                        using (row)
+                            sw.WriteLine(CsvUtils.EscapeField(Environment.MachineName) + "," +
+                                string.Join(",", Array.ConvertAll(columns, c => CsvUtils.EscapeField(Convert.ToString(row[c])))));
+                }
                 Console.WriteLine("    + Services collected.");
                 return true;
             }
