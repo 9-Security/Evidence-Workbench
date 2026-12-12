@@ -7,7 +7,12 @@
 
 ## [Unreleased]
 
+### Added
+- **Unix 指令類 Guided Hunt 規則**：依 audit 執行紀錄、shell history 與 sudo 紀錄中的程式與參數比對，不做全文搜尋。新增 `GH-UNIX-CRED-001`（讀取 `/etc/shadow`）、`GH-UNIX-RECON-001`（linpeas、pspy 等列舉工具）、`GH-UNIX-PRIVESC-001`（sudo 可開 shell 的程式後出現 root shell）、`GH-UNIX-SSHKEY-002`（寫入 `authorized_keys`）、`GH-UNIX-PERSIST-004`（systemd 以 shell 背景執行程式）、`GH-UNIX-EXEC-001`（以動態載入器執行程式）、`GH-UNIX-IMPACT-001`（刪除備份或快照）、`GH-UNIX-IMPACT-002`（停用記錄或安全服務）、`GH-UNIX-ACCT-004`（刪除帳號或群組）；`GH-UNIX-PRELOAD-001` 另比對寫入 `/etc/ld.so.preload` 的指令。條件、嚴重度與限制見 SPEC。
+
 ### Fixed
+- **Guided Hunt 證據文字**：Unix 規則的 `detail=` 現在也會替換控制字元、換行與雙向文字控制字元。
+- **sudo 等包裝指令的合併短選項**：`sudo -nu root …` 等寫法現在能找到實際執行的程式；大量變數指派的 history 不再拖慢分析。
 - **CSV 欄位換行可偽造整列紀錄**：所有 CSV 讀取皆為逐行，欄位內的換行（例如 audit `EXECVE` 參數或 journal 訊息）會使證據中的文字成為獨立的一列。寫入時換行改記為 `\n`／`\r`，Linux、macOS 與 Windows 收集與衍生的 CSV 均適用；BITS 工作清單（`ConvertTo-Csv`）同樣處理；`services.csv` 改以 WMI 直接查詢並加引號，不再依賴 `wmic`。以舊版產生的 CSV 不會改變，請由原始收集資料重新分析。
 - **audit `PROCTITLE` 參數邊界**：沒有 `EXECVE` 時，以 NUL 分隔的參數各自加引號，不再合併成無法分辨的空白。
 - **audit 長參數**：核心將長參數拆成 `a2[0]`、`a2[1]` 時會接回；有引號的參數不再當成十六進位解碼（`chmod 4755` 原本顯示為 `chmod GU`）；參數上限由 256 提高為 2,048，仍不完整時在 Details 標示 `arguments_incomplete=1`。Details 值中的 `;` 與 `%` 改以 `%3B`、`%25` 表示，工作目錄名稱無法再偽造其他欄位。

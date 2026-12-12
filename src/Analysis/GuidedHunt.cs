@@ -610,7 +610,7 @@ namespace IR_Collect.Analysis
             if (!string.IsNullOrWhiteSpace(path))
                 parts.Add("path=" + (unix ? QuoteUnixEvidence(path) : path));
             if (!string.IsNullOrWhiteSpace(detail))
-                parts.Add("detail=" + (unix ? detail.Replace(" | ", " \u00a6 ") : detail));
+                parts.Add("detail=" + (unix ? UntrustedText.SanitizeUtf8String(detail).Replace(" | ", " \u00a6 ") : detail));
             return string.Join(" | ", parts.ToArray());
         }
 
