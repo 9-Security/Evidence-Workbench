@@ -174,6 +174,8 @@ namespace IR_Collect.Tests
             failed += RunOne("AnalyzeFolder_uac_file_hashes_normalize_multi_platform_formats", AnalyzeFolder_uac_file_hashes_normalize_multi_platform_formats, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_web_logs_parse_access_error_gzip_and_time_semantics", AnalyzeFolder_uac_web_logs_parse_access_error_gzip_and_time_semantics, sb) ? 0 : 1;
             failed += RunOne("AnalyzeArchive_uac_tar_gz_ingests_complete_evidence", AnalyzeArchive_uac_tar_gz_ingests_complete_evidence, sb) ? 0 : 1;
+            failed += RunOne("ArchiveIntake_hostile_names_do_not_block_load", ArchiveIntake_hostile_names_do_not_block_load, sb) ? 0 : 1;
+            failed += RunOne("LoadCase_enters_wrapper_folder_with_relocated_files", LoadCase_enters_wrapper_folder_with_relocated_files, sb) ? 0 : 1;
             failed += RunOne("ArchiveIntake_rejects_tar_path_traversal", ArchiveIntake_rejects_tar_path_traversal, sb) ? 0 : 1;
             failed += RunOne("RawArtifactCsvWriter_amcache_output_is_consumable_by_normalizer", RawArtifactCsvWriter_amcache_output_is_consumable_by_normalizer, sb) ? 0 : 1;
             failed += RunOne("DiffBuilder_detects_added_modified_and_reverse_removed_facts", DiffBuilder_detects_added_modified_and_reverse_removed_facts, sb) ? 0 : 1;
@@ -4272,6 +4274,227 @@ namespace IR_Collect.Tests
                 if (!string.IsNullOrEmpty(extractedCache)) TryDeleteDir(extractedCache);
                 TryDeleteDir(work);
             }
+        }
+
+        // Names that are legal on Linux. One of them must not make the whole archive fail to load.
+        private static bool ArchiveIntake_hostile_names_do_not_block_load()
+        {
+            const string home = "[root]/home/x/";
+            string longDir = new string('h', 110) + "/" + new string('i', 110) + "/";
+            var cases = new[] {
+                new { Names = new[] { "./", "./" + home + "ok" }, Files = 1, Conflicts = 0, Expect = home + "ok" },
+                new { Names = new[] { home + "a\\..\\b" }, Files = 1, Conflicts = 0, Expect = home + "a%005C..%005Cb" },
+                new { Names = new[] { home + "\\etc" }, Files = 1, Conflicts = 0, Expect = home + "%005Cetc" },
+                new { Names = new[] { home + "A", home + "a/", home + "a/f" }, Files = 2, Conflicts = 2, Expect = home + "A" },
+                new { Names = new[] { home + "a/", home + "a/f", home + "A" }, Files = 2, Conflicts = 1, Expect = home + "a/f" },
+                new { Names = new[] { home + " ", home + "d /f", home + "e" }, Files = 3, Conflicts = 0, Expect = home + "%0020" },
+                new { Names = new[] { home + "n\n", home + "\n" }, Files = 2, Conflicts = 0, Expect = home + "n%000A" },
+                new { Names = new[] { home + "CON .txt", home + "nul .x", home + "COM\u00B9" }, Files = 3, Conflicts = 0, Expect = home + "%005FCON .txt" },
+                new { Names = new[] { home + "d\u00A0/f", home + "e/\u00A0", home + "q\u0085/e/f", home + "g\u3000" }, Files = 4, Conflicts = 0, Expect = home + "d%00A0/f" },
+                new { Names = new[] { home + "NUL\u00A0.x" }, Files = 1, Conflicts = 0, Expect = home + "%005FNUL\u00A0.x" },
+                new { Names = new[] { home + "B/", home + "B/one", home + "b/", home + "b/two", home + "b/sub/three" }, Files = 3, Conflicts = 1, Expect = home + "B/one" },
+                new { Names = new[] { home + "P/x/one", home + "p/x/two" }, Files = 2, Conflicts = 1, Expect = home + "P/x/one" },
+                new { Names = new[] { ArtifactNames.UacArchiveEntriesCsv, ArtifactNames.UacArchiveEntriesCsv.ToUpperInvariant() + "/x" }, Files = 2, Conflicts = 1, Expect = "" },
+                new { Names = new[] { home + new string('u', 130) + ".service" }, Files = 1, Conflicts = 0, Expect = "" },
+                new { Names = new[] { home + "old/" }, Files = 0, Conflicts = 0, Expect = "" },
+                new { Names = new[] { longDir + new string('d', 50) + "/", longDir + new string('e', 56) + ".txt", longDir + new string('e', 56) + ".txt",
+                    longDir + "y." + new string('z', 56), longDir + "y." + new string('z', 56) }, Files = 4, Conflicts = 2, Expect = "" },
+            };
+            string work = CreateTempDir("ircol_names_");
+            try
+            {
+                for (int c = 0; c < cases.Length; c++)
+                {
+                    string archive = Path.Combine(work, c + ".tar.gz"), target = Path.Combine(work, c + "_");
+                    if (target.Length < 119) target += new string('x', 119 - target.Length);
+                    using (FileStream file = File.Create(archive))
+                    using (GZipStream gzip = new GZipStream(file, CompressionMode.Compress))
+                    {
+                        WriteTarFile(gzip, "[root]/var/log/auth.log", new byte[] { 1 });
+                        // Long directories are written without a trailing slash, "old/" as a regular entry with one.
+                        foreach (string name in cases[c].Names)
+                        {
+                            bool directory = name.EndsWith("/") && !name.EndsWith("old/");
+                            WriteTarEntry(gzip, "PaxHeader", BuildPaxRecord("path", directory && name.Length > 200 ? name.TrimEnd('/') : name), 'x');
+                            WriteTarEntry(gzip, "entry", directory || name.EndsWith("/") ? new byte[0] : Encoding.UTF8.GetBytes(name), directory ? '5' : '0');
+                        }
+                        gzip.Write(new byte[1024], 0, 1024);
+                    }
+                    ArchiveExtractionResult result = ArchiveIntake.ExtractSafely(archive, target);
+                    string label = "case " + c + ": " + string.Join(" ; ", result.Entries.Select(e => e.ExtractedPath).ToArray());
+                    if (result.ExtractedFiles != cases[c].Files + 1 || result.NameConflicts != cases[c].Conflicts)
+                        throw new InvalidOperationException(label + " files " + result.ExtractedFiles + " conflicts " + result.NameConflicts);
+                    if (cases[c].Expect != "" && !result.Entries.Any(e => e.ExtractedPath == cases[c].Expect)) throw new InvalidOperationException(label);
+                    // Every file keeps its own content and its exact original name in the index.
+                    foreach (ArchiveEntryRecord entry in result.Entries.Where(e => e.EntryType == "file").Skip(1))
+                        if (File.ReadAllText(Path.Combine(target, entry.ExtractedPath)) != entry.OriginalPath || !cases[c].Names.Contains(entry.OriginalPath))
+                            throw new InvalidOperationException(label + " content of " + entry.OriginalPath);
+                }
+
+                // Every index row is one line, and a relocated name with a newline or a literal %000A maps back.
+                string lines = Path.Combine(work, "lines.tar.gz"), linesTarget = Path.Combine(work, "lines");
+                string[] moved = { longDir + "a\nb,x/system.journal", longDir + "a%000Ab/system.journal", longDir + "a%000Ab\nc/system.journal" };
+                using (FileStream file = File.Create(lines))
+                using (GZipStream gzip = new GZipStream(file, CompressionMode.Compress))
+                {
+                    foreach (string name in moved) WriteTarFile(gzip, name, new byte[] { 1 });
+                    gzip.Write(new byte[1024], 0, 1024);
+                }
+                ArchiveIntake.ExtractSafely(lines, linesTarget);
+                if (File.ReadAllLines(Path.Combine(linesTarget, ArtifactNames.UacArchiveEntriesCsv)).Length != 4) throw new InvalidOperationException("index lines");
+                var mapped = ArchiveIntake.ReadRelocatedPaths(linesTarget).Values.ToList();
+                if (mapped.Count != 3 || !mapped.Contains(longDir + "a%0025000Ab%000Ac/system.journal") || !mapped.Contains(longDir + "a%000Ab,x/system.journal") || !mapped.Contains(longDir + "a%0025000Ab/system.journal"))
+                    throw new InvalidOperationException("index round trip: " + string.Join(" ", mapped.ToArray()));
+
+                // Many copies of one name must not probe all earlier numbers again.
+                using (FileStream file = File.Create(lines))
+                using (GZipStream gzip = new GZipStream(file, CompressionMode.Compress))
+                {
+                    for (int i = 0; i < 1500; i++) WriteTarEntry(gzip, "same.txt", new byte[0], '0');
+                    gzip.Write(new byte[1024], 0, 1024);
+                }
+                ArchiveExtractionResult copies = ArchiveIntake.ExtractSafely(lines, Path.Combine(work, "copies"));
+                if (copies.ExtractedFiles != 1500 || copies.NameConflicts != 1499 || copies.NextDuplicate.Values.Single() != 1499) throw new InvalidOperationException("copies");
+
+                // An unknown entry type that is a control character also stays on one line.
+                using (FileStream file = File.Create(lines))
+                using (GZipStream gzip = new GZipStream(file, CompressionMode.Compress))
+                {
+                    WriteTarEntry(gzip, "a", new byte[0], '0');
+                    WriteTarEntry(gzip, "b", new byte[0], '\n');
+                    gzip.Write(new byte[1024], 0, 1024);
+                }
+                ArchiveIntake.ExtractSafely(lines, Path.Combine(work, "types"));
+                if (File.ReadAllLines(Path.Combine(work, "types", ArtifactNames.UacArchiveEntriesCsv)).Length != 3) throw new InvalidOperationException("entry type line");
+
+                // A backslash in a ZIP separates folders, unless that reading gives "..".
+                string zip = Path.Combine(work, "names.zip"), zipTarget = Path.Combine(work, "zip");
+                using (FileStream file = File.Create(zip))
+                using (ZipArchive archive = new ZipArchive(file, ZipArchiveMode.Create))
+                    foreach (string name in new[] { "win\\a.txt", home + "a\\..\\b", "evil\\" })
+                        using (Stream output = archive.CreateEntry(name).Open()) output.WriteByte(1);
+                string paths = string.Join(" ", ArchiveIntake.ExtractSafely(zip, zipTarget).Entries.Select(e => e.ExtractedPath).ToArray());
+                if (paths != "win/a.txt " + home + "a%005C..%005Cb evil%005C") throw new InvalidOperationException("zip: " + paths);
+
+                CaseData loaded = CaseManager.LoadCase(Path.Combine(work, "3.tar.gz"));
+                try
+                {
+                    if (!loaded.LoadWarnings.Any(w => w.StartsWith("Archive: 2 name conflict(s)"))) throw new InvalidOperationException("no name conflict warning");
+                }
+                finally { CaseManager.RemoveCase(loaded); }
+
+                foreach (string bad in new[] { "../x", home + "../../x", "/etc/x", ".." })
+                {
+                    string archive = Path.Combine(work, "bad.tar.gz");
+                    using (FileStream file = File.Create(archive))
+                    using (GZipStream gzip = new GZipStream(file, CompressionMode.Compress))
+                    {
+                        WriteTarFile(gzip, bad, new byte[] { 1 });
+                        gzip.Write(new byte[1024], 0, 1024);
+                    }
+                    bool rejected = false;
+                    try { ArchiveIntake.ExtractSafely(archive, Path.Combine(work, "bad")); }
+                    catch (InvalidDataException) { rejected = true; }
+                    if (!rejected) throw new InvalidOperationException("accepted " + bad);
+                }
+                return true;
+            }
+            finally { TryDeleteDir(work); }
+        }
+
+        // A folder around the collection must not cost persistence rows, also when long paths were relocated.
+        private static bool LoadCase_enters_wrapper_folder_with_relocated_files()
+        {
+            string work = CreateTempDir("ircol_wrap_");
+            string deep = "[root]/home/x/" + new string('p', 110) + "/" + new string('q', 110) + "/f.journal";
+            string cron = "[root]/etc/cron.d/job";
+            try
+            {
+                foreach (string[] top in new[] { new[] { "" }, new[] { "host1/" }, new[] { "./host1/" }, new[] { "a-very-long-wrapper-folder-name-0123456789/" }, new[] { "host1/", "host2/" } })
+                {
+                    string archive = Path.Combine(work, Guid.NewGuid().ToString("N") + ".tar.gz");
+                    using (FileStream file = File.Create(archive))
+                    using (GZipStream gzip = new GZipStream(file, CompressionMode.Compress))
+                    {
+                        foreach (string prefix in top)
+                        {
+                            WriteTarFile(gzip, prefix + "uac.log", Encoding.UTF8.GetBytes("UAC"));
+                            WriteTarFile(gzip, prefix + cron, Encoding.UTF8.GetBytes("* * * * * root /tmp/x\n"));
+                            WriteTarFile(gzip, prefix + deep, new byte[] { 1 });
+                        }
+                        gzip.Write(new byte[1024], 0, 1024);
+                    }
+                    CaseData loaded = CaseManager.LoadCase(archive);
+                    try
+                    {
+                        string label = string.Join(" ", top) + " -> " + loaded.EvidencePath;
+                        bool entered = top.Length == 1 && !top[0].StartsWith("a-very");
+                        string persistence = Path.Combine(loaded.AnalysisPath, ArtifactNames.UacPersistenceCsv);
+                        if (File.Exists(persistence) != entered || (entered && !File.ReadAllText(persistence).Contains("/tmp/x"))) throw new InvalidOperationException("persistence " + label);
+                        if (loaded.LoadWarnings.Any(w => w.StartsWith("The collection is not at the top")) == entered) throw new InvalidOperationException("warning " + label);
+                        // No file leaves the evidence, and the original path agrees with the files that stayed.
+                        if (Directory.GetFiles(loaded.EvidencePath, "f.journal", SearchOption.AllDirectories).Length != top.Length) throw new InvalidOperationException("relocated file " + label);
+                        if (entered && ArchiveIntake.ReadRelocatedPaths(loaded.EvidencePath).Values.Single() != deep) throw new InvalidOperationException("original path " + label);
+                        // Every file row of the index names a file below the folder of the index.
+                        string index = Directory.GetFiles(loaded.CachePath, ArtifactNames.UacArchiveEntriesCsv, SearchOption.AllDirectories).Single();
+                        var rows = File.ReadAllLines(index).Skip(1).Select(l => CsvUtils.SplitLine(l)).ToList();
+                        if (rows.Count != 3 * top.Length || rows.Any(r => !File.Exists(Path.Combine(Path.GetDirectoryName(index), r[1])))) throw new InvalidOperationException("index rows " + label);
+                        if (top[0] != "host1/" || top.Length != 1) continue;
+
+                        // The same result after the folder was copied under another name, and a folder is never changed.
+                        string copy = Path.Combine(work, "case42"), parent = Path.Combine(work, "input");
+                        Directory.Move(loaded.EvidencePath, copy);
+                        if (ArchiveIntake.ReadRelocatedPaths(copy).Values.Single() != deep) throw new InvalidOperationException("renamed folder");
+                        Directory.CreateDirectory(Path.Combine(parent, "host1", "[root]"));
+                        Directory.CreateDirectory(Path.Combine(parent, ArchiveIntake.LongPathFolder, "x"));
+                        File.WriteAllText(Path.Combine(parent, "host1", "uac.log"), "UAC");
+                        CaseData folder = CaseManager.LoadCaseFromFolder(parent);
+                        try
+                        {
+                            if (folder.EvidencePath != parent || !Directory.Exists(Path.Combine(parent, ArchiveIntake.LongPathFolder, "x")) ||
+                                !folder.LoadWarnings.Any(w => w.StartsWith("The collection is not at the top"))) throw new InvalidOperationException("folder input");
+                        }
+                        finally { CaseManager.RemoveCase(folder); }
+
+                        // A failed move leaves everything in place.
+                        string failed = Path.Combine(work, "failed"), wrapper = Path.Combine(failed, "host1");
+                        ArchiveIntake.ExtractSafely(archive, failed);
+                        string locked = Directory.GetFiles(Path.Combine(failed, ArchiveIntake.LongPathFolder), "*", SearchOption.AllDirectories).Single();
+                        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
+                            if (ArchiveIntake.TryMoveIntoWrapper(failed, wrapper)) throw new InvalidOperationException("moved a locked folder");
+                        if (!File.Exists(locked) || File.Exists(Path.Combine(wrapper, ArtifactNames.UacArchiveEntriesCsv)) ||
+                            ArchiveIntake.ReadRelocatedPaths(failed).Values.Single() != "host1/" + deep) throw new InvalidOperationException("failed move");
+                    }
+                    finally { CaseManager.RemoveCase(loaded); }
+                }
+
+                // Links keep their status, also next to the wrapper. A second host that exists only in relocated paths stops the move.
+                foreach (bool second in new[] { false, true })
+                {
+                    string archive = Path.Combine(work, "links.tar.gz"), target = Path.Combine(work, second ? "two" : "one");
+                    using (FileStream file = File.Create(archive))
+                    using (GZipStream gzip = new GZipStream(file, CompressionMode.Compress))
+                    {
+                        WriteTarFile(gzip, "host1/uac.log", Encoding.UTF8.GetBytes("UAC"));
+                        WriteTarFile(gzip, (second ? "host2/" : "host1/") + deep, new byte[] { 1 });
+                        WriteTarEntry(gzip, "PaxHeader", BuildPaxRecord("path", "host1/" + deep + ".link"), 'x');
+                        WriteTarEntry(gzip, "link", new byte[0], '2');
+                        WriteTarEntry(gzip, "latest", new byte[0], '2');
+                        gzip.Write(new byte[1024], 0, 1024);
+                    }
+                    ArchiveIntake.ExtractSafely(archive, target);
+                    string wrapper = Path.Combine(target, "host1");
+                    if (ArchiveIntake.TryMoveIntoWrapper(target, wrapper) == second) throw new InvalidOperationException("wrapper with second host " + second);
+                    string restored = ArchiveIntake.ReadRelocatedPaths(second ? target : wrapper).Values.First();
+                    if (restored != (second ? "host2/" : "") + deep) throw new InvalidOperationException("restored " + restored);
+                    if (second) continue;
+                    var rows = File.ReadAllLines(Path.Combine(wrapper, ArtifactNames.UacArchiveEntriesCsv)).Select(l => CsvUtils.SplitLine(l)).ToList();
+                    if (rows[2][5] != "renamed-for-windows;in-wrapper" || rows[3][5] != "link-indexed;in-wrapper" || rows[4][1] != "../latest" || rows[4][5] != "link-indexed")
+                        throw new InvalidOperationException("status " + string.Join(" ", rows.Select(r => r[1] + "=" + r[5]).ToArray()));
+                }
+                return true;
+            }
+            finally { TryDeleteDir(work); }
         }
 
         private static bool ArchiveIntake_rejects_tar_path_traversal()

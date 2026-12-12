@@ -8,6 +8,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **單一檔名不再使整份封存檔載入失敗**：`tar -c .` 產生的 `./` entry、TAR 檔名中的反斜線（如 `a\..\b`）、檔案 `A` 與目錄 `a/` 並存、以空白（含 U+00A0 等 Unicode 空白）或換行結尾的檔名、`CON .txt` 類裝置名稱、無結尾斜線的長目錄與重複的長檔名均可載入。名稱衝突者另存、僅大小寫不同的目錄合併時均產生載入警告；`../` 與絕對路徑仍拒絕。封存檔內既有的 `uac_archive_entries.csv` 不再被覆寫，大量重複檔名不再造成平方級探測，過長檔名縮短時保留副檔名。
+- **外層資料夾使持久化與 process link 消失**：UAC 封存檔外多一層資料夾且有過長路徑時，證據根目錄停在外層，`uac_persistence.csv` 等會無聲缺少；現在會進入該層並一併移入 `__longpath__`。無法進入（多台主機、外層名稱過長或資料夾輸入）時產生載入警告，指出應開啟的資料夾。
 - **Journal 公平選檔**：Auth 與 Event 共用 System／Login／Other 的 32／16／16 名額與 family 輪替，未用名額可轉用，避免大量 subordinate UID 或單一使用者 archive 排擠系統與登入證據。先讀系統與各使用者最新檔，再讀其餘系統封存檔，Other 最後；未讀警告加入各類別數量，Event 列舉失敗不再靜默忽略。
 - **解壓縮移至 `__longpath__` 的 journal**：依 `uac_archive_entries.csv` 的原始路徑分類、排序與連結續行，並以資料夾雜湊驗證；沒有該檔時以雜湊比對已知的 journald 目錄，仍無法確認者列為 Other 並警告。移動後仍超過 Windows 上限的檔名會縮短，不再使整份 UAC 壓縮檔載入失敗；所有檔案都移至 `__longpath__` 時不再把它當成外層資料夾。
 - **sudo 欄位順序**：強制 TTY、CHROOT、PWD、USER、GROUP、TSID、ENV、COMMAND 的實際順序與唯一性；順序不符時標記歧義並清空目標使用者。

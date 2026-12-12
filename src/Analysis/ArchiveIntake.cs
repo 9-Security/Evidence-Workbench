@@ -28,11 +28,26 @@ namespace IR_Collect.Analysis
         public long ExtractedBytes { get; set; }
         public int IndexedLinks { get; set; }
         public List<ArchiveEntryRecord> Entries { get; private set; }
+        /// <summary>Names that collide on Windows, mostly because it ignores case; the first few are listed.</summary>
+        public int NameConflicts { get; private set; }
+        public List<string> NameConflictSamples { get; private set; }
 
         public ArchiveExtractionResult()
         {
             Entries = new List<ArchiveEntryRecord>();
+            NameConflictSamples = new List<string>();
         }
+
+        internal void AddNameConflict(string originalPath)
+        {
+            NameConflicts++;
+            if (NameConflictSamples.Count < 20) NameConflictSamples.Add(ArchiveIntake.PrintableName(originalPath));
+        }
+
+        // Extraction state: the next ~dup- number of a path, and the first spelling of each folder.
+        internal readonly Dictionary<string, int> NextDuplicate = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        internal readonly Dictionary<string, string> FolderSpelling = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        internal readonly HashSet<string> KnownFolders = new HashSet<string>(StringComparer.Ordinal);
     }
 
     internal sealed class ArchiveIntakeOptions
@@ -130,7 +145,7 @@ namespace IR_Collect.Analysis
                 throw new InvalidDataException("Evidence extraction destination must have a parent directory.");
             Directory.CreateDirectory(parent);
 
-            string staging = destination + ".partial-" + Guid.NewGuid().ToString("N");
+            string staging = destination + ".partial-" + Guid.NewGuid().ToString("N"); // see StagingSuffixLength
             string format = DetectFormat(archivePath);
             try
             {
@@ -176,14 +191,15 @@ namespace IR_Collect.Analysis
                     entryCount++;
                     EnsureArchiveLimits(entryCount, result.ExtractedBytes, 0, options);
                     if (string.IsNullOrEmpty(entry.FullName)) continue;
+                    bool isDirectory = IsZipDirectory(entry);
+                    string name = NormalizeZipName(entry.FullName, isDirectory);
 
                     string safeRelative;
                     bool renamed;
-                    if (!TryMapArchivePath(entry.FullName, destination, out safeRelative, out renamed))
-                        throw new InvalidDataException("Archive entry path was rejected: " + entry.FullName);
+                    if (isDirectory && IsArchiveRoot(name)) continue;
+                    if (!TryMapArchivePath(name, isDirectory, destination, out safeRelative, out renamed))
+                        throw new InvalidDataException("Archive entry path was rejected: " + PrintableName(name));
 
-                    bool isDirectory = entry.FullName.EndsWith("/", StringComparison.Ordinal) ||
-                        entry.FullName.EndsWith("\\", StringComparison.Ordinal);
                     bool isSymlink = IsZipSymlink(entry);
                     long size = 0;
                     try { size = entry.Length; } catch { }
@@ -191,10 +207,9 @@ namespace IR_Collect.Analysis
 
                     if (isDirectory)
                     {
-                        string dirPath = ResolveDestination(destination, safeRelative, ref renamed);
-                        Directory.CreateDirectory(dirPath);
-                        result.Entries.Add(CreateEntry(entry.FullName, ToRelative(destination, dirPath), "directory", "", 0,
-                            renamed ? "renamed-for-windows" : "indexed"));
+                        string dirPath = PlaceDirectory(destination, safeRelative, name, result, ref renamed);
+                        result.Entries.Add(CreateEntry(name, ToRelative(destination, dirPath), "directory", "", size,
+                            size > 0 ? "content-skipped" : renamed ? "renamed-for-windows" : "indexed"));
                         continue;
                     }
 
@@ -202,14 +217,11 @@ namespace IR_Collect.Analysis
                     {
                         string target = ReadZipLinkTarget(entry);
                         result.IndexedLinks++;
-                        result.Entries.Add(CreateEntry(entry.FullName, safeRelative, "symbolic-link", target, size, "link-indexed"));
+                        result.Entries.Add(CreateEntry(name, safeRelative, "symbolic-link", target, size, "link-indexed"));
                         continue;
                     }
 
-                    string destinationPath = ResolveDestination(destination, safeRelative, ref renamed);
-                    destinationPath = MakeUniqueDestination(destinationPath, destination, entry.FullName, ref renamed);
-                    string parent = Path.GetDirectoryName(destinationPath);
-                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                    string destinationPath = PlaceFile(destination, safeRelative, name, result, ref renamed);
                     EnsureDiskCapacity(destination, size, options);
 
                     using (Stream input = entry.Open())
@@ -217,14 +229,14 @@ namespace IR_Collect.Analysis
                     {
                         long copied = CopyLimited(input, output, options.MaxSingleEntryBytes, options.CancellationToken);
                         if (size > 0 && copied != size)
-                            throw new InvalidDataException("ZIP entry size mismatch: " + entry.FullName);
+                            throw new InvalidDataException("ZIP entry size mismatch: " + PrintableName(name));
                         result.ExtractedBytes += copied;
                         size = copied;
                     }
 
                     TrySetLastWriteTime(destinationPath, entry.LastWriteTime.UtcDateTime);
                     result.ExtractedFiles++;
-                    result.Entries.Add(CreateEntry(entry.FullName, ToRelative(destination, destinationPath), "file", "", size,
+                    result.Entries.Add(CreateEntry(name, ToRelative(destination, destinationPath), "file", "", size,
                         renamed ? "renamed-for-windows" : "extracted"));
                 }
             }
@@ -272,8 +284,8 @@ namespace IR_Collect.Analysis
                             throw new InvalidDataException("TAR metadata entry exceeds the supported size limit.");
                         byte[] metadata = ReadTarPayload(input, size, options.CancellationToken);
                         SkipTarPadding(input, size, options.CancellationToken);
-                        if (type == 'L') pendingLongName = Encoding.UTF8.GetString(metadata).TrimEnd('\0', '\r', '\n');
-                        else if (type == 'K') pendingLongLink = Encoding.UTF8.GetString(metadata).TrimEnd('\0', '\r', '\n');
+                        if (type == 'L') pendingLongName = Encoding.UTF8.GetString(metadata).TrimEnd('\0');
+                        else if (type == 'K') pendingLongLink = Encoding.UTF8.GetString(metadata).TrimEnd('\0');
                         else ParsePax(metadata, type == 'g' ? globalPax : pendingPax);
                         continue;
                     }
@@ -305,19 +317,25 @@ namespace IR_Collect.Analysis
 
                     string safeRelative;
                     bool renamed;
-                    if (!TryMapArchivePath(name, destination, out safeRelative, out renamed))
-                        throw new InvalidDataException("Archive entry path was rejected: " + name);
-
                     bool isRegular = type == '\0' || type == '0' || type == '7';
-                    bool isDirectory = type == '5';
+                    // Old TAR writers store a directory as a regular entry with a trailing slash.
+                    bool isDirectory = type == '5' || (isRegular && name.EndsWith("/", StringComparison.Ordinal));
+                    if (isDirectory && IsArchiveRoot(name))
+                    {
+                        SkipExactly(input, size, options.CancellationToken);
+                        SkipTarPadding(input, size, options.CancellationToken);
+                        continue;
+                    }
+                    if (!TryMapArchivePath(name, isDirectory, destination, out safeRelative, out renamed))
+                        throw new InvalidDataException("Archive entry path was rejected: " + PrintableName(name));
+
                     bool isLink = type == '1' || type == '2';
 
                     if (isDirectory)
                     {
-                        string dirPath = ResolveDestination(destination, safeRelative, ref renamed);
-                        Directory.CreateDirectory(dirPath);
-                        result.Entries.Add(CreateEntry(name, ToRelative(destination, dirPath), "directory", "", 0,
-                            renamed ? "renamed-for-windows" : "indexed"));
+                        string dirPath = PlaceDirectory(destination, safeRelative, name, result, ref renamed);
+                        result.Entries.Add(CreateEntry(name, ToRelative(destination, dirPath), "directory", "", size,
+                            size > 0 ? "content-skipped" : renamed ? "renamed-for-windows" : "indexed"));
                         SkipExactly(input, size, options.CancellationToken);
                     }
                     else if (isLink)
@@ -329,10 +347,7 @@ namespace IR_Collect.Analysis
                     }
                     else if (isRegular)
                     {
-                        string destinationPath = ResolveDestination(destination, safeRelative, ref renamed);
-                        destinationPath = MakeUniqueDestination(destinationPath, destination, name, ref renamed);
-                        string parent = Path.GetDirectoryName(destinationPath);
-                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                        string destinationPath = PlaceFile(destination, safeRelative, name, result, ref renamed);
                         EnsureDiskCapacity(destination, size, options);
 
                         using (FileStream output = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -364,10 +379,10 @@ namespace IR_Collect.Analysis
                 foreach (ArchiveEntryRecord entry in entries)
                 {
                     sw.WriteLine(string.Join(",", new string[] {
-                        CsvUtils.EscapeField(entry.OriginalPath ?? ""),
+                        CsvUtils.EscapeField(EncodeIndexName(entry.OriginalPath)),
                         CsvUtils.EscapeField(entry.ExtractedPath ?? ""),
-                        CsvUtils.EscapeField(entry.EntryType ?? ""),
-                        CsvUtils.EscapeField(entry.LinkTarget ?? ""),
+                        CsvUtils.EscapeField(EncodeIndexName(entry.EntryType)),
+                        CsvUtils.EscapeField(EncodeIndexName(entry.LinkTarget)),
                         entry.SizeBytes.ToString(CultureInfo.InvariantCulture),
                         CsvUtils.EscapeField(entry.Status ?? "")
                     }));
@@ -394,19 +409,105 @@ namespace IR_Collect.Analysis
                     string[] fields = CsvUtils.SplitLine(line);
                     if (fields.Length < 2) continue;
                     string[] moved = fields[1].Split('/');
-                    if (moved.Length == 3 && moved[0] == LongPathFolder && moved[1] == RelocationKey(fields[0]))
-                        map[fields[1]] = string.Join("/", fields[0].Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
-                            .Where(p => p != ".").Select(SanitizeWindowsComponent).ToArray());
+                    if (moved.Length != 3 || moved[0] != LongPathFolder) continue;
+                    // Indexes written before 0.28 have the name without encoding; the hash decides.
+                    string original = DecodeIndexName(fields[0]);
+                    if (moved[1] != RelocationKey(original)) original = fields[0];
+                    if (moved[1] != RelocationKey(original)) continue;
+                    string path = DiskPath(original);
+                    map[fields[1]] = fields.Length > 5 && fields[5].EndsWith(InWrapperSuffix, StringComparison.Ordinal) ? path.Substring(path.IndexOf('/') + 1) : path;
                 }
             }
             return map;
+        }
+
+        /// <summary>
+        /// Makes the only top folder of an extracted archive the place of the relocated files and the index, so that
+        /// the folder is a complete collection. Returns false and changes nothing when that is not possible.
+        /// </summary>
+        internal static bool TryMoveIntoWrapper(string root, string wrapper)
+        {
+            string index = Path.Combine(root, ArtifactNames.UacArchiveEntriesCsv), newIndex = Path.Combine(wrapper, ArtifactNames.UacArchiveEntriesCsv);
+            string relocated = Path.Combine(root, LongPathFolder), newRelocated = Path.Combine(wrapper, LongPathFolder);
+            string name = Path.GetFileName(wrapper);
+            if (name.Length + 1 > StagingSuffixLength || File.Exists(newIndex) || Directory.Exists(newIndex) ||
+                File.Exists(newRelocated) || Directory.Exists(newRelocated)) return false;
+            try
+            {
+                using (var reader = new StreamReader(index, Encoding.UTF8))
+                using (var writer = new StreamWriter(newIndex, false, new UTF8Encoding(false)))
+                {
+                    writer.WriteLine(reader.ReadLine());
+                    string line;
+                    while ((line = reader.ReadLine()) != null)
+                    {
+                        string[] fields = CsvUtils.SplitLine(line);
+                        if (fields.Length != 6) throw new InvalidDataException("unexpected index row");
+                        // ExtractedPath is relative to the folder of the index. OriginalPath stays as in the archive.
+                        if (fields[1].StartsWith(LongPathFolder + "/", StringComparison.Ordinal))
+                        {
+                            // Another top folder may exist only in relocated paths; its files do not belong here.
+                            if (!DiskPath(DecodeIndexName(fields[0])).StartsWith(name + "/", StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidDataException("the archive has more than one top folder");
+                            fields[5] += InWrapperSuffix;
+                        }
+                        else if (fields[1].StartsWith(name + "/", StringComparison.OrdinalIgnoreCase)) fields[1] = fields[1].Substring(name.Length + 1);
+                        else if (string.Equals(fields[1], name, StringComparison.OrdinalIgnoreCase)) fields[1] = ".";
+                        else fields[1] = "../" + fields[1];
+                        writer.WriteLine(string.Join(",", fields.Select(f => CsvUtils.EscapeField(f)).ToArray()));
+                    }
+                }
+                Directory.Move(relocated, newRelocated);
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)) throw;
+                Logger.Warning("Archive wrapper folder: " + ex.Message);
+                try { File.Delete(newIndex); } catch (Exception inner) { Logger.Warning("Archive wrapper index: " + inner.Message); }
+                return false;
+            }
+            // The old index is outside the evidence now; a leftover does no harm.
+            try { File.Delete(index); } catch (Exception ex) { Logger.Warning("Archive entry index: " + ex.Message); }
+            return true;
+        }
+
+        private const string InWrapperSuffix = ";in-wrapper";
+
+        // The path an archive entry would have on disk without relocation.
+        private static string DiskPath(string original)
+        {
+            return string.Join("/", original.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => p != ".").Select(SanitizeWindowsComponent).ToArray());
+        }
+
+        // Index rows are read line by line, and messages go to a log: a name must not start a new line.
+        private static string EncodeIndexName(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return "";
+            var sb = new StringBuilder();
+            foreach (char c in value)
+                if (c == '%' || char.IsControl(c)) sb.Append('%').Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
+                else sb.Append(c);
+            return sb.ToString();
+        }
+
+        private static string DecodeIndexName(string value)
+        {
+            return System.Text.RegularExpressions.Regex.Replace(value, "%(00[0-9A-F][0-9A-F])", m =>
+                ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
+        }
+
+        internal static string PrintableName(string value)
+        {
+            string text = EncodeIndexName(value);
+            return text.Length > 200 ? text.Substring(0, 200) + "..." : text;
         }
 
         private static ArchiveEntryRecord CreateEntry(string original, string extracted, string type, string target, long size, string status)
         {
             return new ArchiveEntryRecord
             {
-                OriginalPath = (original ?? "").Replace('\\', '/'),
+                OriginalPath = original ?? "",
                 ExtractedPath = (extracted ?? "").Replace('\\', '/'),
                 EntryType = type ?? "",
                 LinkTarget = target ?? "",
@@ -417,24 +518,138 @@ namespace IR_Collect.Analysis
 
         internal const string LongPathFolder = "__longpath__";
 
+        /// <summary>Paths were kept short enough for the staging folder, so the final ones have this much room left.</summary>
+        internal const int StagingSuffixLength = 41;
+
         /// <summary>Name of the folder under __longpath__ that holds the file with this archive path.</summary>
         internal static string RelocationKey(string path)
         {
             return HashText(path).Substring(0, 24);
         }
 
-        private static bool TryMapArchivePath(string original, string destination, out string relative, out bool renamed)
+        // ZIP writers on Windows may separate folders with a backslash. In a name where that reading gives
+        // "..", it is part of a Linux file name instead. In TAR it always is, and is encoded like ':'.
+        private static string NormalizeZipName(string name, bool isDirectory)
+        {
+            if (!isDirectory && name.EndsWith("\\", StringComparison.Ordinal)) return name;
+            string slashed = name.Replace('\\', '/');
+            return HasParentSegment(slashed) && !HasParentSegment(name) ? name : slashed;
+        }
+
+        // A folder has no content: with content, a name that ends with a backslash is a Linux file.
+        private static bool IsZipDirectory(ZipArchiveEntry entry)
+        {
+            return entry.FullName.EndsWith("/", StringComparison.Ordinal) ||
+                (entry.FullName.EndsWith("\\", StringComparison.Ordinal) && entry.Length == 0);
+        }
+
+        private static bool HasParentSegment(string path)
+        {
+            return Array.IndexOf(path.Split('/'), "..") >= 0;
+        }
+
+        // "./" is the first entry of an archive made with "tar -c .".
+        private static bool IsArchiveRoot(string name)
+        {
+            return !name.StartsWith("/", StringComparison.Ordinal) &&
+                name.Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries).All(p => p == ".");
+        }
+
+        private static string PlaceDirectory(string destination, string relative, string original,
+            ArchiveExtractionResult result, ref bool renamed)
+        {
+            string path = ResolveDestination(destination, relative, ref renamed);
+            try
+            {
+                Directory.CreateDirectory(path);
+                NoteFolder(relative, original, result);
+                return path;
+            }
+            catch (IOException)
+            {
+                // Linux allows a file "A" next to a folder "a". The later one gets its own folder.
+                string moved = ResolveDestination(destination,
+                    RelocatedPath(destination, original, Path.GetFileName(path), true), ref renamed);
+                if (string.Equals(moved, path, StringComparison.OrdinalIgnoreCase)) throw;
+                Directory.CreateDirectory(moved);
+                renamed = true;
+                result.AddNameConflict(original);
+                return moved;
+            }
+        }
+
+        private static string PlaceFile(string destination, string relative, string original,
+            ArchiveExtractionResult result, ref bool renamed)
+        {
+            string wanted = ResolveDestination(destination, relative, ref renamed);
+            string path = MakeUniqueDestination(wanted, destination, original, result, ref renamed);
+            bool conflict = !string.Equals(path, wanted, StringComparison.Ordinal);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+            }
+            catch (IOException)
+            {
+                string moved = ResolveDestination(destination,
+                    RelocatedPath(destination, original, Path.GetFileName(wanted), false), ref renamed);
+                if (string.Equals(moved, wanted, StringComparison.OrdinalIgnoreCase)) throw;
+                path = MakeUniqueDestination(moved, destination, original, result, ref renamed);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                renamed = true;
+                conflict = true;
+            }
+            if (conflict) result.AddNameConflict(original);
+            else NoteFolder(Path.GetDirectoryName(relative), original, result);
+            return path;
+        }
+
+        // Folders whose names differ only by case become one folder on Windows.
+        private static void NoteFolder(string relative, string original, ArchiveExtractionResult result)
+        {
+            bool merged = false;
+            while (!string.IsNullOrEmpty(relative) && result.KnownFolders.Add(relative))
+            {
+                string first;
+                if (!result.FolderSpelling.TryGetValue(relative, out first)) result.FolderSpelling[relative] = relative;
+                // Compare the last name only: below a merged folder every path differs.
+                else if (!string.Equals(Path.GetFileName(first), Path.GetFileName(relative), StringComparison.Ordinal)) merged = true;
+                relative = Path.GetDirectoryName(relative);
+            }
+            if (merged) result.AddNameConflict(original);
+        }
+
+        private static string RelocatedPath(string destination, string original, string fileName, bool isDirectory)
+        {
+            string folder = Path.Combine(LongPathFolder, RelocationKey(original));
+            // Archived journal names have about 80 characters and can still pass the Windows limit.
+            // Keep the end, which has the type; the entry index holds the full name.
+            // The prefix keeps the cut name from starting as a Windows device name.
+            int length = Path.Combine(destination, folder).Length;
+            int room = Math.Max(20, 240 - length - 2);
+            // Other parsers recognize some files by how the name starts, so cut only what Windows refuses.
+            if (length + 1 + fileName.Length > (isDirectory ? 247 : MaxWindowsPath) && fileName.Length > room)
+            {
+                int start = fileName.Length - room;
+                if (char.IsLowSurrogate(fileName[start])) start++;
+                fileName = "_" + fileName.Substring(start);
+            }
+            return Path.Combine(folder, fileName);
+        }
+
+        private const int MaxWindowsPath = 259;
+
+        // original uses '/' as its only separator; a backslash is part of a name.
+        private static bool TryMapArchivePath(string original, bool isDirectory, string destination, out string relative, out bool renamed)
         {
             relative = "";
             renamed = false;
-            if (string.IsNullOrWhiteSpace(original)) return false;
-            string normalized = original.Replace('\\', '/');
-            if (normalized.StartsWith("/", StringComparison.Ordinal) ||
-                normalized.StartsWith("//", StringComparison.Ordinal) ||
-                (normalized.Length >= 2 && char.IsLetter(normalized[0]) && normalized[1] == ':'))
+            if (string.IsNullOrEmpty(original)) return false;
+            if (original.StartsWith("/", StringComparison.Ordinal) ||
+                original.StartsWith("\\", StringComparison.Ordinal) ||
+                (original.Length >= 2 && char.IsLetter(original[0]) && original[1] == ':'))
                 return false;
 
-            string[] parts = normalized.Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            string[] parts = original.Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
             var safeParts = new List<string>();
             foreach (string part in parts)
             {
@@ -445,31 +660,28 @@ namespace IR_Collect.Analysis
                 safeParts.Add(safe);
             }
             if (safeParts.Count == 0) return false;
+            // The entry index is written there after extraction and must not replace evidence.
+            if (string.Equals(safeParts[0], ArtifactNames.UacArchiveEntriesCsv, StringComparison.OrdinalIgnoreCase))
+            {
+                safeParts[0] = "%005F" + safeParts[0];
+                renamed = true;
+            }
 
             relative = string.Join(Path.DirectorySeparatorChar.ToString(), safeParts.ToArray());
             string candidate = Path.Combine(destination, relative);
             if (candidate.Length > 240)
             {
-                string fileName = safeParts[safeParts.Count - 1];
-                string folder = Path.Combine(LongPathFolder, RelocationKey(normalized));
-                // Archived journal names have about 80 characters and can still pass the Windows limit.
-                // Keep the end, which has the type; the entry index holds the full name.
-                // The prefix keeps the cut name from starting as a Windows device name.
-                int length = Path.Combine(destination, folder).Length;
-                int room = Math.Max(20, 240 - length - 2);
-                // Other parsers recognize some files by how the name starts, so cut only what Windows refuses.
-                int limit = normalized.EndsWith("/", StringComparison.Ordinal) ? 247 : 259;
-                if (length + 1 + fileName.Length > limit)
-                {
-                    int start = fileName.Length - room;
-                    if (char.IsLowSurrogate(fileName[start])) start++;
-                    fileName = "_" + fileName.Substring(start);
-                }
-                relative = Path.Combine(folder, fileName);
+                relative = RelocatedPath(destination, original, safeParts[safeParts.Count - 1], isDirectory);
                 renamed = true;
             }
             return true;
         }
+
+        // Windows ignores the extension and any spaces before it.
+        private static readonly HashSet<string> ReservedNames = new HashSet<string>(
+            new[] { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$" }.Concat(
+                from port in new[] { "COM", "LPT" } from digit in "0123456789\u00B9\u00B2\u00B3" select port + digit),
+            StringComparer.OrdinalIgnoreCase);
 
         private static string SanitizeWindowsComponent(string value)
         {
@@ -478,8 +690,9 @@ namespace IR_Collect.Analysis
             for (int i = 0; i < value.Length; i++)
             {
                 char c = value[i];
-                bool trailingDotOrSpace = i == value.Length - 1 && (c == '.' || c == ' ');
-                if (c < 32 || c == '<' || c == '>' || c == ':' || c == '"' || c == '/' ||
+                // .NET path functions also drop trailing Unicode spaces such as U+00A0 and U+0085.
+                bool trailingDotOrSpace = i == value.Length - 1 && (c == '.' || char.IsWhiteSpace(c));
+                if (char.IsControl(c) || c == '<' || c == '>' || c == ':' || c == '"' || c == '/' ||
                     c == '\\' || c == '|' || c == '?' || c == '*' || c == '%' || trailingDotOrSpace)
                     sb.Append('%').Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
                 else
@@ -490,12 +703,15 @@ namespace IR_Collect.Analysis
             string stem = safe;
             int dot = stem.IndexOf('.');
             if (dot >= 0) stem = stem.Substring(0, dot);
-            string[] reserved = { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-                                  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
-            if (reserved.Any(x => string.Equals(x, stem, StringComparison.OrdinalIgnoreCase)))
+            if (ReservedNames.Contains(stem.TrimEnd()))
                 safe = "%005F" + safe;
             if (safe.Length > 120)
-                safe = safe.Substring(0, 80) + "~" + HashText(value).Substring(0, 20);
+            {
+                // Parsers choose files by extension, so a cut name keeps it.
+                int extension = safe.LastIndexOf('.');
+                safe = safe.Substring(0, 80) + "~" + HashText(value).Substring(0, 20) +
+                    (extension >= 80 && safe.Length - extension <= 16 ? safe.Substring(extension) : "");
+            }
             return safe;
         }
 
@@ -508,7 +724,8 @@ namespace IR_Collect.Analysis
             return full;
         }
 
-        private static string MakeUniqueDestination(string destinationPath, string root, string original, ref bool renamed)
+        private static string MakeUniqueDestination(string destinationPath, string root, string original,
+            ArchiveExtractionResult result, ref bool renamed)
         {
             if (!File.Exists(destinationPath) && !Directory.Exists(destinationPath))
                 return destinationPath;
@@ -516,14 +733,19 @@ namespace IR_Collect.Analysis
             string dir = Path.GetDirectoryName(destinationPath) ?? root;
             string name = Path.GetFileNameWithoutExtension(destinationPath);
             string ext = Path.GetExtension(destinationPath);
+            if (ext.Length > 16) { name += ext; ext = ""; }
             string suffix = "~dup-" + HashText(original + "|" + destinationPath).Substring(0, 12);
-            string candidate = Path.Combine(dir, name + suffix + ext);
-            int counter = 1;
-            while (File.Exists(candidate) || Directory.Exists(candidate))
+            string candidate, key = destinationPath + "|" + suffix;
+            int counter;
+            result.NextDuplicate.TryGetValue(key, out counter);
+            do
             {
-                candidate = Path.Combine(dir, name + suffix + "-" + counter.ToString(CultureInfo.InvariantCulture) + ext);
+                string tail = suffix + (counter == 0 ? "" : "-" + counter.ToString(CultureInfo.InvariantCulture)) + ext;
+                int room = Math.Max(1, MaxWindowsPath - dir.Length - 1 - tail.Length);
+                candidate = Path.Combine(dir, (name.Length > room ? name.Substring(0, room) : name) + tail);
                 counter++;
-            }
+            } while (File.Exists(candidate) || Directory.Exists(candidate));
+            result.NextDuplicate[key] = counter;
             renamed = true;
             return candidate;
         }
@@ -644,7 +866,7 @@ namespace IR_Collect.Analysis
             int end = offset;
             int max = Math.Min(buffer.Length, offset + length);
             while (end < max && buffer[end] != 0) end++;
-            return Encoding.UTF8.GetString(buffer, offset, end - offset).Trim();
+            return Encoding.UTF8.GetString(buffer, offset, end - offset);
         }
 
         private static long ReadTarNumber(byte[] buffer, int offset, int length)
@@ -700,7 +922,9 @@ namespace IR_Collect.Analysis
                 int recordEnd = Math.Min(data.Length, offset + length);
                 int valueLength = recordEnd - space - 1;
                 if (valueLength <= 0) break;
-                string record = Encoding.UTF8.GetString(data, space + 1, valueLength).TrimEnd('\0', '\r', '\n');
+                // The record ends with one newline; a file name may end with more.
+                string record = Encoding.UTF8.GetString(data, space + 1, valueLength);
+                if (record.EndsWith("\n", StringComparison.Ordinal)) record = record.Substring(0, record.Length - 1);
                 int equals = record.IndexOf('=');
                 if (equals > 0) values[record.Substring(0, equals)] = record.Substring(equals + 1);
                 offset += length;
@@ -743,8 +967,7 @@ namespace IR_Collect.Analysis
                     long size = entry.Length;
                     EnsureArchiveLimits(entryCount, expandedBytes, size, options);
 
-                    bool isDirectory = entry.FullName.EndsWith("/", StringComparison.Ordinal) ||
-                        entry.FullName.EndsWith("\\", StringComparison.Ordinal);
+                    bool isDirectory = IsZipDirectory(entry);
                     if (!isDirectory && !IsZipSymlink(entry))
                     {
                         expandedBytes += size;
