@@ -9,8 +9,6 @@ namespace IR_Collect.Analysis
 {
     internal static class UacJournalAuthDeriver
     {
-        private const int MaxJournalFiles = 64;
-
         private static readonly HashSet<string> AuthIdentifiers = new HashSet<string>(StringComparer.Ordinal)
         {
             "sshd", "sshd-session", "sudo", "su", "login"
@@ -79,7 +77,7 @@ namespace IR_Collect.Analysis
                 }, int.MaxValue, file.SourcePath);
 
                 if (read.Truncated || !string.IsNullOrEmpty(read.RejectionReason))
-                    incompleteFamilies.Add(JournalFileCatalog.Family(file.FullPath));
+                    incompleteFamilies.Add(JournalFileCatalog.Family(file.OriginalPath));
                 if (!string.IsNullOrEmpty(read.RejectionReason))
                 {
                     if (JournalWorkBudget.Current != null)
@@ -105,7 +103,7 @@ namespace IR_Collect.Analysis
             foreach (var pending in held.ToSortedListDescending().Concat(heldUnverified.ToSortedListDescending()))
             {
                 var file = files[pending.FileOrdinal];
-                bool coverage = incompleteFamilies.Contains(JournalFileCatalog.Family(file.FullPath)) &&
+                bool coverage = incompleteFamilies.Contains(JournalFileCatalog.Family(file.OriginalPath)) &&
                     !(file.MaxReadTime > pending.RealtimeUsec && file.MaxReadTime - pending.RealtimeUsec > 60000000UL);
                 continuations.Apply(pending.Record, pending.Row, pending.Seqnum, coverage || pending.MissingKey);
                 if (pending.Row.Details.Contains("continuation_unchecked=1")) anyUnchecked = true;
@@ -148,7 +146,7 @@ namespace IR_Collect.Analysis
         {
             if (entry == null)
                 return;
-            SequenceRecord record = continuations.Observe(entry, fileOrdinal, Path.GetDirectoryName(file.FullPath));
+            SequenceRecord record = continuations.Observe(entry, fileOrdinal, JournalFileCatalog.DirectoryOf(file.OriginalPath));
             if (!AcceptJournalAuthEntry(entry))
                 return;
 
@@ -219,57 +217,8 @@ namespace IR_Collect.Analysis
 
         private static List<JournalFileCandidate> ListJournalFiles(string sourceRoot, List<string> warnings, HashSet<string> incompleteFamilies)
         {
-            var catalog = new List<JournalFileCatalog.JournalFileInfo>();
-            try
-            {
-                foreach (string path in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
-                {
-                    if (!UacJournalDeriver.IsJournalFilePath(path))
-                        continue;
-                    if (!JournalFileCatalog.CanOrder(path)) incompleteFamilies.Add(JournalFileCatalog.Family(path));
-                    catalog.Add(new JournalFileCatalog.JournalFileInfo
-                    {
-                        FullPath = path,
-                        SourcePath = UacJournalDeriver.ToRelativeSourcePath(sourceRoot, path)
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                if (warnings != null) warnings.Add("UAC journal auth catalog incomplete: " + ex.Message);
-                foreach (var file in catalog) incompleteFamilies.Add(JournalFileCatalog.Family(file.FullPath));
-            }
-
-            JournalFileCatalog.SortNewestFirst(catalog);
-
-            var files = new List<JournalFileCandidate>();
-            for (int i = 0; i < catalog.Count; i++)
-            {
-                files.Add(new JournalFileCandidate
-                {
-                    FullPath = catalog[i].FullPath,
-                    SourcePath = catalog[i].SourcePath
-                });
-            }
-
-            if (files.Count > MaxJournalFiles)
-            {
-                int extra = files.Count - MaxJournalFiles;
-                var skipped = files.Skip(MaxJournalFiles).Take(5).Select(x => x.SourcePath).ToArray();
-                if (warnings != null)
-                {
-                    warnings.Add("UAC derive: journal auth file budget keeps newest " + MaxJournalFiles.ToString(CultureInfo.InvariantCulture) +
-                        " file(s); " + extra.ToString(CultureInfo.InvariantCulture) + " not read" +
-                        (skipped.Length > 0 ? ": " + string.Join(", ", skipped) : "") + ".");
-                }
-                for (int si = MaxJournalFiles; si < files.Count; si++)
-                {
-                    if (JournalWorkBudget.Current != null)
-                        JournalWorkBudget.Current.MarkFileSkipped(files[si].SourcePath);
-                }
-                files = files.Take(MaxJournalFiles).ToList();
-            }
-            return files;
+            return JournalFileCatalog.ListSelected(sourceRoot, warnings, true, incompleteFamilies)
+                .ConvertAll(file => new JournalFileCandidate { FullPath = file.FullPath, SourcePath = file.SourcePath, OriginalPath = file.OriginalPath });
         }
 
         internal static class ContinuationText
@@ -440,6 +389,7 @@ namespace IR_Collect.Analysis
             public ulong MaxReadTime;
             public string FullPath = "";
             public string SourcePath = "";
+            public string OriginalPath = "";
         }
 
         private sealed class PendingAuthRow

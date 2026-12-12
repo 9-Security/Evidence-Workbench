@@ -8,6 +8,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **Journal 公平選檔**：Auth 與 Event 共用 System／Login／Other 的 32／16／16 名額與 family 輪替，未用名額可轉用，避免大量 subordinate UID 或單一使用者 archive 排擠系統與登入證據。先讀系統與各使用者最新檔，再讀其餘系統封存檔，Other 最後；未讀警告加入各類別數量，Event 列舉失敗不再靜默忽略。
+- **解壓縮移至 `__longpath__` 的 journal**：依 `uac_archive_entries.csv` 的原始路徑分類、排序與連結續行，並以資料夾雜湊驗證；沒有該檔時以雜湊比對已知的 journald 目錄，仍無法確認者列為 Other 並警告。移動後仍超過 Windows 上限的檔名會縮短，不再使整份 UAC 壓縮檔載入失敗；所有檔案都移至 `__longpath__` 時不再把它當成外層資料夾。
 - **sudo 欄位順序**：強制 TTY、CHROOT、PWD、USER、GROUP、TSID、ENV、COMMAND 的實際順序與唯一性；順序不符時標記歧義並清空目標使用者。
 - **sudo 續行信任**：journal 收集後依目錄、boot、PID、呼叫者 UID 分組及 Seqnum 排序，續行只影響最近的較早可信 sudo 非 PAM 邊界；audit 與所有 PAM 訊息不參與。相同 actor 的續行保留 `claimed_target`、有界 `continuation` 並清空目標；不可讀或不同 actor 記 `continuation_unreadable=1`；同鍵但非可信 sudo 程序（含缺 `_COMM`）的續行僅標 `continuation_unchecked=1`，保留目標且不加入文字。可信命令依讀入時是否 verified 各暫存最新 50,000 列，輕量紀錄每 UID 50,000 筆，全域為可信 sudo 200,000 筆、其他來源 50,000 筆；達限只影響被捨棄的命令，以及有紀錄遭捨棄之 UID 中較早的列並警告。讀完後評估 family 拒絕、截斷、無法排序及本檔超過 60 秒的覆蓋見證。保留 verified、可信程序降級、非可信列的優先順序；journal 去重不儲存訊息文字，首尾截取與文字續行上限均保護 surrogate pair 及百分比編碼。文字續行仍為單檔 256 行的盡力匹配。已知限制：使用者可在兩次 log 寫入間終止自己的 sudo，使偽造首段保持 verified；翻譯的 sudoers_locale、損壞欄位、未解碼壓縮 MESSAGE、journald rate limiting 可隱藏續行。verified 表示 journald 記錄到來自 sudo 程序的訊息，不表示目標與命令完整。
 - **journal 保留名額**：先選 journal 列，再以總上限 50,000 減去 min(10,000, 已選 journal 列數) 作為文字上限；CSV 仍先文字後 journal，沒有 auth 列的 journal 不佔用文字名額。避免 auth.log 偽造洪水排擠可信列；0.27.0 的偽造洪水保護僅涵蓋 journal 內部的列。

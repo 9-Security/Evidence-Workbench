@@ -140,6 +140,12 @@ namespace IR_Collect.Analysis
             return 100000;
         }
 
+        // Not a wrapper folder: it holds relocated files, and the entry index is next to it.
+        private static bool IsLongPathFolder(string path)
+        {
+            return string.Equals(Path.GetFileName(path), ArchiveIntake.LongPathFolder, StringComparison.Ordinal);
+        }
+
         public static CaseData LoadCaseFromPath(string path)
         {
             if (string.IsNullOrWhiteSpace(path))
@@ -195,7 +201,7 @@ namespace IR_Collect.Analysis
              string[] rootFiles = Directory.GetFiles(cacheDir)
                  .Where(x => !string.Equals(Path.GetFileName(x), ArtifactNames.UacArchiveEntriesCsv, StringComparison.OrdinalIgnoreCase))
                  .ToArray();
-             if (rootFiles.Length == 0 && subDirs.Length == 1)
+             if (rootFiles.Length == 0 && subDirs.Length == 1 && !IsLongPathFolder(subDirs[0]))
              {
                  newCase.ExtractPath = subDirs[0];
              }
@@ -503,7 +509,7 @@ namespace IR_Collect.Analysis
             // Detect a single nested directory (e.g. folder\IR_Output_X\...).
             string[] subDirs = Directory.GetDirectories(root);
             string[] rootFiles = Directory.GetFiles(root);
-            newCase.ExtractPath = (rootFiles.Length == 0 && subDirs.Length == 1) ? subDirs[0] : root;
+            newCase.ExtractPath = (rootFiles.Length == 0 && subDirs.Length == 1 && !IsLongPathFolder(subDirs[0])) ? subDirs[0] : root;
             newCase.EvidencePath = newCase.ExtractPath;
 
             // Phase 5.2: hash the input files AS RECEIVED (before we derive any CSVs) so an analysis

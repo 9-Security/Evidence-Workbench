@@ -375,6 +375,33 @@ namespace IR_Collect.Analysis
             }
         }
 
+        /// <summary>
+        /// Maps files moved to __longpath__ during extraction back to the path they would have had.
+        /// Names are encoded as on disk, so the result may be longer than Windows allows but has no illegal characters.
+        /// The folder name is a hash of that path, so a forged or damaged index row is not accepted.
+        /// </summary>
+        internal static Dictionary<string, string> ReadRelocatedPaths(string root)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string index = Path.Combine(root, ArtifactNames.UacArchiveEntriesCsv);
+            if (!File.Exists(index)) return map;
+            using (var reader = new StreamReader(index, Encoding.UTF8))
+            {
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    if (line.IndexOf(LongPathFolder + "/", StringComparison.Ordinal) < 0) continue;
+                    string[] fields = CsvUtils.SplitLine(line);
+                    if (fields.Length < 2) continue;
+                    string[] moved = fields[1].Split('/');
+                    if (moved.Length == 3 && moved[0] == LongPathFolder && moved[1] == RelocationKey(fields[0]))
+                        map[fields[1]] = string.Join("/", fields[0].Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Where(p => p != ".").Select(SanitizeWindowsComponent).ToArray());
+                }
+            }
+            return map;
+        }
+
         private static ArchiveEntryRecord CreateEntry(string original, string extracted, string type, string target, long size, string status)
         {
             return new ArchiveEntryRecord
@@ -386,6 +413,14 @@ namespace IR_Collect.Analysis
                 SizeBytes = size,
                 Status = status ?? ""
             };
+        }
+
+        internal const string LongPathFolder = "__longpath__";
+
+        /// <summary>Name of the folder under __longpath__ that holds the file with this archive path.</summary>
+        internal static string RelocationKey(string path)
+        {
+            return HashText(path).Substring(0, 24);
         }
 
         private static bool TryMapArchivePath(string original, string destination, out string relative, out bool renamed)
@@ -416,7 +451,21 @@ namespace IR_Collect.Analysis
             if (candidate.Length > 240)
             {
                 string fileName = safeParts[safeParts.Count - 1];
-                relative = Path.Combine("__longpath__", HashText(normalized).Substring(0, 24), fileName);
+                string folder = Path.Combine(LongPathFolder, RelocationKey(normalized));
+                // Archived journal names have about 80 characters and can still pass the Windows limit.
+                // Keep the end, which has the type; the entry index holds the full name.
+                // The prefix keeps the cut name from starting as a Windows device name.
+                int length = Path.Combine(destination, folder).Length;
+                int room = Math.Max(20, 240 - length - 2);
+                // Other parsers recognize some files by how the name starts, so cut only what Windows refuses.
+                int limit = normalized.EndsWith("/", StringComparison.Ordinal) ? 247 : 259;
+                if (length + 1 + fileName.Length > limit)
+                {
+                    int start = fileName.Length - room;
+                    if (char.IsLowSurrogate(fileName[start])) start++;
+                    fileName = "_" + fileName.Substring(start);
+                }
+                relative = Path.Combine(folder, fileName);
                 renamed = true;
             }
             return true;

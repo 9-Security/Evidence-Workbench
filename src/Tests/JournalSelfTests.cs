@@ -16,9 +16,244 @@ namespace IR_Collect.Tests
 {
   public static class JournalSelfTests
     {
+        private static List<JournalFileCatalog.JournalFileInfo> SelectPaths(IEnumerable<string> paths, List<string> warnings = null)
+        {
+            return JournalFileCatalog.Select(paths.Select(p => new JournalFileCatalog.JournalFileInfo {
+                FullPath = p, SourcePath = p }).ToList(), warnings, true);
+        }
+
+        private static bool Journal_fair_selection()
+        {
+            string root = "case/var/log/journal/id/";
+            var paths = Enumerable.Range(100000, 100).Select(i => root + "user-" + i + ".journal").ToList();
+            paths.Add(root + "user-1001.journal");
+            paths.Add(root + "system.journal");
+            paths.AddRange(Enumerable.Range(1, 3).Select(i => root + "system@id-" + i.ToString("x16") + ".journal"));
+            var warnings = new List<string>();
+            var selected = SelectPaths(paths, warnings);
+            if (selected.Count != 64 || paths.Skip(100).Any(p => !selected.Any(f => f.FullPath == p))) throw new Exception("subordinate UID flood");
+            if (!warnings.Single().Contains("41 not read (System=0, Login=0, Other=41)") || !warnings[0].Contains("user-100059.journal")) throw new Exception("skip warning");
+            if (selected[0].FullPath != root + "system.journal" || selected[1].FullPath != root + "user-1001.journal" || !selected[2].FullPath.Contains("system@") || !selected[4].FullPath.Contains("system@") || !selected[5].FullPath.Contains("user-100000")) throw new Exception("read rounds");
+            paths = Enumerable.Range(1, 80).Select(i => root + "user-1001@id-" + i.ToString("x16") + ".journal").ToList();
+            paths.Add(root + "user-1002.journal");
+            paths.AddRange(Enumerable.Range(1, 3).Select(i => root + "system@id-" + i.ToString("x16") + ".journal"));
+            selected = SelectPaths(paths);
+            if (paths.Skip(80).Any(p => !selected.Any(f => f.FullPath == p))) throw new Exception("archive flood");
+            foreach (var family in selected.GroupBy(f => JournalFileCatalog.Family(f.FullPath)))
+            {
+                ulong prior = ulong.MaxValue;
+                foreach (var file in family)
+                {
+                    ulong time = JournalFileCatalog.GetArchivedNameRealtime(file.FullPath);
+                    if (time > prior) throw new Exception("family newest first");
+                    prior = time;
+                }
+            }
+            foreach (int count in new[] { 40, 70 })
+            {
+                paths = Enumerable.Range(1, count).Select(i => root + "system@id-" + i.ToString("x16") + ".journal").ToList();
+                selected = SelectPaths(paths);
+                if (selected.Count != Math.Min(64, count) || selected.Last().FullPath != paths[Math.Max(0, count - 64)]) throw new Exception("quota transfer");
+            }
+            paths = Enumerable.Range(1, 40).Select(i => root + "system@id-" + i.ToString("x16") + ".journal").ToList();
+            paths.AddRange(Enumerable.Range(1, 16).Select(i => root + "user-" + i + ".journal"));
+            paths.Add("home/x/system.journal");
+            paths.AddRange(Enumerable.Range(1, 70).Select(i => "home/x/user-" + i + ".journal"));
+            warnings.Clear(); selected = SelectPaths(paths, warnings);
+            if (selected.Count(f => f.FullPath.StartsWith("home/")) != 16 || !warnings[0].Contains("System=8, Login=0, Other=55")) throw new Exception("planted classification");
+            // A copy of the journal path below a home directory is not the host's own journal.
+            string uacRoot = "host/[root]/";
+            paths = Enumerable.Range(1, 40).Select(i => uacRoot + "var/log/journal/id/system@id-" + i.ToString("x16") + ".journal").ToList();
+            paths.AddRange(Enumerable.Range(1, 70).Select(i => uacRoot + "home/x/var/log/journal/a" + i.ToString("000") + "/system.journal"));
+            selected = SelectPaths(paths);
+            if (selected.Count(f => f.FullPath.Contains("/home/")) != 24 || !selected.Take(40).All(f => f.FullPath.Contains("[root]/var/"))) throw new Exception("planted journal directory");
+            // Hosts at different depths, also below an ordinary folder named root, all count.
+            paths = new List<string> { "hostA/[root]/var/log/journal/i/system.journal", "root/cases/hostB/[root]/var/log/journal/i/system.journal" };
+            paths.AddRange(Enumerable.Range(1, 70).Select(i => "hostA/[root]/home/x/root/var/log/journal/i" + i + "/system.journal"));
+            selected = SelectPaths(paths);
+            if (!selected.Take(2).All(f => f.FullPath.Contains("host") && !f.FullPath.Contains("home"))) throw new Exception("several hosts");
+            // The same without a root marker: only the shallowest journal location counts.
+            paths = Enumerable.Range(1, 40).Select(i => "var/log/journal/id/system@id-" + i.ToString("x16") + ".journal").ToList();
+            paths.AddRange(Enumerable.Range(1, 70).Select(i => "home/x/a" + i.ToString("000") + "/var/log/journal/i/system.journal"));
+            paths.AddRange(Enumerable.Range(1, 70).Select(i => "home/x/[root]/var/log/journal/i" + i + "/system.journal"));
+            selected = SelectPaths(paths);
+            if (!selected.Take(40).All(f => f.FullPath.StartsWith("var/"))) throw new Exception("planted journal directory without marker");
+            selected = JournalFileCatalog.Select(new[] { "home/a.journal", "__longpath__/x/system.journal" }.Select(p =>
+                new JournalFileCatalog.JournalFileInfo { FullPath = p, SourcePath = p, OriginalPath = p }).ToList(), null, true);
+            if (selected[0].FullPath == "__longpath__/x/system.journal") throw new Exception("unknown relocated file classified by name");
+            paths = new List<string> { "system.journal", "user-1001.journal", "system@id-0001.journal", "remote-x.journal" };
+            if (SelectPaths(paths).Count != paths.Count) throw new Exception("flat collection");
+            paths = Enumerable.Range(0, 40).Select(i => "CASE\\RUN\\LOG\\JOURNAL\\ID\\system@id-" + (i + 1).ToString("x16") + ".journal").ToList();
+            paths.AddRange(Enumerable.Range(65520, 17).Select(i => "CASE\\RUN\\LOG\\JOURNAL\\ID\\USER-" + i + ".journal"));
+            paths.AddRange(Enumerable.Range(100000, 70).Select(i => root + "user-" + i + ".journal"));
+            selected = SelectPaths(paths);
+            if (!selected.Any(f => f.FullPath.Contains("USER-65535")) || !selected.Any(f => f.FullPath.Contains("USER-65536")) || selected.Count(f => f.FullPath.Contains("system@")) != 32) throw new Exception("UID boundary or mixed separator classification");
+            paths = new List<string> { root + "remote-x@bad.journal", root + "remote-x@id-0001.journal", root + "remote-x.journal", root + "remote-x@id-0002.journal" };
+            selected = SelectPaths(paths);
+            if (selected[0].FullPath != paths[2] || selected[1].FullPath != paths[3] || selected[2].FullPath != paths[1] || selected[3].FullPath != paths[0]) throw new Exception("active/archive/unknown family order");
+            warnings.Clear();
+            JournalFileCatalog.ListSelected(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")), warnings, false);
+            if (!warnings.Single().Contains("event catalog incomplete")) throw new Exception("enumeration warning");
+            return true;
+        }
+
+        private static bool Journal_relocated_archives()
+        {
+            return CheckRelocatedArchives("") && CheckRelocatedArchives("./") && CheckAllRelocated();
+        }
+
+        // Every entry is relocated, so __longpath__ is the only folder: it must not be taken as a wrapper.
+        private static bool CheckAllRelocated()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "jn_all_" + Guid.NewGuid().ToString("N"));
+            CaseData loaded = null;
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string top = new string('h', 110) + "/" + new string('i', 110) + "/[root]/";
+                string boots = "journalctl_--list-boots_--no-pager_--utc_--all.txt";
+                string tar = Path.Combine(dir, "uac.tar.gz");
+                var entry = MakeEntry(1, JournalUsec(2026, 1, 15, 0, 0, 0), "sshd", "1", "x");
+                byte[] data = SyntheticJournalWriter.BuildRegular(new[] { entry }, entry.RealtimeUsec);
+                using (var stream = File.Create(tar))
+                using (var gzip = new System.IO.Compression.GZipStream(stream, System.IO.Compression.CompressionMode.Compress))
+                {
+                    IRCollectSelfTests.WriteTarFile(gzip, top + "var/log/journal/i/system.journal", data);
+                    IRCollectSelfTests.WriteTarFile(gzip, top + "home/x/system.journal", data);
+                    IRCollectSelfTests.WriteTarFile(gzip, top + boots, new byte[1]);
+                    gzip.Write(new byte[1024], 0, 1024);
+                }
+                loaded = CaseManager.LoadCase(tar);
+                var warnings = new List<string>();
+                var selected = JournalFileCatalog.ListSelected(loaded.EvidencePath, warnings, true);
+                if (warnings.Count != 0 || selected.Count != 2 || !selected[0].OriginalPath.EndsWith("/var/log/journal/i/system.journal"))
+                    throw new Exception("all relocated: " + string.Join(" ", selected.Select(f => f.OriginalPath)) + string.Join(" | ", warnings));
+                if (Directory.GetFiles(loaded.EvidencePath, boots, SearchOption.AllDirectories).Length != 1) throw new Exception("boot list name cut");
+
+                // A name that still fits Windows after the move is kept whole.
+                string target = Path.Combine(dir, "out");
+                int wanted = 160 - ".partial-".Length - 32;
+                if (target.Length < wanted) target += new string('x', wanted - target.Length);
+                ArchiveIntake.ExtractSafely(tar, target);
+                if (Directory.GetFiles(target, boots, SearchOption.AllDirectories).Length != 1) throw new Exception("boot list name cut in a long folder");
+                return true;
+            }
+            finally
+            {
+                if (loaded != null) CaseManager.RemoveCase(loaded);
+                TryDeleteDir(dir);
+            }
+        }
+
+        private static bool CheckRelocatedArchives(string entryPrefix)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "jn_long_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string jd = "uac/[root]/var/log/journal/" + new string('a', 32) + "/";
+                // Long enough that archived names pass the 240 character limit while active names do not.
+                string target = Path.Combine(dir, "out");
+                int activeLength = target.Length + ".partial-".Length + 32 + 1 + (jd + "user-100000.journal").Length;
+                if (activeLength < 225) target += new string('x', 225 - activeLength);
+                ulong rt = JournalUsec(2026, 1, 15, 0, 0, 0);
+                var names = new List<string> { jd + "system.journal", jd + "user-1001.journal" };
+                for (int i = 0; i < 70; i++) names.Add(jd + "user-" + (100000 + i) + ".journal");
+                for (int i = 1; i <= 3; i++) names.Add(jd + "system@" + new string('b', 32) + "-" + i.ToString("x16") + "-" + i.ToString("x16") + ".journal");
+                string planted = "uac/[root]/home/x/" + new string('p', 120) + "/system@" + new string('c', 32) + "-0000000000000009-0000000000000009.journal";
+                names.Add(planted);
+                // Legal on Linux: characters Windows forbids, and a path longer than System.IO.Path accepts.
+                string hostile = "uac/[root]/dev/shm/" + new string('q', 120) + "/a|b\"c<\u0001.journal";
+                string deep = "uac/[root]/dev/shm/" + string.Join("/", Enumerable.Repeat(new string('r', 90), 4).ToArray()) + "/. ./user-1.journal";
+                string device = "uac/[root]/dev/shm/" + new string('s', 100) + "/" + string.Concat(Enumerable.Repeat("CON.", 50).ToArray()) + "journal";
+                names.AddRange(new[] { hostile, deep, device });
+                string tar = Path.Combine(dir, "uac.tar.gz");
+                using (var stream = File.Create(tar))
+                using (var gzip = new System.IO.Compression.GZipStream(stream, System.IO.Compression.CompressionMode.Compress))
+                {
+                    foreach (string name in names)
+                    {
+                        bool archived = name.Contains("system@");
+                        // Head and continuation of one sudo command sit in an archive and in the active file.
+                        var entry = name.EndsWith("/system.journal") ? MakeEntry(9, rt + 9, "sudo", "7", "alice : (command continued) /real") :
+                            name.EndsWith("0000000000000003.journal") ? MakeEntry(8, rt + 8, "sudo", "7", "alice : PWD=/ ; USER=bob ; COMMAND=/crafted") :
+                            MakeEntry(1, rt, "sshd", "1", "Failed password for " + (archived ? "archived" : "active") + " from 203.0.113.2 port 22 ssh2");
+                        entry.Fields["_BOOT_ID"] = "boot";
+                        byte[] data = SyntheticJournalWriter.BuildRegular(new[] { entry }, entry.RealtimeUsec);
+                        IRCollectSelfTests.WriteTarFile(gzip, entryPrefix + name, data);
+                    }
+                    gzip.Write(new byte[1024], 0, 1024);
+                }
+                ArchiveIntake.ExtractSafely(tar, target);
+                if (Directory.GetFiles(Path.Combine(target, ArchiveIntake.LongPathFolder), "*", SearchOption.AllDirectories).Length != 7) throw new Exception("fixture did not relocate the archives");
+                var warnings = new List<string>();
+                var selected = JournalFileCatalog.ListSelected(target, warnings, true);
+                string order = string.Join(" ", selected.Take(5).Select(f => Path.GetFileName(f.OriginalPath)));
+                if (!order.StartsWith("system.journal user-1001.journal system@") || selected.Take(5).Any(f => f.OriginalPath == planted) ||
+                    !selected[2].OriginalPath.EndsWith("3.journal") || !selected[4].OriginalPath.EndsWith("1.journal")) throw new Exception("relocated order: " + order);
+                if (!warnings.Single().Contains("System=0, Login=0")) throw new Exception("relocated counts");
+                var rows = UacJournalAuthDeriver.SelectAuthRowsFromJournals(target, 1000, warnings);
+                if (!rows.Any(r => r.CommandLine == "/crafted" && r.Origin == "unverified" && r.Details.Contains("continuation=/real"))) throw new Exception("relocated continuation");
+
+                if (warnings.Any(w => w.Contains("original path unknown"))) throw new Exception("hostile names not mapped");
+                if (Directory.GetFiles(target, "*", SearchOption.AllDirectories).Any(f => f.Length > 240 + 41)) throw new Exception("cut name too long");
+
+                // Another extractor leaves no index and keeps the names: the hash alone proves the directory.
+                string index = Path.Combine(target, ArtifactNames.UacArchiveEntriesCsv), other = Path.Combine(dir, "o");
+                foreach (string name in names.Where(n => n.StartsWith(jd) || n == planted))
+                {
+                    string file = name.Contains("system@") ? ArchiveIntake.LongPathFolder + "/" + ArchiveIntake.RelocationKey(name) + "/" + Path.GetFileName(name) : name;
+                    file = Path.Combine(other, file.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(file));
+                    File.WriteAllBytes(file, new byte[0]);
+                }
+                warnings.Clear();
+                string otherOrder = string.Join(" ", JournalFileCatalog.ListSelected(other, warnings, true).Take(5).Select(f => Path.GetFileName(f.OriginalPath)));
+                if (otherOrder != order || !warnings.Any(w => w.Contains("original path unknown for 1 "))) throw new Exception("no index: " + otherOrder + string.Join(" | ", warnings));
+
+                // A row whose path does not match the folder hash is not accepted.
+                File.WriteAllText(index, File.ReadAllText(index).Replace(planted, jd + "system@x-1-00000000000000ff.journal"));
+                warnings.Clear();
+                selected = JournalFileCatalog.ListSelected(target, warnings, true);
+                if (selected.Take(5).Any(f => f.OriginalPath.Contains("@x-1-")) || !warnings.Any(w => w.Contains("original path unknown for 1 "))) throw new Exception("forged index row");
+                return true;
+            }
+            finally { TryDeleteDir(dir); }
+        }
+
+        private static bool Journal_fair_selection_derivers()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "jn_fair_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string jd = Path.Combine(dir, "var", "log", "journal", "id");
+                Directory.CreateDirectory(jd);
+                ulong rt = JournalUsec(2026, 1, 15, 0, 0, 0);
+                var entry = MakeEntry(1, rt, "sshd", "1", "Failed password for oldest from 203.0.113.2 port 22 ssh2");
+                byte[] data = SyntheticJournalWriter.BuildRegular(new[] { entry }, rt);
+                for (int i = 100000; i < 100100; i++) File.WriteAllBytes(Path.Combine(jd, "user-" + i + ".journal"), data);
+                File.WriteAllBytes(Path.Combine(jd, "system.journal"), data);
+                for (int i = 1; i <= 3; i++) File.WriteAllBytes(Path.Combine(jd, "system@id-" + i.ToString("x16") + ".journal"), data);
+                entry = MakeEntry(2, rt + 1, "sshd", "2", "Failed password for loginuser from 203.0.113.3 port 22 ssh2");
+                File.WriteAllBytes(Path.Combine(jd, "user-1001.journal"), SyntheticJournalWriter.BuildRegular(new[] { entry }, rt + 1));
+                var warnings = new List<string>();
+                var rows = UacJournalAuthDeriver.SelectAuthRowsFromJournals(dir, 1000, warnings);
+                if (!rows.Any(r => r.JournalPath.Contains("system@id-0000000000000001")) || !rows.Any(r => r.TargetUser == "loginuser" && r.JournalPath.Contains("user-1001.journal"))) throw new Exception("auth lost selected rows");
+                UacJournalEventDeriver.DeriveInto(dir, dir, warnings);
+                string csv = File.ReadAllText(Path.Combine(dir, ArtifactNames.UacJournalEventsCsv));
+                if (!csv.Contains("system@id-0000000000000001") || !csv.Contains("loginuser")) throw new Exception("events lost selected rows");
+                if (warnings.Count(w => w.Contains("41 not read (System=0, Login=0, Other=41)")) != 2) throw new Exception("deriver warnings");
+                return true;
+            }
+            finally { TryDeleteDir(dir); }
+        }
+
         public static int RunAll(StringBuilder sb)
         {
             int failed = 0;
+            failed += RunOne("Journal_fair_selection", Journal_fair_selection, sb) ? 0 : 1;
+            failed += RunOne("Journal_relocated_archives", Journal_relocated_archives, sb) ? 0 : 1;
+            failed += RunOne("Journal_fair_selection_derivers", Journal_fair_selection_derivers, sb) ? 0 : 1;
             failed += RunOne("Sudo_round4_streaming", Sudo_round4_streaming, sb) ? 0 : 1;
             failed += RunOne("Sudo_round3_gzip", Sudo_round3_gzip, sb) ? 0 : 1;
             failed += RunOne("Sudo_round3_flood", Sudo_round3_flood, sb) ? 0 : 1;
@@ -836,7 +1071,7 @@ namespace IR_Collect.Tests
                     FullPath = Path.Combine(jd, genuineArchiveName),
                     SourcePath = genuineArchiveName
                 });
-                JournalFileCatalog.SortNewestFirst(catalog);
+                catalog = JournalFileCatalog.Select(catalog, null, true);
                 if (!string.Equals(Path.GetFileName(catalog[0].FullPath), "system.journal", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("crafted file not ordered first");
 
@@ -2459,7 +2694,8 @@ namespace IR_Collect.Tests
                 new JournalFileCatalog.JournalFileInfo { FullPath = "system@100-ffff.journal~" },
                 new JournalFileCatalog.JournalFileInfo { FullPath = "system@200-0001.journal~" },
                 new JournalFileCatalog.JournalFileInfo { FullPath = "system@abc-1-150.journal" } };
-            JournalFileCatalog.SortNewestFirst(catalog);
+            foreach (var file in catalog) file.SourcePath = file.FullPath;
+            catalog = JournalFileCatalog.Select(catalog, null, true);
             if (!catalog[0].FullPath.Contains("@200-") || !catalog[1].FullPath.Contains("-150.")) throw new Exception("dirty ordering");
             string dir = Path.Combine(Path.GetTempPath(), "sudo_r4_" + Guid.NewGuid().ToString("N"));
             try

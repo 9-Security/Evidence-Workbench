@@ -8507,6 +8507,12 @@ namespace IR_Collect.Tests
             }
         }
 
+        internal static void WriteTarFile(Stream output, string path, byte[] content)
+        {
+            WriteTarEntry(output, "PaxHeader", BuildPaxRecord("path", path), 'x');
+            WriteTarEntry(output, "file", content, '0');
+        }
+
         private static void WriteTarEntry(Stream output, string name, byte[] content)
         {
             WriteTarEntry(output, name, content, '0');
