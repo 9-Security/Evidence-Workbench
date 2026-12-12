@@ -37,6 +37,19 @@ namespace IR_Collect.Analysis
             row.JournalEntryIndex = entry.EntryIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
+        // Process provenance only; message validity is evaluated separately.
+        internal static bool IsTrustedSudoProcess(JournalParsedEntry entry, bool allowMissingExe)
+        {
+            string comm, exe, transport;
+            entry.Fields.TryGetValue("_COMM", out comm);
+            entry.Fields.TryGetValue("_EXE", out exe);
+            entry.Fields.TryGetValue("_TRANSPORT", out transport);
+            if (transport != "syslog" && transport != "journal") return false;
+            if ((comm ?? "").Trim() != "sudo") return false;
+            if (allowMissingExe && string.IsNullOrWhiteSpace(exe)) return true;
+            return IsVerified("sudo", null, comm, exe, transport);
+        }
+
         private static bool RowMarksUserSuspicious(UacArtifactCsvDeriver.UacAuthEventRow row)
         {
             if (row == null)

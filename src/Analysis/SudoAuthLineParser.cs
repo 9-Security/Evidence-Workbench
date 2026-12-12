@@ -35,6 +35,47 @@ namespace IR_Collect.Analysis
             return TryParseBody(message == null ? "" : message.TrimStart(), out result);
         }
 
+        internal static bool TryContinuation(string body, out string actor, out string text)
+        {
+            actor = ""; text = "";
+            body = (body ?? "").TrimStart();
+            // journald strips trailing whitespace, so a blank piece ends right after the marker.
+            const string marker = " : (command continued)";
+            int at = body.IndexOf(marker, StringComparison.Ordinal);
+            if (at <= 0 || !IsPortableUsernameToken(body.Substring(0, at))) return false;
+            string rest = body.Substring(at + marker.Length);
+            if (rest.Length > 0 && !char.IsWhiteSpace(rest[0])) return false;
+            actor = body.Substring(0, at);
+            text = rest.Length == 0 ? "" : StripLineTerminator(rest.Substring(1));
+            return true;
+        }
+
+        internal static void MarkContinuation(UacArtifactCsvDeriver.UacAuthEventRow row, string text)
+        {
+            if (!string.IsNullOrEmpty(row.TargetUser))
+                row.Details += " | claimed_target=" + UacAuthDetailEscape.EscapeValue(row.TargetUser);
+            row.TargetUser = "";
+            row.Origin = "unverified";
+            if (!(row.Details ?? "").Contains("fields_ambiguous=1")) row.Details += " | fields_ambiguous=1";
+            if (!row.Details.Contains("truncated=1")) row.Details += " | truncated=1";
+            if (text == null) return;
+            const string marker = " | continuation=";
+            int at = row.Details.IndexOf(marker, StringComparison.Ordinal);
+            text = text ?? "";
+            int rawTake = Math.Min(1024, text.Length);
+            if (rawTake < text.Length && rawTake > 0 && char.IsHighSurrogate(text[rawTake - 1])) rawTake--;
+            string escaped = UacAuthDetailEscape.EscapeValue(text.Substring(0, rawTake));
+            int used = at < 0 ? 0 : row.Details.Length - at - marker.Length;
+            if (at < 0) row.Details += marker;
+            else escaped = " " + escaped;
+            int take = Math.Min(escaped.Length, Math.Max(0, 1024 - used));
+            // Do not leave a partial percent escape at the evidence-text boundary.
+            int percent = take == 0 ? -1 : escaped.LastIndexOf('%', take - 1, Math.Min(3, take));
+            if (percent >= 0 && take - percent < 3) take = percent;
+            if (take < escaped.Length && take > 0 && char.IsHighSurrogate(escaped[take - 1])) take--;
+            row.Details += escaped.Substring(0, take);
+        }
+
         internal static string StripLineTerminator(string value)
         {
             if (string.IsNullOrEmpty(value))
@@ -90,14 +131,16 @@ namespace IR_Collect.Analysis
                 return false;
 
             string fieldsRegion = body.Substring(colonIdx + 3);
-            if (!fieldsRegion.StartsWith("TTY=", StringComparison.OrdinalIgnoreCase))
+            if (!fieldsRegion.StartsWith("TTY=", StringComparison.OrdinalIgnoreCase) &&
+                !fieldsRegion.StartsWith("PWD=", StringComparison.OrdinalIgnoreCase) &&
+                !fieldsRegion.StartsWith("CHROOT=", StringComparison.OrdinalIgnoreCase))
                 return false;
 
             int cmdIdx = fieldsRegion.IndexOf(CmdMarker, StringComparison.Ordinal);
             if (cmdIdx < 0)
             {
                 // sudo's do_syslog splits lines longer than about 960 bytes; later pieces read
-                // "<user> : (command continued) ...". A valid TTY= head without COMMAND is such a
+                // "<user> : (command continued) ...". A valid field head without COMMAND is such a
                 // truncated first piece (a long PWD can force it): keep it, never as verified.
                 string[] truncParts = SplitSemicolonSegments(fieldsRegion);
                 string truncTty;
@@ -122,7 +165,7 @@ namespace IR_Collect.Analysis
             string tty;
             string pwd;
             string user;
-            if (!markerAmbiguous && parts.Length >= 3 && TryCollectKeyValues(parts, out tty, out pwd, out user))
+            if (!markerAmbiguous && parts.Length >= 2 && TryCollectKeyValues(parts, out tty, out pwd, out user))
             {
                 result = new SudoParseResult();
                 result.Actor = actor;
@@ -157,7 +200,11 @@ namespace IR_Collect.Analysis
         {
             if (string.IsNullOrEmpty(fieldsRegion))
                 return false;
-            return CountFieldMarkers(fieldsRegion, "USER") > 1 ||
+            return CountFieldMarkers(fieldsRegion, "CHROOT") > 1 ||
+                CountFieldMarkers(fieldsRegion, "GROUP") > 1 ||
+                CountFieldMarkers(fieldsRegion, "TSID") > 1 ||
+                CountFieldMarkers(fieldsRegion, "ENV") > 1 ||
+                CountFieldMarkers(fieldsRegion, "USER") > 1 ||
                 CountFieldMarkers(fieldsRegion, "PWD") > 1 ||
                 CountFieldMarkers(fieldsRegion, "TTY") > 1 ||
                 CountFieldMarkers(fieldsRegion, "COMMAND") > 1;
@@ -167,7 +214,11 @@ namespace IR_Collect.Analysis
         {
             if (string.IsNullOrEmpty(command))
                 return false;
-            return CountMarker(command, " ; TTY=") > 0 ||
+            return CountMarker(command, " ; CHROOT=") > 0 ||
+                CountMarker(command, " ; GROUP=") > 0 ||
+                CountMarker(command, " ; TSID=") > 0 ||
+                CountMarker(command, " ; ENV=") > 0 ||
+                CountMarker(command, " ; TTY=") > 0 ||
                 CountMarker(command, " ; PWD=") > 0 ||
                 CountMarker(command, " ; USER=") > 0 ||
                 CountMarker(command, " ; COMMAND=") > 0;
@@ -202,7 +253,7 @@ namespace IR_Collect.Analysis
                 string value = segment.Substring(eq + 1);
                 if (string.Equals(key, "TTY", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (haveTty)
+                    if (i != 0 || haveTty)
                         continue;
                     haveTty = true;
                     tty = value;
@@ -255,6 +306,7 @@ namespace IR_Collect.Analysis
             bool haveTty = false;
             bool havePwd = false;
             bool haveUser = false;
+            int previousOrder = -1;
             var optionalSeen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             for (int i = 0; i < parts.Length; i++)
@@ -265,9 +317,12 @@ namespace IR_Collect.Analysis
                     return false;
                 string key = segment.Substring(0, eq);
                 string value = segment.Substring(eq + 1);
+                int order = Array.IndexOf(new[] { "TTY", "CHROOT", "PWD", "USER", "GROUP", "TSID", "ENV" }, key.ToUpperInvariant());
+                if (order <= previousOrder || order < 0) return false;
+                previousOrder = order;
                 if (string.Equals(key, "TTY", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (haveTty)
+                    if (i != 0 || haveTty)
                         return false;
                     haveTty = true;
                     tty = value;
@@ -289,8 +344,7 @@ namespace IR_Collect.Analysis
                 else if (string.Equals(key, "ENV", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(key, "GROUP", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(key, "TSID", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(key, "CHROOT", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(key, "CWD", StringComparison.OrdinalIgnoreCase))
+                    string.Equals(key, "CHROOT", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!optionalSeen.Add(key))
                         return false;
@@ -299,7 +353,7 @@ namespace IR_Collect.Analysis
                     return false;
             }
 
-            return haveTty && havePwd && haveUser;
+            return havePwd && haveUser;
         }
 
         private static string[] SplitSemicolonSegments(string body)

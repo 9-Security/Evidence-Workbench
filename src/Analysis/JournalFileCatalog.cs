@@ -68,7 +68,20 @@ namespace IR_Collect.Analysis
             return 1;
         }
 
-        private static ulong GetArchivedNameRealtime(string path)
+        internal static string Family(string path)
+        {
+            string name = Path.GetFileName(path);
+            int end = name.IndexOf('@');
+            if (end < 0) end = name.IndexOf(".journal", StringComparison.OrdinalIgnoreCase);
+            return Path.Combine(Path.GetDirectoryName(path) ?? "", end < 0 ? name : name.Substring(0, end));
+        }
+
+        internal static bool CanOrder(string path)
+        {
+            return GetSortTier(path) == 0 || GetArchivedNameRealtime(path) != 0;
+        }
+
+        internal static ulong GetArchivedNameRealtime(string path)
         {
             string name = Path.GetFileName((path ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
             int at = name.IndexOf('@');
@@ -77,7 +90,8 @@ namespace IR_Collect.Analysis
             int dash = name.LastIndexOf('-');
             if (dash <= at || dash >= name.Length - 1)
                 return 0;
-            string hex = name.Substring(dash + 1);
+            string hex = name.EndsWith(".journal~", StringComparison.OrdinalIgnoreCase)
+                ? name.Substring(at + 1, name.IndexOf('-', at) - at - 1) : name.Substring(dash + 1);
             int dot = hex.IndexOf('.');
             if (dot >= 0)
                 hex = hex.Substring(0, dot);

@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- **sudo 欄位順序**：強制 TTY、CHROOT、PWD、USER、GROUP、TSID、ENV、COMMAND 的實際順序與唯一性；順序不符時標記歧義並清空目標使用者。
+- **sudo 續行信任**：journal 收集後依目錄、boot、PID、呼叫者 UID 分組及 Seqnum 排序，續行只影響最近的較早可信 sudo 非 PAM 邊界；audit 與所有 PAM 訊息不參與。相同 actor 的續行保留 `claimed_target`、有界 `continuation` 並清空目標；不可讀或不同 actor 記 `continuation_unreadable=1`；同鍵但非可信 sudo 程序（含缺 `_COMM`）的續行僅標 `continuation_unchecked=1`，保留目標且不加入文字。可信命令依讀入時是否 verified 各暫存最新 50,000 列，輕量紀錄每 UID 50,000 筆，全域為可信 sudo 200,000 筆、其他來源 50,000 筆；達限只影響被捨棄的命令，以及有紀錄遭捨棄之 UID 中較早的列並警告。讀完後評估 family 拒絕、截斷、無法排序及本檔超過 60 秒的覆蓋見證。保留 verified、可信程序降級、非可信列的優先順序；journal 去重不儲存訊息文字，首尾截取與文字續行上限均保護 surrogate pair 及百分比編碼。文字續行仍為單檔 256 行的盡力匹配。已知限制：使用者可在兩次 log 寫入間終止自己的 sudo，使偽造首段保持 verified；翻譯的 sudoers_locale、損壞欄位、未解碼壓縮 MESSAGE、journald rate limiting 可隱藏續行。verified 表示 journald 記錄到來自 sudo 程序的訊息，不表示目標與命令完整。
+- **journal 保留名額**：先選 journal 列，再以總上限 50,000 減去 min(10,000, 已選 journal 列數) 作為文字上限；CSV 仍先文字後 journal，沒有 auth 列的 journal 不佔用文字名額。避免 auth.log 偽造洪水排擠可信列；0.27.0 的偽造洪水保護僅涵蓋 journal 內部的列。
+- **UAC sudo 無終端機紀錄**：修正未記錄 `TTY`、以 `PWD=` 或 `CHROOT=` 開頭的 sudo 命令遭略過；`Terminal` 留空，非首欄的 `TTY=` 與偽造或重複欄位仍標記為不明確，不採信目標使用者。
+
 ## [0.27.0] — 2026-12-11
 
 > 本版主題：**Linux/macOS（UAC）分析深化**：原生 systemd journal 解析、`/proc` 行程連結與隱藏 PID、Linux/macOS Guided Hunt 規則、binary wtmp/btmp/utmp。只新增輸出，既有 Windows 輸出欄位與 schema 不變，無相容性變更。

@@ -19,6 +19,16 @@ namespace IR_Collect.Tests
         public static int RunAll(StringBuilder sb)
         {
             int failed = 0;
+            failed += RunOne("Sudo_round4_streaming", Sudo_round4_streaming, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round3_gzip", Sudo_round3_gzip, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round3_flood", Sudo_round3_flood, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round3_coverage", Sudo_round3_coverage, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round3_budget", Sudo_round3_budget, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round2_order", Sudo_round2_order, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round2_text", Sudo_round2_text, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round2_journal", Sudo_round2_journal, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round5_sequence_coverage", Sudo_round5_sequence_coverage, sb) ? 0 : 1;
+            failed += RunOne("Sudo_round2_reserve", Sudo_round2_reserve, sb) ? 0 : 1;
             failed += RunOne("Journal_cache_fill_dos_bounded", Journal_cache_fill_dos_bounded, sb) ? 0 : 1;
             failed += RunOne("Journal_work_budget_wall_clock_expires", Journal_work_budget_wall_clock_expires, sb) ? 0 : 1;
             failed += RunOne("Journal_overlapping_or_repeated_slots_bounded", Journal_overlapping_or_repeated_slots_bounded, sb) ? 0 : 1;
@@ -59,6 +69,8 @@ namespace IR_Collect.Tests
             failed += RunOne("Journal_auth_sudo_redos_text_2k_under_2s", Journal_auth_sudo_redos_text_2k_under_2s, sb) ? 0 : 1;
             failed += RunOne("Journal_auth_sudo_redos_journal_2k_under_2s", Journal_auth_sudo_redos_journal_2k_under_2s, sb) ? 0 : 1;
             failed += RunOne("Journal_auth_sudo_refused_is_not_command", Journal_auth_sudo_refused_is_not_command, sb) ? 0 : 1;
+            failed += RunOne("Journal_auth_sudo_without_tty", Journal_auth_sudo_without_tty, sb) ? 0 : 1;
+            failed += RunOne("Journal_auth_sudo_without_tty_ambiguous", Journal_auth_sudo_without_tty_ambiguous, sb) ? 0 : 1;
             failed += RunOne("Journal_auth_sub_budget_keeps_events", Journal_auth_sub_budget_keeps_events, sb) ? 0 : 1;
             failed += RunOne("Journal_auth_sudo_body_parser_security", Journal_auth_sudo_body_parser_security, sb) ? 0 : 1;
             failed += RunOne("Journal_auth_text_sudo_requires_program", Journal_auth_text_sudo_requires_program, sb) ? 0 : 1;
@@ -1320,6 +1332,63 @@ namespace IR_Collect.Tests
             throw new InvalidOperationException("iso foo line parsed as auth");
         }
 
+        private static bool Journal_auth_sudo_without_tty()
+        {
+            string[] bodies = {
+                "root : PWD=/ ; USER=root ; GROUP=fax ; COMMAND=/usr/bin/bash -c /usr/bin/zmcontroller &",
+                "webadmin : PWD=/home/webadmin ; USER=root ; COMMAND=/usr/bin/cat /etc/shadow",
+                "alice : CHROOT=/srv/j ; PWD=/ ; USER=root ; COMMAND=/bin/id"
+            };
+            string[] actors = { "root", "webadmin", "alice" };
+            string[] pwds = { "/", "/home/webadmin", "/" };
+            string[] commands = { "/usr/bin/bash -c /usr/bin/zmcontroller &", "/usr/bin/cat /etc/shadow", "/bin/id" };
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                foreach (string prefix in new[] { "", "sudo: ", "sudo[12]: ", "sudo:     " })
+                {
+                    SudoAuthLineParser.SudoParseResult r;
+                    bool parsed = prefix.Length == 0
+                        ? SudoAuthLineParser.TryParseJournalBody(bodies[i], out r)
+                        : SudoAuthLineParser.TryParseTextMessage(prefix + bodies[i], out r);
+                    if (!parsed || r.Actor != actors[i] || r.Target != "root" || r.Pwd != pwds[i] ||
+                        r.Command != commands[i] || r.Tty != "" || r.FieldsAmbiguous || r.Truncated)
+                        throw new InvalidOperationException("no-TTY sudo parse: " + prefix + bodies[i]);
+                }
+            }
+            return true;
+        }
+
+        private static bool Journal_auth_sudo_without_tty_ambiguous()
+        {
+            string[] heads = {
+                "PWD=/tmp/x ; TTY=pts/9 ; USER=root",
+                "PWD=/tmp/x ; USER=bob ; COMMAND=/bin/true ; USER=root",
+                "PWD=/tmp/x",
+                "CHROOT=/srv/j ; USER=root",
+                "PWD=/tmp/x ; USER=root ; UNKNOWN=x",
+                "PWD=/tmp/x ; PWD=/ ; USER=root",
+                "PWD=/ ; USER=root ; GROUP=a ; GROUP=b",
+                "PWD=/ ; USER=root ; COMMAND=/bin/true ; TTY=pts/9"
+            };
+            foreach (string head in heads)
+            {
+                SudoAuthLineParser.SudoParseResult r;
+                if (!SudoAuthLineParser.TryParseJournalBody("alice : " + head + " ; COMMAND=/bin/id", out r) ||
+                    !r.FieldsAmbiguous || r.Target != "" || r.Tty != "" || r.RawFieldsHead.Length == 0)
+                    throw new InvalidOperationException("no-TTY ambiguous fields: " + head);
+            }
+            foreach (string head in new[] { "PWD=/tmp/" + new string('x', 2000),
+                "PWD=/tmp/x ; TTY=pts/9", "CHROOT=/srv/j ; PWD=/tmp/x ; TTY=pts/9" })
+            {
+                SudoAuthLineParser.SudoParseResult r;
+                if (!SudoAuthLineParser.TryParseJournalBody("alice : " + head, out r) ||
+                    !r.Truncated || !r.FieldsAmbiguous || r.Target != "" || r.Tty != "" ||
+                    r.Command != "" || r.RawFieldsHead != head)
+                    throw new InvalidOperationException("no-TTY truncated fields: " + head);
+            }
+            return true;
+        }
+
         private static bool Journal_auth_sudo_refused_is_not_command()
         {
             SudoAuthLineParser.SudoParseResult r;
@@ -1340,6 +1409,16 @@ namespace IR_Collect.Tests
                 if (SudoAuthLineParser.TryParseTextMessage("sudo: " + line, out r))
                     throw new InvalidOperationException("refused text sudo parsed as command: " + line);
             }
+            foreach (string line in refused)
+            {
+                string noTty = line.Replace("TTY=pts/0 ; ", "");
+                if (SudoAuthLineParser.TryParseJournalBody(noTty, out r) ||
+                    SudoAuthLineParser.TryParseTextMessage("sudo: " + noTty, out r))
+                    throw new InvalidOperationException("refused no-TTY sudo parsed: " + noTty);
+            }
+            if (SudoAuthLineParser.TryParseJournalBody(
+                "alice : a password is required ; PWD=/ ; USER=root ; COMMAND=/bin/id", out r))
+                throw new InvalidOperationException("password-required sudo parsed");
             return true;
         }
 
@@ -2233,6 +2312,638 @@ namespace IR_Collect.Tests
             }
         }
 
+
+        private static string Round3Journal(string dir, List<string> warnings)
+        {
+            using (var buffer = new MemoryStream())
+            using (var sw = new StreamWriter(buffer, new UTF8Encoding(false)))
+            {
+                UacJournalAuthDeriver.AppendAuthRowsFromJournals(dir, sw, new HashSet<string>(), 0, 10, warnings);
+                sw.Flush();
+                return Encoding.UTF8.GetString(buffer.ToArray());
+            }
+        }
+
+        private static JournalParsedEntry SiblingEntry(string message, string pid, bool trusted)
+        {
+            var entry = new JournalParsedEntry { BootId = "boot", Seqnum = 1 };
+            entry.Fields["_UID"] = "1001";
+            entry.Fields["_PID"] = pid;
+            entry.Fields["_COMM"] = trusted ? "sudo" : "logger";
+            entry.Fields["_EXE"] = trusted ? "/usr/bin/sudo" : "/usr/bin/logger";
+            entry.Fields["_TRANSPORT"] = "syslog";
+            entry.Fields["MESSAGE"] = message;
+            return entry;
+        }
+
+        private static bool Sudo_round4_streaming()
+        {
+            for (int scenario = 0; scenario < 13; scenario++)
+            {
+                var tracker = new UacJournalAuthDeriver.SequenceTracker();
+                var head = SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/head", "1", true); head.Seqnum = 100;
+                var tail = SiblingEntry("alice : (command continued) /real", "1", true); tail.Seqnum = scenario == 2 ? 99UL : 101UL;
+                if (scenario == 1 || scenario == 8) tail.Fields["_UID"] = "1002";
+                if (scenario == 3) tail.Fields.Remove("_COMM");
+                if (scenario == 4) tail.Fields.Remove("MESSAGE");
+                if (scenario == 5) tail.Fields["MESSAGE"] = "bob : (command continued) /real";
+                if (scenario == 6) tail.ClippedFieldNames.Add("MESSAGE");
+                if (scenario == 7) tail.InvalidUtf8FieldNames.Add("MESSAGE");
+                if (scenario == 8) tail.Fields.Remove("_EXE");
+                if (scenario == 9) head.Fields["_UID"] = "1002";
+                if (scenario == 10) { head.BinaryFields = 1; head.CompressedFields = 1; }
+                if (scenario == 11) { tail.Fields["_COMM"] = "logger"; tail.Fields["_EXE"] = "/usr/bin/logger"; }
+                if (scenario == 12)
+                {
+                    var refusal = SiblingEntry("alice : command not allowed", "1", true); refusal.Seqnum = 101;
+                    tracker.Observe(refusal, 0, "d"); tail.Seqnum = 102;
+                }
+                tracker.Observe(tail, 0, "d");
+                var old = SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/old", "1", true); old.Seqnum = 50;
+                var oldRecord = tracker.Observe(old, 1, "d");
+                var record = tracker.Observe(head, 2, "d");
+                var pam = SiblingEntry("pam_sss(sudo:auth): message", "1", true); pam.Seqnum = 100; pam.InvalidUtf8FieldNames.Add("MESSAGE"); tracker.Observe(pam, 2, "d");
+                var audit = SiblingEntry("audit boundary", "1", true); audit.Seqnum = 100; audit.Fields["_TRANSPORT"] = "audit"; tracker.Observe(audit, 2, "d");
+                tracker.Link();
+                var row = new UacArtifactCsvDeriver.UacAuthEventRow { User = "alice", TargetUser = "root", Origin = "verified", JournalUid = head.Fields["_UID"], Details = "" };
+                tracker.Apply(record, row, head.Seqnum, false);
+                bool unaffected = scenario == 1 || scenario == 2 || scenario == 8 || scenario == 9 || scenario == 12;
+                if ((row.Origin == "verified") != unaffected) throw new Exception("sequence scenario " + scenario);
+                if ((scenario == 3 || scenario == 11) && (row.TargetUser != "root" || !row.Details.Contains("continuation_unchecked=1") || row.Details.Contains("continuation="))) throw new Exception("weak piece");
+                if (scenario >= 4 && scenario <= 7 && (!row.Details.Contains("continuation_unreadable=1") || row.Details.Contains("continuation="))) throw new Exception("unreadable piece");
+                if (scenario == 0 && oldRecord.Matched) throw new Exception("new piece affected old command");
+            }
+            var forged = new UacJournalAuthDeriver.SequenceTracker();
+            var timer = Stopwatch.StartNew();
+            for (int i = 0; i < 4000; i++)
+            {
+                forged.Observe(SiblingEntry("alice : (command continued) forged", "1", false), 0, "d");
+                if (forged.Observe(SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/forged", "1", false), 0, "d") != null)
+                    throw new Exception("untrusted linking");
+            }
+            if (timer.Elapsed.TotalSeconds > 3 || forged.Overflow) throw new Exception("untrusted flood exceeded bound");
+            var mixed = new UacJournalAuthDeriver.SequenceTracker();
+            var mixedHead = SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/head", "1", true);
+            var mixedRecord = mixed.Observe(mixedHead, 0, "d");
+            var weak = SiblingEntry("mallory : (command continued) HIDDEN", "1", true); weak.Seqnum = 2; weak.Fields.Remove("_COMM"); mixed.Observe(weak, 0, "d");
+            var strong = SiblingEntry("alice : (command continued) /real", "1", true); strong.Seqnum = 3; mixed.Observe(strong, 0, "d");
+            mixed.Link();
+            var mixedRow = new UacArtifactCsvDeriver.UacAuthEventRow { User = "alice", TargetUser = "root", Origin = "verified", JournalUid = "1001", Details = "" };
+            mixed.Apply(mixedRecord, mixedRow, 1, false);
+            if (mixedRow.TargetUser != "" || !mixedRow.Details.Contains("/real") || mixedRow.Details.Contains("HIDDEN") ||
+                !mixedRow.Details.Contains("continuation_unchecked=1") || mixedRow.Details.Contains("continuation_unreadable")) throw new Exception("weak piece suppressed trusted evidence");
+            var folded = new UacJournalAuthDeriver.SequenceTracker();
+            try
+            {
+                UacJournalAuthDeriver.TestMaxContinuationsOverride = 2;
+                var head = SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/head", "1", true);
+                var record = folded.Observe(head, 0, "d");
+                for (int i = 0; i < 5000; i++)
+                {
+                    var piece = SiblingEntry("alice : (command continued) " + (i == 0 ? "FIRST%|" : i == 4999 ? "LAST%|" : new string('x', 100)), "1", true);
+                    piece.Seqnum = (ulong)i + 2; folded.Observe(piece, 0, "d");
+                }
+                folded.Link();
+                if (folded.Overflow || !record.Text.StartsWith("FIRST%25%7C") || !record.Text.EndsWith("LAST%25%7C") || record.Text.Length > 1027)
+                    throw new Exception("folded piece cap or first/last evidence");
+            }
+            finally { UacJournalAuthDeriver.TestMaxContinuationsOverride = null; }
+            var capped = new UacJournalAuthDeriver.SequenceTracker();
+            var other = SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/other", "1", true); other.Fields["_UID"] = "1002";
+            var otherRecord = capped.Observe(other, 0, "d");
+            for (int i = 0; i < 60000; i++)
+            {
+                var e = SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/head", "1", true); e.Seqnum = (ulong)i * 2 + 2;
+                capped.Observe(e, 0, "d"); e.Seqnum++; e.Fields.Remove("MESSAGE"); capped.Observe(e, 0, "d");
+            }
+            capped.Link();
+            var unaffectedRow = new UacArtifactCsvDeriver.UacAuthEventRow { User = "alice", TargetUser = "root", Origin = "verified", JournalUid = "1002", Details = "" };
+            capped.Apply(otherRecord, unaffectedRow, 1, false);
+            if (!capped.Overflow || unaffectedRow.Origin != "verified") throw new Exception("UID cap isolation");
+            var oldRow = new UacArtifactCsvDeriver.UacAuthEventRow { User = "alice", TargetUser = "root", Origin = "verified", JournalUid = "1001", Details = "" };
+            capped.Apply(null, oldRow, 1, false);
+            if (!oldRow.Details.Contains("continuation_unchecked=1")) throw new Exception("UID cap did not mark old row");
+            var newerRow = new UacArtifactCsvDeriver.UacAuthEventRow { User = "alice", TargetUser = "root", Origin = "verified", JournalUid = "1001", Details = "" };
+            capped.Apply(new UacJournalAuthDeriver.SequenceRecord { Seqnum = 200000 }, newerRow, 200000, false);
+            if (newerRow.Origin != "verified") throw new Exception("UID cap marked newer row");
+            try
+            {
+                UacJournalAuthDeriver.TestMaxTotalRecordsOverride = 2;
+                var total = new UacJournalAuthDeriver.SequenceTracker();
+                var head = SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/head", "1", true);
+                var record = total.Observe(head, 0, "d");
+                var tail = SiblingEntry("alice : (command continued) /real", "1", true); tail.Seqnum = 2; total.Observe(tail, 0, "d");
+                var dropped = SiblingEntry("alice : PWD=/ ; USER=root ; COMMAND=/dropped", "2", true); dropped.Seqnum = 3; total.Observe(dropped, 0, "d");
+                total.Link();
+                var matched = new UacArtifactCsvDeriver.UacAuthEventRow { User = "alice", TargetUser = "root", Origin = "verified", JournalUid = "1001", Details = "" };
+                total.Apply(record, matched, 1, false);
+                if (!matched.Details.Contains("continuation=/real")) throw new Exception("total cap lost a stored continuation");
+                var droppedRow = new UacArtifactCsvDeriver.UacAuthEventRow { User = "alice", TargetUser = "root", Origin = "verified", JournalUid = "1001", Details = "" };
+                total.Apply(null, droppedRow, 3, false);
+                if (!droppedRow.Details.Contains("continuation_unchecked=1")) throw new Exception("total cap missed dropped row");
+                total.Apply(new UacJournalAuthDeriver.SequenceRecord { Seqnum = 1 }, unaffectedRow, 1, false);
+                if (unaffectedRow.Origin != "verified") throw new Exception("total cap changed another UID");
+            }
+            finally { UacJournalAuthDeriver.TestMaxTotalRecordsOverride = null; }
+            string bounded = UacJournalAuthDeriver.ContinuationText.Bound(new string('a', 511) + "\U0001F600" + new string('b', 1022) + "\U0001F600" + new string('c', 511));
+            if (bounded.Any(char.IsSurrogate)) throw new Exception("journal surrogate cut");
+            var textRow = new UacArtifactCsvDeriver.UacAuthEventRow { Details = "", TargetUser = "root" };
+            SudoAuthLineParser.MarkContinuation(textRow, new string('a', 1023) + "\U0001F600");
+            if (textRow.Details.Any(char.IsSurrogate)) throw new Exception("text surrogate cut");
+            var escapedRow = new UacArtifactCsvDeriver.UacAuthEventRow { Details = "", TargetUser = "root" };
+            SudoAuthLineParser.MarkContinuation(escapedRow, "%" + new string('a', 1020) + "\U0001F600");
+            if (escapedRow.Details.Any(char.IsSurrogate)) throw new Exception("escaped text surrogate cut");
+            textRow.JournalPath = "system.journal"; textRow.JournalEntryIndex = "1"; textRow.Action = "SudoCommand";
+            if (UacArtifactCsvDeriver.BuildAuthDedupKeyPublic(textRow).Contains("continuation")) throw new Exception("journal dedup retains message");
+            var catalog = new List<JournalFileCatalog.JournalFileInfo> {
+                new JournalFileCatalog.JournalFileInfo { FullPath = "system@100-ffff.journal~" },
+                new JournalFileCatalog.JournalFileInfo { FullPath = "system@200-0001.journal~" },
+                new JournalFileCatalog.JournalFileInfo { FullPath = "system@abc-1-150.journal" } };
+            JournalFileCatalog.SortNewestFirst(catalog);
+            if (!catalog[0].FullPath.Contains("@200-") || !catalog[1].FullPath.Contains("-150.")) throw new Exception("dirty ordering");
+            string dir = Path.Combine(Path.GetTempPath(), "sudo_r4_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                ulong rt = JournalUsec(2026, 5, 1, 10, 0, 0);
+                var genuine = MakeEntry(1, rt, "sudo", "12", "alice : PWD=/ ; USER=bob ; COMMAND=/genuine");
+                var continued = MakeEntry(2, rt + 1, "sudo", "12", "alice : (command continued) /real");
+                var entries = new List<SyntheticJournalWriter.EntrySpec> { genuine, continued };
+                for (int i = 0; i < 30; i++)
+                {
+                    var fake = MakeEntry((ulong)i + 3, rt + (ulong)i + 2, "sudo", "9", "alice : PWD=/ ; USER=root ; COMMAND=/fake" + i);
+                    fake.Fields["_COMM"] = "logger"; fake.Fields["_EXE"] = "/usr/bin/logger";
+                    entries.Add(fake);
+                }
+                File.WriteAllBytes(Path.Combine(dir, "system@a-1-1.journal"), SyntheticJournalWriter.BuildRegular(entries, rt + 40));
+                using (var buffer = new MemoryStream())
+                using (var writer = new StreamWriter(buffer))
+                {
+                    UacJournalAuthDeriver.AppendAuthRowsFromJournals(dir, writer, new HashSet<string>(), 0, 1, new List<string>());
+                    writer.Flush();
+                    if (!Encoding.UTF8.GetString(buffer.ToArray()).Contains("/genuine")) throw new Exception("logger evicted genuine downgraded row");
+                }
+                File.WriteAllBytes(Path.Combine(dir, "system@a-1-1.journal"), SyntheticJournalWriter.BuildRegular(new[] { genuine }, rt));
+                genuine.Fields.Remove("_PID");
+                File.WriteAllBytes(Path.Combine(dir, "system@a-1-1.journal"), SyntheticJournalWriter.BuildRegular(new[] { genuine }, rt));
+                if (!Round3Journal(dir, new List<string>()).Contains("continuation_unchecked=1")) throw new Exception("missing PID stayed verified");
+                genuine.Fields["_PID"] = "12";
+                File.WriteAllBytes(Path.Combine(dir, "system@a-1-1.journal"), SyntheticJournalWriter.BuildRegular(new[] { genuine }, rt));
+                File.WriteAllText(Path.Combine(dir, "system.journal"), "invalid");
+                if (!Round3Journal(dir, new List<string>()).Contains("continuation_unchecked=1")) throw new Exception("unread newer family not detected");
+                File.Delete(Path.Combine(dir, "system.journal"));
+                entries.Clear();
+                for (int i = 0; i < 5000; i++)
+                {
+                    entries.Add(MakeEntry((ulong)(i * 2 + 1), rt + (ulong)(i * 2), "sudo", "12", "alice : PWD=/ ; USER=bob ; COMMAND=/long" + i));
+                    entries.Add(MakeEntry((ulong)(i * 2 + 2), rt + (ulong)(i * 2 + 1), "sudo", "12", "alice : (command continued) /real" + i));
+                }
+                entries.Add(MakeEntry(10001, rt + 10001, "sudo", "12", "alice : PWD=/ ; USER=root ; COMMAND=/short"));
+                File.WriteAllBytes(Path.Combine(dir, "system@a-1-1.journal"), SyntheticJournalWriter.BuildRegular(entries, rt + 10001));
+                try
+                {
+                    UacJournalAuthDeriver.TestMaxContinuationsOverride = 2;
+                    string csv = Round3Journal(dir, new List<string>());
+                    if (!csv.Split('\n').Any(line => line.Contains("/short") && line.Contains("\"verified\"")))
+                        throw new Exception("5000 completed commands caused global downgrade");
+                }
+                finally { UacJournalAuthDeriver.TestMaxContinuationsOverride = null; }
+
+            }
+            finally { TryDeleteDir(dir); }
+            return true;
+        }
+
+        private static bool Sudo_round5_sequence_coverage()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "sudo_r5_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                ulong rt = JournalUsec(2026, 5, 1, 10, 0, 0);
+                var a = MakeEntry(50, rt, "sudo", "12", "alice : PWD=/ ; USER=root ; COMMAND=/completeA");
+                var b = MakeEntry(100, rt + 50, "sudo", "12", "alice : PWD=/ ; USER=bob ; COMMAND=/headB");
+                var tail = MakeEntry(101, rt + 51, "sudo", "12", "alice : (command continued) /realB");
+                foreach (var e in new[] { a, b, tail }) e.Fields["_BOOT_ID"] = "boot";
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { tail }, tail.RealtimeUsec));
+                File.WriteAllBytes(Path.Combine(dir, "user-1001.journal"), SyntheticJournalWriter.BuildRegular(new[] { a }, a.RealtimeUsec));
+                File.WriteAllBytes(Path.Combine(dir, "system@a-1-1.journal"), SyntheticJournalWriter.BuildRegular(new[] { b }, b.RealtimeUsec));
+                string csv = Round3Journal(dir, new List<string>());
+                if (!csv.Split('\n').Any(l => l.Contains("/completeA") && l.Contains("\"verified\"")) ||
+                    !csv.Split('\n').Any(l => l.Contains("/headB") && l.Contains("continuation=/realB") && l.Contains("\"unverified\""))) throw new Exception("cross-file sequence: " + csv);
+                File.Delete(Path.Combine(dir, "system@a-1-1.journal"));
+                File.Delete(Path.Combine(dir, "user-1001.journal"));
+                foreach (int seconds in new[] { 6, 61 })
+                {
+                    var witness = MakeEntry(102, rt + (ulong)seconds * 1000000, "cron", "9", "witness");
+                    File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { a, witness }, witness.RealtimeUsec));
+                    File.WriteAllText(Path.Combine(dir, "system@bad.journal"), "rejected");
+                    csv = Round3Journal(dir, new List<string>());
+                    if (csv.Contains("continuation_unchecked=1") != (seconds == 6)) throw new Exception("coverage witness " + seconds);
+                }
+                File.Delete(Path.Combine(dir, "system@bad.journal"));
+                byte[] bytes = SyntheticJournalWriter.BuildRegular(new[] { a }, rt);
+                Array.Copy(BitConverter.GetBytes((ulong)bytes.Length + 4096), 0, bytes, 96, 8);
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), bytes);
+                csv = Round3Journal(dir, new List<string>());
+                if (!csv.Contains("continuation_unchecked=1")) throw new Exception("own header tail missing");
+
+                // Rows without _EXE (for example a zombie named sudo) must not evict a downgraded genuine row.
+                var flood = new List<SyntheticJournalWriter.EntrySpec> { b, tail };
+                for (int i = 0; i < 12; i++)
+                {
+                    var zombie = MakeEntry((ulong)(200 + i), rt + 200 + (ulong)i, "sudo", "77", "bob : PWD=/ ; USER=root ; COMMAND=/zombie" + i);
+                    zombie.Fields.Remove("_EXE");
+                    flood.Add(zombie);
+                }
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(flood, rt + 300));
+                csv = Round3Journal(dir, new List<string>());
+                if (!csv.Contains("/headB") || csv.Split('\n').Any(l => l.Contains("/zombie") && l.Contains("\"verified\"")))
+                    throw new Exception("missing executable rows evicted a genuine row: " + csv);
+
+                // Records dropped in a file that is read later, with newer sequence numbers, are unchecked too.
+                var old1 = MakeEntry(10, rt, "sudo", "20", "alice : PWD=/ ; USER=root ; COMMAND=/old1");
+                var old2 = MakeEntry(11, rt + 1, "sudo", "21", "alice : PWD=/ ; USER=root ; COMMAND=/old2");
+                var newer = MakeEntry(90, rt + 90, "sudo", "22", "alice : PWD=/ ; USER=bob ; COMMAND=/newer");
+                var newerTail = MakeEntry(91, rt + 91, "sudo", "22", "alice : (command continued) /real");
+                foreach (var e in new[] { old1, old2, newer, newerTail }) e.Fields["_BOOT_ID"] = "boot";
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { old1, old2 }, rt + 1));
+                File.WriteAllBytes(Path.Combine(dir, "user-1001.journal"), SyntheticJournalWriter.BuildRegular(new[] { newer, newerTail }, rt + 91));
+                UacJournalAuthDeriver.TestMaxContinuationsOverride = 2;
+                csv = Round3Journal(dir, new List<string>());
+                UacJournalAuthDeriver.TestMaxContinuationsOverride = null;
+                if (csv.Split('\n').Any(l => l.Contains("/newer") && l.Contains("\"verified\""))) throw new Exception("dropped record stayed verified: " + csv);
+
+                // journald stores a blank continuation without its trailing space; it must not become a boundary.
+                foreach (string f in Directory.GetFiles(dir)) File.Delete(f);
+                var forgedHead = MakeEntry(10, rt, "sudo", "30", "alice : PWD=/tmp/a ; USER=bob ; COMMAND=/usr/bin/id");
+                var blank = MakeEntry(11, rt + 1, "sudo", "30", "alice : (command continued)");
+                var realTail = MakeEntry(12, rt + 2, "sudo", "30", "alice : (command continued) /x ; USER=root ; COMMAND=/bin/sh");
+                foreach (var e in new[] { forgedHead, blank, realTail }) e.Fields["_BOOT_ID"] = "boot";
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { forgedHead, blank, realTail }, rt + 2));
+                csv = Round3Journal(dir, new List<string>());
+                if (csv.Contains("\"verified\"") || !csv.Contains("claimed_target=bob") || !csv.Contains("/bin/sh")) throw new Exception("blank continuation: " + csv);
+
+                // A copy of the journal in another directory must not take the continuation of the first one.
+                Directory.CreateDirectory(Path.Combine(dir, "copy"));
+                File.Copy(Path.Combine(dir, "system.journal"), Path.Combine(dir, "copy", "system.journal"));
+                csv = Round3Journal(dir, new List<string>());
+                if (csv.Contains("\"verified\"") || csv.Split('\n').Count(l => l.Contains("claimed_target=bob")) != 2) throw new Exception("journal copy: " + csv);
+                Directory.Delete(Path.Combine(dir, "copy"), true);
+
+                // Pieces folded in one file while their commands are in another one.
+                var headA = MakeEntry(20, rt + 20, "sudo", "31", "alice : PWD=/ ; USER=root ; COMMAND=/headA");
+                var headC = MakeEntry(30, rt + 30, "sudo", "31", "alice : PWD=/ ; USER=bob ; COMMAND=/headC");
+                var tailA = MakeEntry(21, rt + 21, "sudo", "31", "alice : (command continued) /tailA");
+                var tailC = MakeEntry(31, rt + 31, "sudo", "31", "alice : (command continued) /tailC");
+                foreach (var e in new[] { headA, headC, tailA, tailC }) e.Fields["_BOOT_ID"] = "boot";
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { tailA, tailC }, rt + 31));
+                File.WriteAllBytes(Path.Combine(dir, "user-1001.journal"), SyntheticJournalWriter.BuildRegular(new[] { headA, headC }, rt + 30));
+                csv = Round3Journal(dir, new List<string>());
+                if (!csv.Contains("/headC") || csv.Contains("\"verified\"")) throw new Exception("folded pieces across files: " + csv);
+                File.Delete(Path.Combine(dir, "user-1001.journal"));
+
+                // Newer commands with ambiguous fields must not displace an older verified one while rows are held.
+                var bobRow = MakeEntry(40, rt + 40, "sudo", "40", "bob : PWD=/ ; USER=root ; COMMAND=/bin/genuine");
+                var crowd = new List<SyntheticJournalWriter.EntrySpec> { bobRow };
+                for (int i = 0; i < 4; i++)
+                    crowd.Add(MakeEntry((ulong)(41 + i), rt + 41 + (ulong)i, "sudo", (41 + i).ToString(), "alice : PWD=/x ; USER=decoy ; COMMAND=/fake ; USER=root ; COMMAND=/bin/true"));
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(crowd, rt + 50));
+                UacJournalAuthDeriver.TestMaxHeldRowsOverride = 2;
+                csv = Round3Journal(dir, new List<string>());
+                if (!csv.Split('\n').Any(l => l.Contains("/bin/genuine") && l.Contains("\"verified\""))) throw new Exception("held rows displaced: " + csv);
+                return true;
+            }
+            finally { UacJournalAuthDeriver.TestMaxContinuationsOverride = null; UacJournalAuthDeriver.TestMaxHeldRowsOverride = null; TryDeleteDir(dir); }
+        }
+
+        private static bool Sudo_round3_budget()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "sudo_r3budget_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                ulong rt = JournalUsec(2026, 5, 1, 10, 0, 0);
+                var row = MakeEntry(1, rt, "sudo", "12", "alice : PWD=/ ; USER=root ; COMMAND=/bin/budget");
+                row.Fields["_BOOT_ID"] = "boot";
+                string path = Path.Combine(dir, "system.journal");
+                File.WriteAllBytes(path, SyntheticJournalWriter.BuildRegular(new[] { row }, rt));
+                var measure = new JournalWorkBudget();
+                JournalWorkBudget.SetCurrent(measure);
+                JournalWorkBudget.SetLane(JournalBudgetLane.Auth);
+                UacJournalReader.Read(path, delegate(JournalParsedEntry e) { return false; }, int.MaxValue, "system.journal");
+                int units = measure.UnitsConsumedForTest;
+                JournalWorkBudget.TestAuthUnitShareOverride = units + 1;
+                JournalWorkBudget.SetCurrent(new JournalWorkBudget());
+                string csv = Round3Journal(dir, new List<string>());
+                if (!csv.Contains("/bin/budget") || !csv.Contains("\"verified\"")) throw new Exception("one-pass budget lost verified row: " + csv);
+            }
+            finally { JournalWorkBudget.SetCurrent(null); JournalWorkBudget.SetLane(JournalBudgetLane.Shared); JournalWorkBudget.TestAuthUnitShareOverride = null; TryDeleteDir(dir); }
+            return true;
+        }
+
+        private static bool Sudo_round3_coverage()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "sudo_r3coverage_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                ulong rt = JournalUsec(2026, 5, 1, 10, 0, 0);
+                var early = MakeEntry(1, rt, "sudo", "12", "alice : PWD=/ ; USER=root ; COMMAND=/bin/checked");
+                var late = MakeEntry(3, rt + 7000000UL, "sudo", "13", "bob : PWD=/ ; USER=root ; COMMAND=/bin/unchecked");
+                early.Fields["_BOOT_ID"] = late.Fields["_BOOT_ID"] = "boot";
+                var later = MakeEntry(2, rt + 6000000UL, "cron", "14", "non-auth window witness");
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { early, later }, rt + 6000000UL));
+                File.WriteAllBytes(Path.Combine(dir, "user-1001.journal"), SyntheticJournalWriter.BuildRegular(new[] { late }, late.RealtimeUsec));
+                File.WriteAllText(Path.Combine(dir, "broken.journal"), "invalid");
+                string csv = Round3Journal(dir, new List<string>());
+                string[] lines = csv.Split('\n');
+                if (!lines.Any(l => l.Contains("/bin/checked") && l.Contains("\"verified\"") && !l.Contains("continuation_unchecked")) ||
+                    !lines.Any(l => l.Contains("/bin/unchecked") && l.Contains("\"verified\"") && !l.Contains("continuation_unchecked=1")))
+                    throw new Exception("per-row coverage wrong: " + csv);
+                // Test truncation independently of the rejected-file case above.
+                File.Delete(Path.Combine(dir, "broken.journal"));
+                // Force a partial read in the file containing the final row.
+
+                // Append enough older entries that the newest row is read before the file budget ends.
+                var entries = new List<SyntheticJournalWriter.EntrySpec>();
+                for (int i = 0; i < 50; i++) entries.Add(MakeEntry((ulong)i + 1, rt, "cron", "14", "older"));
+                entries.Add(late);
+                File.WriteAllBytes(Path.Combine(dir, "user-1001.journal"), SyntheticJournalWriter.BuildRegular(entries.ToArray(), late.RealtimeUsec));
+                var measured = new JournalWorkBudget();
+                JournalWorkBudget.SetCurrent(measured);
+                JournalWorkBudget.SetLane(JournalBudgetLane.Auth);
+                UacJournalReader.Read(Path.Combine(dir, "user-1001.journal"), delegate(JournalParsedEntry e) { return false; }, int.MaxValue, "user-1001.journal");
+                JournalWorkBudget.TestAuthPerFileUnitLimitOverride = measured.UnitsConsumedForTest - 10;
+                JournalWorkBudget.SetCurrent(new JournalWorkBudget());
+                csv = Round3Journal(dir, new List<string>());
+                if (!csv.Split('\n').Any(l => l.Contains("/bin/unchecked") && l.Contains("\"unverified\"") && l.Contains("continuation_unchecked=1")) ||
+                    !csv.Split('\n').Any(l => l.Contains("/bin/checked") && l.Contains("\"verified\"")))
+                    throw new Exception("partial-file final row not unchecked: " + csv);
+            }
+            finally { JournalWorkBudget.SetCurrent(null); JournalWorkBudget.TestAuthPerFileUnitLimitOverride = null; TryDeleteDir(dir); }
+            return true;
+        }
+
+        private static bool Sudo_round3_flood()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "sudo_r3flood_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                ulong rt = JournalUsec(2026, 5, 1, 10, 0, 0);
+                var row = MakeEntry(1, rt, "sudo", "12", "alice : PWD=/ ; USER=root ; COMMAND=/bin/survives");
+                row.Fields["_BOOT_ID"] = "boot";
+                var entries = new List<SyntheticJournalWriter.EntrySpec> { row };
+                for (int i = 0; i < 5; i++)
+                {
+                    var tail = MakeEntry((ulong)i + 2, rt + 1, "sudo", "12", "alice : (command continued) forged");
+                    tail.Fields["_BOOT_ID"] = "boot"; tail.Fields["_UID"] = "1002"; tail.Fields["_COMM"] = "logger"; tail.Fields["_EXE"] = "/usr/bin/logger";
+                    entries.Add(tail);
+                }
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(entries.ToArray(), rt + 1));
+                UacJournalAuthDeriver.TestMaxContinuationsOverride = 2;
+                var warnings = new List<string>();
+                string csv = Round3Journal(dir, warnings);
+                if (!csv.Contains("\"verified\"") || csv.Contains("continuation_unchecked"))
+                    throw new Exception("untrusted flood downgraded verified row: " + csv);
+            }
+            finally { UacJournalAuthDeriver.TestMaxContinuationsOverride = null; TryDeleteDir(dir); }
+            return true;
+        }
+
+        private static bool Sudo_round3_gzip()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "sudo_r3gzip_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WriteUacLog(dir);
+                string logs = Path.Combine(dir, "[root]", "var", "log"); Directory.CreateDirectory(logs);
+                // A valid uncompressed DEFLATE block followed by a reserved block type.
+                // The first block exceeds StreamReader's buffer, so the sudo line is returned before the error.
+                byte[] data = Encoding.UTF8.GetBytes("May  1 10:00:00 host sudo: alice : PWD=/ ; USER=root ; COMMAND=/bin/before-damage\n" + new string('x', 20000));
+                using (var fs = File.Create(Path.Combine(logs, "auth.log.gz")))
+                using (var bw = new BinaryWriter(fs))
+                {
+                    bw.Write(new byte[] { 31, 139, 8, 0, 0, 0, 0, 0, 0, 3 });
+                    bw.Write((byte)0); bw.Write((ushort)data.Length); bw.Write((ushort)~data.Length); bw.Write(data);
+                    bw.Write((byte)7); bw.Write(new byte[8]);
+                }
+                string output = Path.Combine(dir, "derived"); Directory.CreateDirectory(output);
+                var warnings = new List<string>(); UacArtifactCsvDeriver.DeriveInto(dir, output, warnings);
+                string csv = File.ReadAllText(Path.Combine(output, ArtifactNames.UacAuthEventsCsv));
+                if (!warnings.Any(w => w.Contains("auth log file skipped"))) throw new Exception("gzip fixture did not throw");
+                if (!csv.Contains("/bin/before-damage")) throw new Exception("pending row lost on gzip damage");
+            }
+            finally { TryDeleteDir(dir); }
+            return true;
+        }
+
+        private static bool Sudo_round2_order()
+        {
+            foreach (string tty in new[] { "", "TTY=pts/0 ; " })
+            foreach (string head in new[] { "PWD=/tmp/x ; CHROOT=/srv/j ; USER=root", "PWD=/tmp/x ; GROUP=g ; USER=root" })
+            {
+                SudoAuthLineParser.SudoParseResult row;
+                if (!SudoAuthLineParser.TryParseJournalBody("alice : " + tty + head + " ; COMMAND=/bin/id", out row) ||
+                    !row.FieldsAmbiguous || row.Target != "") throw new Exception("field order accepted");
+            }
+            SudoAuthLineParser.SudoParseResult valid;
+            if (!SudoAuthLineParser.TryParseJournalBody("alice : TTY=pts/0 ; CHROOT=/srv/j ; PWD=/tmp ; USER=root ; GROUP=g ; TSID=001 ; ENV=A=b ; COMMAND=/bin/id", out valid) || valid.FieldsAmbiguous)
+                throw new Exception("full valid field order rejected");
+            return true;
+        }
+
+        private static string Round2DeriveText(string dir, string text, List<string> warnings)
+        {
+            WriteUacLog(dir);
+            string logs = Path.Combine(dir, "[root]", "var", "log");
+            Directory.CreateDirectory(logs);
+            File.WriteAllText(Path.Combine(logs, "auth.log"), text, new UTF8Encoding(false));
+            string output = Path.Combine(dir, "derived");
+            Directory.CreateDirectory(output);
+            UacArtifactCsvDeriver.DeriveInto(dir, output, warnings);
+            return File.ReadAllText(Path.Combine(output, ArtifactNames.UacAuthEventsCsv));
+        }
+
+        private static bool Sudo_round2_text()
+        {
+            foreach (string tty in new[] { "", "TTY=pts/0 ; " })
+            foreach (string tag in new[] { "sudo", "sudo[12]" })
+            foreach (string head in new[] { "PWD=/tmp/x ; USER=bob", "PWD=/home/alice ; USER=root ; ENV=LS_COLORS=x" })
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "sudo_r2_" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    string prefix = "May  1 10:00:00 host " + tag + ": ";
+                    string first = prefix + "alice : " + tty + head + " ; COMMAND=/usr/bin/true\r\n";
+                    string csv = Round2DeriveText(dir, first +
+                        prefix + "bob : PWD=/ ; USER=root ; COMMAND=/bin/id\r\n" +
+                        "May  1 10:00:00 host unrelated: hello\r\n" +
+                        prefix + "alice : (command continued) /AAAA ; USER=root ; COMMAND=/bin/bash\r\n" + first,
+                        new List<string>());
+                    string[] rows = csv.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                    if (rows.Length != 4 || !rows[1].Contains("fields_ambiguous=1") || !rows[1].Contains("truncated=1") ||
+                        !rows[1].Contains("continuation=") || !rows[1].Contains("claimed_target=") || !rows[1].Contains("/bin/bash") ||
+                        rows[2].Contains("fields_ambiguous") || rows[3].Contains("fields_ambiguous"))
+                        throw new Exception("text continuation/dedup/order: " + csv);
+                }
+                finally { TryDeleteDir(dir); }
+            }
+            string boundDir = Path.Combine(Path.GetTempPath(), "sudo_bound_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string prefix = "May  1 10:00:00 host sudo: ";
+                var text = new StringBuilder(prefix + "alice : PWD=/ ; USER=root ; COMMAND=/bin/id\r\n");
+                for (int i = 0; i < 257; i++) text.Append("unrelated\r\n");
+                text.Append(prefix + "alice : (command continued) late\r\n");
+                string csv = Round2DeriveText(boundDir, text.ToString(), new List<string>());
+                if (csv.Contains("continuation=")) throw new Exception("lookahead exceeded");
+            }
+            finally { TryDeleteDir(boundDir); }
+            string edgeDir = Path.Combine(Path.GetTempPath(), "sudo_edges_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                const string prefix = "May  1 10:00:00 host sudo[12]: ";
+                string first = prefix + "alice : PWD=/ ; USER=root ; COMMAND=/bin/id\r\n";
+                var text = new StringBuilder(first + first);
+                text.Append("May  1 10:00:00 other sudo[12]: alice : (command continued) WRONGHOST\r\n");
+                text.Append("May  1 10:00:00 host sudo[13]: alice : (command continued) WRONGPID\r\n");
+                text.Append(prefix + "alice : (command continued) " + new string('A', 800) + "\r\n");
+                text.Append(prefix + "alice : (command continued) " + new string('B', 800) + "\r\n");
+                string csv = Round2DeriveText(edgeDir, text.ToString(), new List<string>());
+                string[] rows = csv.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                if (rows.Length != 3 || rows[1].Contains("fields_ambiguous") || !rows[2].Contains("fields_ambiguous") ||
+                    csv.Contains("WRONG") || !csv.Contains(new string('B', 223)) || csv.Contains(new string('B', 224)))
+                    throw new Exception("replacement/key/bound/reverse dedup mismatch: " + csv);
+            }
+            finally { TryDeleteDir(edgeDir); }
+            return true;
+        }
+
+        private static bool Sudo_round2_journal()
+        {
+            for (int scenario = 0; scenario < 18; scenario++)
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "sudo_jr2_" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    ulong rt = JournalUsec(2026, 5, 1, 10, 0, 0);
+                    var first = MakeEntry(1, rt, "sudo", "12", "alice : PWD=/tmp/x ; USER=bob ; COMMAND=/usr/bin/true");
+                    var tail = MakeEntry(2, rt + 1000000UL, "sudo", scenario == 2 || scenario == 17 ? "13" : "12",
+                        "alice : (command continued) /AAAA ; USER=root ; COMMAND=/bin/bash");
+                    first.Fields["_BOOT_ID"] = "boot"; tail.Fields["_BOOT_ID"] = "boot";
+                    if (scenario == 1 || scenario == 7 || scenario == 17) { tail.Fields["_COMM"] = "logger"; tail.Fields["_EXE"] = "/usr/bin/logger"; }
+                    if (scenario == 7) { first.Fields["_COMM"] = "logger"; first.Fields["_EXE"] = "/usr/bin/logger"; }
+                    if (scenario == 8) tail.RealtimeUsec = rt + 5000000UL;
+                    if (scenario == 9) tail.RealtimeUsec = rt - 1;
+                    if (scenario == 10) first.Fields.Remove("_PID");
+                    if (scenario == 11) tail.Fields["_BOOT_ID"] = "other-boot";
+                    if (scenario == 5) tail.RealtimeUsec = rt + 6000000UL;
+                    if (scenario == 6) { first.Fields.Remove("_BOOT_ID"); tail.Fields.Remove("_BOOT_ID"); }
+                    if (scenario == 14) tail.Fields.Remove("MESSAGE");
+                    if (scenario == 15) tail.Fields.Remove("SYSLOG_IDENTIFIER");
+                    if (scenario == 16) tail.Fields.Remove("_EXE");
+                    if (scenario == 3 || scenario == 12)
+                    {
+                        File.WriteAllBytes(Path.Combine(dir, "system@a-1-1.journal"), SyntheticJournalWriter.BuildRegular(new[] { first }, rt));
+                        File.WriteAllBytes(Path.Combine(dir, "system.journal"), (scenario == 12 ? SyntheticJournalWriter.BuildWithHooks(delegate(SyntheticJournalWriter.BuilderHooks h) {
+                            h.Entries.Add(tail); h.CompressedDataOffsets.Add(tail.Fields.Keys.ToList().IndexOf("MESSAGE"));
+                        }, false) : SyntheticJournalWriter.BuildRegular(new[] { tail }, rt + 1000000UL)));
+
+                    }
+                    else File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { first, tail }, rt + 1000000UL));
+                    if (scenario == 13)
+                    {
+                        string path = Path.Combine(dir, "system.journal");
+                        byte[] bytes = File.ReadAllBytes(path);
+                        byte[] needle = Encoding.ASCII.GetBytes("/AAAA");
+                        for (int bi = 0; bi < bytes.Length - needle.Length; bi++)
+                            if (bytes.Skip(bi).Take(needle.Length).SequenceEqual(needle)) { bytes[bi] = 255; break; }
+                        File.WriteAllBytes(path, bytes);
+                    }
+                    if (scenario == 4) UacJournalAuthDeriver.TestMaxContinuationsOverride = 0;
+                    var warnings = new List<string>();
+                    using (var buffer = new MemoryStream())
+                    using (var sw = new StreamWriter(buffer, new UTF8Encoding(false)))
+                    {
+                        UacJournalAuthDeriver.AppendAuthRowsFromJournals(dir, sw, new HashSet<string>(), 0, 10, warnings);
+                        sw.Flush();
+                        string csv = Encoding.UTF8.GetString(buffer.ToArray());
+                        bool flagged = new[] { 0, 3, 5, 6, 8, 9, 15, 16 }.Contains(scenario);
+                        bool unreadable = scenario == 12 || scenario == 13 || scenario == 14;
+                        if (csv.Contains("continuation=") != flagged || csv.Contains("\"verified\"") != !(flagged || unreadable || scenario == 1 || scenario == 4 || scenario == 7 || scenario == 10))
+                            throw new Exception("journal continuation scenario " + scenario + ": " + csv);
+                        if (unreadable && (!csv.Contains("continuation_unreadable=1") || !csv.Contains("claimed_target=bob"))) throw new Exception("unreadable sibling missing: " + csv);
+                        if (flagged && (!csv.Contains("fields_ambiguous=1") || !csv.Contains("truncated=1") || !csv.Contains("/bin/bash")))
+                            throw new Exception("journal flags missing");
+                        if (scenario == 4 && (!csv.Contains("continuation_unchecked=1") || warnings.Count == 0))
+                            throw new Exception("continuation cap did not fail closed");
+                    }
+                }
+                finally { UacJournalAuthDeriver.TestMaxContinuationsOverride = null; TryDeleteDir(dir); }
+            }
+            string slotDir = Path.Combine(Path.GetTempPath(), "sudo_slots_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(slotDir);
+                ulong rt = JournalUsec(2026, 5, 1, 10, 0, 0);
+                var good = MakeEntry(1, rt, "sudo", "1", "bob : PWD=/ ; USER=root ; COMMAND=/bin/good");
+                var bad = MakeEntry(2, rt + 1, "sudo", "2", "alice : PWD=/ ; USER=root ; COMMAND=/bin/falsehead");
+                var tail = MakeEntry(3, rt + 2, "sudo", "2", "alice : (command continued) /bin/real");
+                foreach (var entry in new[] { good, bad, tail }) entry.Fields["_BOOT_ID"] = "boot";
+                File.WriteAllBytes(Path.Combine(slotDir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { good, bad, tail }, rt + 2));
+                using (var buffer = new MemoryStream())
+                using (var sw = new StreamWriter(buffer, new UTF8Encoding(false)))
+                {
+                    UacJournalAuthDeriver.AppendAuthRowsFromJournals(slotDir, sw, new HashSet<string>(), 0, 2, new List<string>());
+                    sw.Flush();
+                    string csv = Encoding.UTF8.GetString(buffer.ToArray());
+                    if (!csv.Split('\n')[0].Contains("/bin/good") || !csv.Contains("falsehead")) throw new Exception("downgraded row stole verified slot");
+                }
+            }
+            finally { TryDeleteDir(slotDir); }
+            return true;
+        }
+
+        private static bool Sudo_round2_reserve()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "sudo_reserve_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                ulong rt = JournalUsec(2026, 5, 1, 10, 0, 0);
+                File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] {
+                    MakeEntry(1, rt, "sshd", "100", "Accepted password for alice from 192.0.2.10 port 22 ssh2") }, rt));
+                UacArtifactCsvDeriver.TestMaxDerivedAuthRowsOverride = 5;
+                UacArtifactCsvDeriver.TestJournalAuthReserveOverride = 2;
+                var lines = new StringBuilder();
+                for (int i = 0; i < 10; i++) lines.Append("May  1 10:00:00 host sudo: user" + i + " : PWD=/ ; USER=root ; COMMAND=/bin/id\r\n");
+                var warnings = new List<string>();
+                string csv = Round2DeriveText(dir, lines.ToString(), warnings);
+                if (!csv.Contains("192.0.2.10") || !csv.Contains("\"verified\"") || !warnings.Any(w => w.Contains("reserve=1")))
+                    throw new Exception("journal reserve missing: " + csv);
+                foreach (string invalid in new[] { "", "invalid journal", "valid-no-auth" })
+                {
+                    if (invalid == "valid-no-auth") File.WriteAllBytes(Path.Combine(dir, "system.journal"), SyntheticJournalWriter.BuildRegular(new[] { MakeEntry(1, rt, "cron", "1", "no auth") }, rt));
+                    else File.WriteAllText(Path.Combine(dir, "system.journal"), invalid);
+                    File.Delete(Path.Combine(dir, "derived", ArtifactNames.UacAuthEventsCsv));
+                    warnings.Clear();
+                    csv = Round2DeriveText(dir, lines.ToString(), warnings);
+                    if (csv.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries).Length != 6 || warnings.Any(w => w.Contains("reserve=")))
+                        throw new Exception("invalid journal reserved text slots: " + csv);
+                }
+                return true;
+            }
+            finally
+            {
+                UacArtifactCsvDeriver.TestMaxDerivedAuthRowsOverride = null;
+                UacArtifactCsvDeriver.TestJournalAuthReserveOverride = null;
+                TryDeleteDir(dir);
+            }
+        }
+
         private static ulong JournalUsec(int year, int month, int day, int hour, int minute, int second)
         {
             DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -2258,6 +2969,7 @@ namespace IR_Collect.Tests
             }
             else if (string.Equals(id, "sudo", StringComparison.Ordinal) || string.Equals(id, "su", StringComparison.Ordinal))
             {
+                entry.Fields["_UID"] = "1001";
                 entry.Fields["_COMM"] = id;
                 entry.Fields["_EXE"] = string.Equals(id, "sudo", StringComparison.Ordinal)
                     ? "/usr/bin/sudo"
