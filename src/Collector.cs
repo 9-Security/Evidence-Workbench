@@ -1559,21 +1559,6 @@ namespace IR_Collect
                 try { if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path); } catch { }
             }
             
-            public static void RunWmicToFile(string wmicArgs, string outputFile)
-            {
-                 // Filter empty lines for WMIC
-                 string output = Run("wmic", wmicArgs);
-                 // Simple cleaning: Remove empty lines
-                 var sb = new System.Text.StringBuilder();
-                 using (StringReader sr = new StringReader(output)) {
-                    string line;
-                    while((line = sr.ReadLine()) != null) {
-                        if (!string.IsNullOrWhiteSpace(line)) sb.AppendLine(line.Trim());
-                    }
-                 }
-                 File.WriteAllText(outputFile, sb.ToString(), new System.Text.UTF8Encoding(false));
-            }
-
             public static void RunCommand(string fileName, string args)
             {
                 Run(fileName, args);

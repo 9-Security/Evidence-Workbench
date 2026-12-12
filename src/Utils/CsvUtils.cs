@@ -11,7 +11,30 @@ namespace IR_Collect.Utils
         public static string EscapeField(string field)
         {
             if (string.IsNullOrEmpty(field)) return "";
-            return "\"" + field.Replace("\"", "\"\"") + "\"";
+            return "\"" + EncodeLineBreaks(field).Replace("\"", "\"\"") + "\"";
+        }
+
+        /// <summary>
+        /// Every reader of these files works line by line. A line break inside a field would let text from the
+        /// evidence start a row of its own, so it is written as \n or \r.
+        /// </summary>
+        public static string EncodeLineBreaks(string field)
+        {
+            return field.Replace("\r", "\\r").Replace("\n", "\\n");
+        }
+
+        /// <summary>Encodes the line breaks inside the quoted fields of CSV text that another program wrote.</summary>
+        public static string EncodeQuotedLineBreaks(string csv)
+        {
+            var result = new StringBuilder();
+            bool quoted = false;
+            foreach (char c in csv ?? "")
+            {
+                if (c == '"') quoted = !quoted;
+                if (quoted && (c == '\r' || c == '\n')) result.Append(c == '\r' ? "\\r" : "\\n");
+                else result.Append(c);
+            }
+            return result.ToString();
         }
 
         /// <summary>

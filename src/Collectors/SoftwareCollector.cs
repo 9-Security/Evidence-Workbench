@@ -99,7 +99,8 @@ namespace IR_Collect.Collectors
         private static string CsvEscape(string field)
         {
             if (string.IsNullOrEmpty(field)) return "";
-            if (field.Contains(",") || field.Contains("\"") || field.Contains("\n") || field.Contains("\r"))
+            field = IR_Collect.Utils.CsvUtils.EncodeLineBreaks(field);
+            if (field.Contains(",") || field.Contains("\""))
                 return "\"" + field.Replace("\"", "\"\"") + "\"";
             return field;
         }

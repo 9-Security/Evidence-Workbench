@@ -113,7 +113,7 @@
 - **收集器**: `src\Collectors\PersistenceCollector.cs`
 - **產出檔案**:
     - `autoruns_registry.csv`: 掃描 `HKEY_LOCAL_MACHINE` / `HKEY_CURRENT_USER` 的 `Run`, `RunOnce` 以及 `Winlogon` 機碼。
-    - `services.csv`: 透過 WMIC 匯出服務清單 (Name, DisplayName, PathName, State, StartMode)。
+    - `services.csv`: 透過 WMI（`Win32_Service`）匯出服務清單 (Name, DisplayName, PathName, State, StartMode)。
     - `scheduled_tasks.xml`: 透過 `schtasks /query /xml` 匯出排程任務 (URI, Actions, Triggers, Principal)。
 
 #### C. 登錄與 ShellBags (Registry Hives & ShellBags)
@@ -238,7 +238,7 @@
 | **amcache_files.csv** | CSV | `RegistryKey`, `Path`, `FileName`, `Hash`, `ProductName`, `Publisher`, `ProgramId`, `FirstObservedTime`, `ExecutedTime`, `ParserNote` | Offline Amcache hive parser (`reg load/query`) |
 | **srum_network_usage.csv** | CSV | `Timestamp`, `AppId`, `Path`, `User`, `RemoteIP`, `Interface`, `BytesSent`, `BytesReceived`, `ParserNote` | SRUM exporter（核心 network usage table + IdMap） |
 | **srum_app_usage.csv** | CSV | `Timestamp`, `AppId`, `Path`, `User`, `ForegroundCycleTime`, `BackgroundCycleTime`, `ParserNote` | SRUM exporter（核心 app usage table + IdMap） |
-| **services.csv** | CSV | `Node`, `DisplayName`, `Name`, `PathName`, `StartMode`, `State` | `wmic service get ...` |
+| **services.csv** | CSV | `Node`, `DisplayName`, `Name`, `PathName`, `StartMode`, `State` | WMI `Win32_Service` |
 | **installed_software.csv** | CSV | `DisplayName`, `DisplayVersion`, `Publisher`, `InstallDate`, `UninstallString`, `SourceKey` | Registry Uninstall Keys |
 | **scheduled_tasks.xml** | XML | `URI` (Path), `Actions`, `Triggers`, `Principal` (RunAs), `Settings` (Enabled) | `schtasks /query /xml` |
 | **EventLogs/*.evtx** | EVTX (Binary) | 完整匯出時產出 | `wevtutil epl` |

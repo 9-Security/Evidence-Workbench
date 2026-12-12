@@ -135,7 +135,7 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
         private static void AddPart(List<string> parts, string name, string value)
         {
             if (!string.IsNullOrWhiteSpace(value))
-                parts.Add(name + "=" + value.Trim());
+                parts.Add(name + "=" + value.Trim().Replace("%", "%25").Replace(";", "%3B"));
         }
 
         private static void AddEntity(Fact fact, string type, string value)

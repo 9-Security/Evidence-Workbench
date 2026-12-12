@@ -26,6 +26,8 @@ namespace IR_Collect.Tests
         {
             var sb = new StringBuilder();
             int failed = 0;
+            failed += RunOne("Audit_split_arguments_are_joined", Audit_split_arguments_are_joined, sb) ? 0 : 1;
+            failed += RunOne("Csv_line_breaks_do_not_start_rows", Csv_line_breaks_do_not_start_rows, sb) ? 0 : 1;
             failed += RunOne("UnixR8_passwd_keys2_and_index", UnixR8_passwd_keys2_and_index, sb) ? 0 : 1;
             failed += RunOne("UnixR8_interpreter_stdin_modes", UnixR8_interpreter_stdin_modes, sb) ? 0 : 1;
             failed += RunOne("UnixR8_assignment_nested_substitution", UnixR8_assignment_nested_substitution, sb) ? 0 : 1;
@@ -4495,6 +4497,98 @@ namespace IR_Collect.Tests
                 return true;
             }
             finally { TryDeleteDir(work); }
+        }
+
+        private static bool Csv_line_breaks_do_not_start_rows()
+        {
+            if (CsvUtils.EscapeField("a\r\nb,\"c\"\n") != "\"a\\r\\nb,\"\"c\"\"\\n\"") return false;
+            if (CsvUtils.EncodeQuotedLineBreaks("a,b\r\n\"x\r\ny \"\"q\"\"\n\",\"z\"\r\n") != "a,b\r\n\"x\\r\\ny \"\"q\"\"\\n\",\"z\"\r\n") return false;
+            string work = Path.Combine(Path.GetTempPath(), "csvbreak" + Guid.NewGuid().ToString("N"));
+            CaseData loaded = null;
+            try
+            {
+                string audit = Path.Combine(work, "in", "[root]", "var", "log", "audit");
+                Directory.CreateDirectory(audit);
+                File.WriteAllText(Path.Combine(work, "in", "uac.log"), "UAC");
+                // Any user can run echo with an argument that contains a whole row.
+                string forged = "x\n2026-01-02T03:04:05Z,9:9,EXECVE,ProcessExecutionObserved,success,59,/usr/bin/tee,tee /etc/ld.so.preload,/,,0,0,0,7,1,1,pts0\ny";
+                Func<string, string> hex = s => BitConverter.ToString(Encoding.UTF8.GetBytes(s)).Replace("-", "");
+                File.WriteAllText(Path.Combine(audit, "audit.log"),
+                    "type=SYSCALL msg=audit(1767323045.100:5): syscall=59 success=yes ppid=1 pid=2 uid=1000 euid=1000 tty=pts0 ses=7 comm=\"echo\" exe=\"/usr/bin/echo\"\n" +
+                    "type=EXECVE msg=audit(1767323045.100:5): argc=2 a0=\"echo\" a1=" + hex(forged) + "\n" +
+                    "type=SYSCALL msg=audit(1767323046.100:6): syscall=59 success=yes ppid=1 pid=3 uid=1000 euid=1000 tty=pts0 ses=7 comm=\"sh\" exe=\"/usr/bin/dash\"\n" +
+                    "type=PROCTITLE msg=audit(1767323046.100:6): proctitle=" + hex("sh\0-c\0cat /etc/shadow\necho \\n") + "\n" +
+                    "type=SYSCALL msg=audit(1767323047.100:7): syscall=59 success=yes ppid=1 pid=4 uid=1000 euid=1000 tty=pts0 ses=7 comm=\"tee\" exe=\"/usr/bin/tee\"\n" +
+                    "type=PROCTITLE msg=audit(1767323047.100:7): proctitle=" + hex("tee /etc/ld.so.preload") + "\n");
+                loaded = CaseManager.LoadCaseFromFolder(Path.Combine(work, "in"));
+                var rows = CorrelationCsvHelper.ReadCsv(Path.Combine(loaded.AnalysisPath, ArtifactNames.UacAuditEventsCsv));
+                if (rows.Count != 3 || rows.Any(r => r["RealUserId"] != "1000")) throw new InvalidOperationException("rows " + rows.Count);
+                if (!rows[0]["CommandLine"].StartsWith("echo \"x\\n2026", StringComparison.Ordinal)) throw new InvalidOperationException(rows[0]["CommandLine"]);
+                if (rows[1]["CommandLine"] != "sh -c \"cat /etc/shadow\\necho \\\\n\"") throw new InvalidOperationException(rows[1]["CommandLine"]);
+                // One argument that contains a space is not a program with an operand.
+                if (rows[2]["CommandLine"] != "\"tee /etc/ld.so.preload\"") throw new InvalidOperationException(rows[2]["CommandLine"]);
+                return true;
+            }
+            finally
+            {
+                if (loaded != null) CaseManager.RemoveCase(loaded);
+                TryDeleteDir(work);
+            }
+        }
+
+        private static bool Audit_split_arguments_are_joined()
+        {
+            string work = Path.Combine(Path.GetTempPath(), "auditsplit" + Guid.NewGuid().ToString("N"));
+            CaseData loaded = null;
+            try
+            {
+                string audit = Path.Combine(work, "in", "[root]", "var", "log", "audit");
+                Directory.CreateDirectory(audit);
+                File.WriteAllText(Path.Combine(work, "in", "uac.log"), "UAC");
+                string script = "cat /etc/shadow \u4e2d" + new string(' ', 4000) + "; id";
+                string hex = BitConverter.ToString(Encoding.UTF8.GetBytes(script)).Replace("-", "");
+                string cwd = BitConverter.ToString(Encoding.UTF8.GetBytes("/tmp/x; source=forged; 5%")).Replace("-", "");
+                const string call = "syscall=59 success=yes ppid=1 pid=2 uid=0 euid=0 tty=pts0 ses=7 comm=\"bash\" exe=\"/usr/bin/bash\"\n";
+                File.WriteAllText(Path.Combine(audit, "audit.log"),
+                    "type=SYSCALL msg=audit(1767323045.100:5): " + call +
+                    // The first part ends inside the three bytes of one character.
+                    "type=EXECVE msg=audit(1767323045.100:5): argc=3 a0=\"bash\" a1=\"-c\" a2_len=" + hex.Length + " a2[0]=" + hex.Substring(0, 34) + "\n" +
+                    "type=EXECVE msg=audit(1767323045.100:5): a2[1]=" + hex.Substring(34) + "\n" +
+                    "type=CWD msg=audit(1767323045.100:5): cwd=" + cwd + "\n" +
+                    "type=SYSCALL msg=audit(1767323046.100:6): " + call +
+                    "type=EXECVE msg=audit(1767323046.100:6): argc=4 a0=\"bash\" a1=\"-c\" a2[0]=\"" + new string('a', 7000) + "\" a2[1]=\"b\"\n" +
+                    "type=SYSCALL msg=audit(1767323047.100:7): " + call +
+                    "type=EXECVE msg=audit(1767323047.100:7): argc=4 a0=\"chmod\" a1=\"4755\" a2[0]=\"4141\" a2[1]=\"4141\" a3=2F746D702F6120622E7368\n" +
+                    "type=EXECVE msg=audit(1767323047.100:7): a0=\"chmod\" a\u0661=\"x\" a\u0661[\u0660]=\"x\"\n" +
+                    "type=EXECVE msg=audit(1767323047.100:7): a2[1]=\"4141\"\n" +
+                    // Quoted and encoded parts, text added by auditd, a missing argument, and two hosts with equal event numbers.
+                    "type=EXECVE msg=audit(1767323048.100:8): argc=2 a0=\"echo\" a1[0]=\"abc\" a1[1]=20646566\u001da1=\"evil\"\n" +
+                    "type=EXECVE msg=audit(1767323049.100:9): argc=2 a0=\"sh\" a2=\"-c\"\n" +
+                    "node=hostA type=EXECVE msg=audit(1767323050.100:10): argc=1 a0=\"echo\"\n" +
+                    "node=hostB type=EXECVE msg=audit(1767323050.100:10): argc=1 a0=\"id\"\n" +
+                    "type=SYSCALL msg=audit(1767323050.200:10): uid=1000 cwd=\"/tmp/\\\" exe=\"/usr/bin/id\"\n" +
+                    "type=EXECVE msg=audit(1767323051.100:11): argc=2 a0=\"" + new string('\\', 5001) + "\" a1=\"" + new string('\\', 5001) + "\n" +
+                    "type=EXECVE msg=audit(1767323052.100:12): argc=1 " + new string('A', 1000000) + "\n");
+                var watch = Stopwatch.StartNew();
+                loaded = CaseManager.LoadCaseFromFolder(Path.Combine(work, "in"));
+                var rows = CorrelationCsvHelper.ReadCsv(Path.Combine(loaded.AnalysisPath, ArtifactNames.UacAuditEventsCsv));
+                if (watch.Elapsed.TotalSeconds > 30) throw new InvalidOperationException("slow");
+                var commands = rows.Select(r => r["CommandLine"]).ToList();
+                if (commands.Count != 10 || rows[7]["WorkingDirectory"] != "/tmp/\\" || rows[7]["Executable"] != "/usr/bin/id" || commands[3] != "echo \"abc def\"" || commands[4] != "sh -c" || commands[5] != "echo" || commands[6] != "id") throw new InvalidOperationException(string.Join("|", commands.Skip(3).Take(4).ToArray()));
+                if (rows[3]["Details"].Contains("incomplete") || !rows[4]["Details"].Contains("incomplete") || !rows[9]["Details"].Contains("incomplete")) throw new InvalidOperationException("argument numbers");
+                if (rows[2]["CommandLine"] != "chmod 4755 41414141 \"/tmp/a b.sh\"") throw new InvalidOperationException("quoted " + rows[2]["CommandLine"]);
+                if (rows[0]["CommandLine"] != "bash -c \"" + script + "\"") throw new InvalidOperationException("joined");
+                if (rows[0]["Details"].Contains("arguments_incomplete")) throw new InvalidOperationException("complete");
+                if (rows[1]["CommandLine"] != "bash -c " + new string('a', 7000) + "b" || !rows[1]["Details"].Contains("; arguments_incomplete=1")) throw new InvalidOperationException("incomplete");
+                string details = UacAuditEventNormalizer.ToFacts(Path.Combine(loaded.AnalysisPath, ArtifactNames.UacAuditEventsCsv))[0].Details;
+                if (!details.Contains("; cwd=/tmp/x%3B source=forged%3B 5%25; ")) throw new InvalidOperationException(details);
+                return true;
+            }
+            finally
+            {
+                if (loaded != null) CaseManager.RemoveCase(loaded);
+                TryDeleteDir(work);
+            }
         }
 
         private static bool ArchiveIntake_rejects_tar_path_traversal()
