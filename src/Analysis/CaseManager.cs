@@ -140,10 +140,27 @@ namespace IR_Collect.Analysis
             return 100000;
         }
 
-        // Not a wrapper folder: it holds relocated files, and the entry index is next to it.
-        private static bool IsLongPathFolder(string path)
+        // Enters a single wrapper folder such as folder\IR_Output_X, because persistence and process links are
+        // read only from a collection at the top. Relocated files next to it belong to the same collection.
+        private static string FindEvidenceRoot(string root, bool ownCopy, List<string> warnings)
         {
-            return string.Equals(Path.GetFileName(path), ArchiveIntake.LongPathFolder, StringComparison.Ordinal);
+            string index = Path.Combine(root, ArtifactNames.UacArchiveEntriesCsv);
+            bool hasRelocated = Directory.Exists(Path.Combine(root, ArchiveIntake.LongPathFolder));
+            string[] folders = Directory.GetDirectories(root)
+                .Where(d => !string.Equals(Path.GetFileName(d), ArchiveIntake.LongPathFolder, StringComparison.Ordinal)).ToArray();
+            bool otherFiles = Directory.GetFiles(root).Any(f => !ownCopy || !string.Equals(f, index, StringComparison.OrdinalIgnoreCase));
+            bool isWrapped = folders.Length == 1 && !otherFiles && Path.GetFileName(folders[0]) != "[root]";
+            if (isWrapped && (!hasRelocated || (ownCopy && ArchiveIntake.TryMoveIntoWrapper(root, folders[0])))) return folders[0];
+
+            if (!Directory.Exists(Path.Combine(root, "[root]")))
+            {
+                string[] collections = folders.Where(d => isWrapped || Directory.Exists(Path.Combine(d, "[root]"))).Select(Path.GetFileName).Take(5).ToArray();
+                if (collections.Length > 0)
+                    warnings.Add("The collection is not at the top of the evidence, so sources that are read only from there are missing, " +
+                        "such as persistence, process links and Prefetch. Unpack it if needed and open this folder instead: " +
+                        string.Join(", ", collections) + ".");
+            }
+            return root;
         }
 
         public static CaseData LoadCaseFromPath(string path)
@@ -177,9 +194,10 @@ namespace IR_Collect.Analysis
              
              if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, true);
 
+             ArchiveExtractionResult extraction;
              try
              {
-                 ArchiveIntake.ExtractSafely(zipPath, cacheDir);
+                 extraction = ArchiveIntake.ExtractSafely(zipPath, cacheDir);
              }
              catch (Exception ex)
              {
@@ -195,20 +213,12 @@ namespace IR_Collect.Analysis
              newCase.SourceFormat = sourceFormat;
              newCase.SourceEvidenceSha256 = sourceArchiveSha256;
              newCase.CachePath = cacheDir;
+             if (extraction.NameConflicts > 0)
+                 newCase.LoadWarnings.Add("Archive: " + extraction.NameConflicts + " name conflict(s): names that differ only by case, or repeated names. " +
+                     "Files were stored under another path, or folders were merged, so analysis that depends on the path may miss them. " +
+                     ArtifactNames.UacArchiveEntriesCsv + " maps every path. First original paths: " + string.Join(", ", extraction.NameConflictSamples) + ".");
              
-             // Detect nested single directory
-             string[] subDirs = Directory.GetDirectories(cacheDir);
-             string[] rootFiles = Directory.GetFiles(cacheDir)
-                 .Where(x => !string.Equals(Path.GetFileName(x), ArtifactNames.UacArchiveEntriesCsv, StringComparison.OrdinalIgnoreCase))
-                 .ToArray();
-             if (rootFiles.Length == 0 && subDirs.Length == 1 && !IsLongPathFolder(subDirs[0]))
-             {
-                 newCase.ExtractPath = subDirs[0];
-             }
-             else
-             {
-                 newCase.ExtractPath = cacheDir;
-             }
+             newCase.ExtractPath = FindEvidenceRoot(cacheDir, true, newCase.LoadWarnings);
              newCase.EvidencePath = newCase.ExtractPath;
 
              // Hash the extracted evidence before analysis-layer derivation. The source archive hash
@@ -506,10 +516,7 @@ namespace IR_Collect.Analysis
             newCase.SourceZip = null;
             newCase.SourceFormat = "folder";
 
-            // Detect a single nested directory (e.g. folder\IR_Output_X\...).
-            string[] subDirs = Directory.GetDirectories(root);
-            string[] rootFiles = Directory.GetFiles(root);
-            newCase.ExtractPath = (rootFiles.Length == 0 && subDirs.Length == 1 && !IsLongPathFolder(subDirs[0])) ? subDirs[0] : root;
+            newCase.ExtractPath = FindEvidenceRoot(root, false, newCase.LoadWarnings);
             newCase.EvidencePath = newCase.ExtractPath;
 
             // Phase 5.2: hash the input files AS RECEIVED (before we derive any CSVs) so an analysis
