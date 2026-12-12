@@ -10,7 +10,6 @@ namespace IR_Collect.Analysis
 {
     public static class UacJournalEventDeriver
     {
-        private const int MaxJournalFiles = 64;
         private const int MaxJournalEventRows = 100000;
 #if INCLUDE_TESTS
         internal static int? TestMaxJournalEventRowsOverride;
@@ -239,49 +238,8 @@ namespace IR_Collect.Analysis
 
         private static List<JournalFileCandidate> ListJournalFiles(string sourceRoot, List<string> warnings)
         {
-            var catalog = new List<JournalFileCatalog.JournalFileInfo>();
-            try
-            {
-                foreach (string path in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
-                {
-                    if (!UacJournalDeriver.IsJournalFilePath(path))
-                        continue;
-                    catalog.Add(new JournalFileCatalog.JournalFileInfo
-                    {
-                        FullPath = path,
-                        SourcePath = UacJournalDeriver.ToRelativeSourcePath(sourceRoot, path)
-                    });
-                }
-            }
-            catch { }
-
-            JournalFileCatalog.SortNewestFirst(catalog);
-
-            var files = new List<JournalFileCandidate>();
-            for (int i = 0; i < catalog.Count; i++)
-            {
-                files.Add(new JournalFileCandidate
-                {
-                    FullPath = catalog[i].FullPath,
-                    SourcePath = catalog[i].SourcePath
-                });
-            }
-
-            if (files.Count > MaxJournalFiles)
-            {
-                int extra = files.Count - MaxJournalFiles;
-                var skipped = files.Skip(MaxJournalFiles).Take(5).Select(x => x.SourcePath).ToArray();
-                Warn(warnings, "journal file budget keeps newest " + MaxJournalFiles.ToString(CultureInfo.InvariantCulture) +
-                    " file(s); " + extra.ToString(CultureInfo.InvariantCulture) + " not read" +
-                    (skipped.Length > 0 ? ": " + string.Join(", ", skipped) : "") + ".");
-                for (int si = MaxJournalFiles; si < files.Count; si++)
-                {
-                    if (JournalWorkBudget.Current != null)
-                        JournalWorkBudget.Current.MarkFileSkipped(files[si].SourcePath);
-                }
-                files = files.Take(MaxJournalFiles).ToList();
-            }
-            return files;
+            return JournalFileCatalog.ListSelected(sourceRoot, warnings, false)
+                .ConvertAll(file => new JournalFileCandidate { FullPath = file.FullPath, SourcePath = file.SourcePath });
         }
 
         private static void Warn(List<string> warnings, string message)
