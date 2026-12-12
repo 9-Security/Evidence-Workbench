@@ -1,8 +1,8 @@
 # 9SEC Evidence Workbench 開發規格手冊 (Development Specification)
 
 **專案名稱**: 9SEC Evidence Workbench
-**版本**: v0.27.0
-**最後更新時間**: 2026-12-11
+**版本**: v0.28.0
+**最後更新時間**: 2026-12-13
 **開發者**: Antigravity (collaborating with User)
 
 ---
@@ -13,7 +13,7 @@
 ### 核心設計原則
 - **Portable**: 單一執行檔 (.exe)，無需安裝，依賴最少 (僅需 .NET Framework 4.5+)。
 - **Hybrid Mode**: 同時支援 CLI (自動化派送收集) 與 GUI (分析與檢視)。
-- **Forensic Soundness**: 使用原生 API 與標準工具 (schtasks, netstat, wmic) 收集，盡量減少對系統的改動。僅讀取／匯出登錄、事件日誌、MFT 與檔案，不刪改原始資料；惟輸出目錄若在受調查磁碟上會寫入新資料，建議將輸出寫至外接磁碟以降低對現場的影響。詳見 `docs/README.md`「DFIR 現場保護」。
+- **Forensic Soundness**: 使用原生 API 與標準工具 (schtasks, netstat, WMI) 收集，盡量減少對系統的改動。僅讀取／匯出登錄、事件日誌、MFT 與檔案，不刪改原始資料；惟輸出目錄若在受調查磁碟上會寫入新資料，建議將輸出寫至外接磁碟以降低對現場的影響。詳見 `docs/README.md`「DFIR 現場保護」。
 - **Encoding Safety**: 強制所有收集指令與檔案輸出使用 UTF-8 (No BOM)，確保跨語系分析時無亂碼。
 - **Settings 集中管理**: 所有可讓使用者調整的設定，一律規劃並實作於 **Settings** 對話框 (Advanced → Settings)，由 `ConfigManager` 讀寫並寫入 config.ini；不新增僅能透過手動編輯 config.ini 的選項。
 
@@ -23,6 +23,7 @@
 
 | 版本 | 日期 | 變更類型 | 變更內容摘要 |
 | :--- | :--- | :--- | :--- |
+| **v0.28.0** | 2026-12-13 | **Evidence integrity and Unix command rules** | CSV 欄位換行改記為 `\n`／`\r`，證據文字不能再偽造整列；audit 參數逐字讀取、拆開的長參數接回、不同 `node` 分開；sudo 欄位順序與續行信任；9 條新的 Unix 指令規則及 PRELOAD-001 指令比對；journal 公平選檔；封存檔檔名容錯。CSV 欄位不變。 |
 | **v0.27.0** | 2026-12-11 | **Linux/macOS (UAC) analysis** | 原生 systemd journal 解析（`uac_journal_events.csv`，journal auth 列標 `Origin=verified/unverified`）；`/proc` 行程連結與隱藏 PID（`uac_process_links.csv`、`uac_hidden_processes.csv`）；Linux/macOS Guided Hunt 規則（PROC、ROOTKIT、PERSIST-001/002/003、SHELL、SSHBRUTE、SSHKEY、ACCT 等）；binary wtmp/btmp/utmp。只新增輸出，無相容性變更。 |
 | **v0.26.4** | 2026-12-09 | **Name cleanup** | `args_governance_note` 文字與 JSON Schema `$id` 改用新名稱／新 repo（欄位與結構不變）；Agent 規則檔改名。C# namespace 與 DPAPI entropy 刻意保留。 |
 | **v0.26.3** | 2026-12-09 | **Operator log rename** | 操作 log 改為 `logs/9SEC_EvidW.log`（`BuildInfo.LogFileName`），GUI／主控台提示同步；舊 `ir_collect.log` 不再寫入、不自動刪除。 |

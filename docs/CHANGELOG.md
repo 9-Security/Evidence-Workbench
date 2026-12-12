@@ -7,24 +7,36 @@
 
 ## [Unreleased]
 
+## [0.28.0] — 2026-12-13
+
+> 本版主題：**證據可信度與 Unix 指令規則**。修正受調查主機上的使用者可偽造分析紀錄的問題（v0.27.0 與更早版本受影響），建議升級。CSV 欄位與 JSON schema 不變；既有案件請由原始收集資料重新分析。
+
+### Security / Hardening
+- **CSV 欄位換行可偽造整列紀錄**：所有 CSV 讀取皆為逐行，欄位內的換行（例如 audit `EXECVE` 參數或 journal 訊息）會使證據中的文字成為獨立的一列。寫入時換行改記為 `\n`／`\r`，Linux、macOS 與 Windows 收集與衍生的 CSV 均適用；BITS 工作清單（`ConvertTo-Csv`）同樣處理；`services.csv` 改以 WMI 直接查詢並加引號，不再依賴 `wmic`。以舊版產生的 CSV 不會改變，請由原始收集資料重新分析。
+- **sudo 欄位順序**：強制 TTY、CHROOT、PWD、USER、GROUP、TSID、ENV、COMMAND 的實際順序與唯一性；順序不符時標記歧義並清空目標使用者。
+- **sudo 續行信任**：journal 收集後依目錄、boot、PID、呼叫者 UID 分組及 Seqnum 排序，續行只影響最近的較早可信 sudo 非 PAM 邊界；audit 與所有 PAM 訊息不參與。相同 actor 的續行保留 `claimed_target`、有界 `continuation` 並清空目標；不可讀或不同 actor 記 `continuation_unreadable=1`；同鍵但非可信 sudo 程序（含缺 `_COMM`）的續行僅標 `continuation_unchecked=1`，保留目標且不加入文字。可信命令依讀入時是否 verified 各暫存最新 50,000 列，輕量紀錄每 UID 50,000 筆，全域為可信 sudo 200,000 筆、其他來源 50,000 筆；達限只影響被捨棄的命令，以及有紀錄遭捨棄之 UID 中較早的列並警告。讀完後評估 family 拒絕、截斷、無法排序及本檔超過 60 秒的覆蓋見證。保留 verified、可信程序降級、非可信列的優先順序；journal 去重不儲存訊息文字，首尾截取與文字續行上限均保護 surrogate pair 及百分比編碼。文字續行仍為單檔 256 行的盡力匹配。已知限制：使用者可在兩次 log 寫入間終止自己的 sudo，使偽造首段保持 verified；翻譯的 sudoers_locale、損壞欄位、未解碼壓縮 MESSAGE、journald rate limiting 可隱藏續行。verified 表示 journald 記錄到來自 sudo 程序的訊息，不表示目標與命令完整。
+- **Guided Hunt 證據文字**：Unix 規則的 `detail=` 現在也會替換控制字元、換行與雙向文字控制字元。
+- **journal 保留名額**：先選 journal 列，再以總上限 50,000 減去 min(10,000, 已選 journal 列數) 作為文字上限；CSV 仍先文字後 journal，沒有 auth 列的 journal 不佔用文字名額。避免 auth.log 偽造洪水排擠可信列；0.27.0 的偽造洪水保護僅涵蓋 journal 內部的列。
+
 ### Added
 - **Unix 指令類 Guided Hunt 規則**：依 audit 執行紀錄、shell history 與 sudo 紀錄中的程式與參數比對，不做全文搜尋。新增 `GH-UNIX-CRED-001`（讀取 `/etc/shadow`）、`GH-UNIX-RECON-001`（linpeas、pspy 等列舉工具）、`GH-UNIX-PRIVESC-001`（sudo 可開 shell 的程式後出現 root shell）、`GH-UNIX-SSHKEY-002`（寫入 `authorized_keys`）、`GH-UNIX-PERSIST-004`（systemd 以 shell 背景執行程式）、`GH-UNIX-EXEC-001`（以動態載入器執行程式）、`GH-UNIX-IMPACT-001`（刪除備份或快照）、`GH-UNIX-IMPACT-002`（停用記錄或安全服務）、`GH-UNIX-ACCT-004`（刪除帳號或群組）；`GH-UNIX-PRELOAD-001` 另比對寫入 `/etc/ld.so.preload` 的指令。條件、嚴重度與限制見 SPEC。
 
 ### Fixed
-- **Guided Hunt 證據文字**：Unix 規則的 `detail=` 現在也會替換控制字元、換行與雙向文字控制字元。
-- **sudo 等包裝指令的合併短選項**：`sudo -nu root …` 等寫法現在能找到實際執行的程式；大量變數指派的 history 不再拖慢分析。
-- **CSV 欄位換行可偽造整列紀錄**：所有 CSV 讀取皆為逐行，欄位內的換行（例如 audit `EXECVE` 參數或 journal 訊息）會使證據中的文字成為獨立的一列。寫入時換行改記為 `\n`／`\r`，Linux、macOS 與 Windows 收集與衍生的 CSV 均適用；BITS 工作清單（`ConvertTo-Csv`）同樣處理；`services.csv` 改以 WMI 直接查詢並加引號，不再依賴 `wmic`。以舊版產生的 CSV 不會改變，請由原始收集資料重新分析。
-- **audit `PROCTITLE` 參數邊界**：沒有 `EXECVE` 時，以 NUL 分隔的參數各自加引號，不再合併成無法分辨的空白。
 - **audit 長參數**：核心將長參數拆成 `a2[0]`、`a2[1]` 時會接回；有引號的參數不再當成十六進位解碼（`chmod 4755` 原本顯示為 `chmod GU`）；參數上限由 256 提高為 2,048，仍不完整時在 Details 標示 `arguments_incomplete=1`。Details 值中的 `;` 與 `%` 改以 `%3B`、`%25` 表示，工作目錄名稱無法再偽造其他欄位。
-- **audit 分組與惡意行**：中央 log 中不同 `node` 的相同事件編號不再併為一筆；過長或引號不成對的紀錄行不再使分析停滯。
+- **audit `PROCTITLE` 參數邊界**：沒有 `EXECVE` 時，以 NUL 分隔的參數各自加引號，不再合併成無法分辨的空白。
+- **audit 分組與惡意行**：中央 log 中不同 `node` 的相同事件編號不再併為一筆；過長或引號不成對的紀錄行不再使分析停滯。引號內的反斜線視為一般字元，名稱以反斜線結尾的資料夾不再遮蔽後面的執行檔欄位。
+- **sudo 等包裝指令的合併短選項**：`sudo -nu root …` 等寫法現在能找到實際執行的程式；大量變數指派的 history 不再拖慢分析。
 - **單一檔名不再使整份封存檔載入失敗**：`tar -c .` 產生的 `./` entry、TAR 檔名中的反斜線（如 `a\..\b`）、檔案 `A` 與目錄 `a/` 並存、以空白（含 U+00A0 等 Unicode 空白）或換行結尾的檔名、`CON .txt` 類裝置名稱、無結尾斜線的長目錄與重複的長檔名均可載入。名稱衝突者另存、僅大小寫不同的目錄合併時均產生載入警告；`../` 與絕對路徑仍拒絕。封存檔內既有的 `uac_archive_entries.csv` 不再被覆寫，大量重複檔名不再造成平方級探測，過長檔名縮短時保留副檔名。
 - **外層資料夾使持久化與 process link 消失**：UAC 封存檔外多一層資料夾且有過長路徑時，證據根目錄停在外層，`uac_persistence.csv` 等會無聲缺少；現在會進入該層並一併移入 `__longpath__`。無法進入（多台主機、外層名稱過長或資料夾輸入）時產生載入警告，指出應開啟的資料夾。
 - **Journal 公平選檔**：Auth 與 Event 共用 System／Login／Other 的 32／16／16 名額與 family 輪替，未用名額可轉用，避免大量 subordinate UID 或單一使用者 archive 排擠系統與登入證據。先讀系統與各使用者最新檔，再讀其餘系統封存檔，Other 最後；未讀警告加入各類別數量，Event 列舉失敗不再靜默忽略。
 - **解壓縮移至 `__longpath__` 的 journal**：依 `uac_archive_entries.csv` 的原始路徑分類、排序與連結續行，並以資料夾雜湊驗證；沒有該檔時以雜湊比對已知的 journald 目錄，仍無法確認者列為 Other 並警告。移動後仍超過 Windows 上限的檔名會縮短，不再使整份 UAC 壓縮檔載入失敗；所有檔案都移至 `__longpath__` 時不再把它當成外層資料夾。
-- **sudo 欄位順序**：強制 TTY、CHROOT、PWD、USER、GROUP、TSID、ENV、COMMAND 的實際順序與唯一性；順序不符時標記歧義並清空目標使用者。
-- **sudo 續行信任**：journal 收集後依目錄、boot、PID、呼叫者 UID 分組及 Seqnum 排序，續行只影響最近的較早可信 sudo 非 PAM 邊界；audit 與所有 PAM 訊息不參與。相同 actor 的續行保留 `claimed_target`、有界 `continuation` 並清空目標；不可讀或不同 actor 記 `continuation_unreadable=1`；同鍵但非可信 sudo 程序（含缺 `_COMM`）的續行僅標 `continuation_unchecked=1`，保留目標且不加入文字。可信命令依讀入時是否 verified 各暫存最新 50,000 列，輕量紀錄每 UID 50,000 筆，全域為可信 sudo 200,000 筆、其他來源 50,000 筆；達限只影響被捨棄的命令，以及有紀錄遭捨棄之 UID 中較早的列並警告。讀完後評估 family 拒絕、截斷、無法排序及本檔超過 60 秒的覆蓋見證。保留 verified、可信程序降級、非可信列的優先順序；journal 去重不儲存訊息文字，首尾截取與文字續行上限均保護 surrogate pair 及百分比編碼。文字續行仍為單檔 256 行的盡力匹配。已知限制：使用者可在兩次 log 寫入間終止自己的 sudo，使偽造首段保持 verified；翻譯的 sudoers_locale、損壞欄位、未解碼壓縮 MESSAGE、journald rate limiting 可隱藏續行。verified 表示 journald 記錄到來自 sudo 程序的訊息，不表示目標與命令完整。
-- **journal 保留名額**：先選 journal 列，再以總上限 50,000 減去 min(10,000, 已選 journal 列數) 作為文字上限；CSV 仍先文字後 journal，沒有 auth 列的 journal 不佔用文字名額。避免 auth.log 偽造洪水排擠可信列；0.27.0 的偽造洪水保護僅涵蓋 journal 內部的列。
 - **UAC sudo 無終端機紀錄**：修正未記錄 `TTY`、以 `PWD=` 或 `CHROOT=` 開頭的 sudo 命令遭略過；`Terminal` 留空，非首欄的 `TTY=` 與偽造或重複欄位仍標記為不明確，不採信目標使用者。
+
+### Known Limitations
+- **規則準確率尚未量測**：新的指令規則以 CAM-LDS 資料集開發，尚未用未見過的資料測試，也缺少含 audit 與 shell history 的正常主機資料，誤報情形仍待確認。
+- **指令規則只看文字**：路徑中的萬用字元、長字串中的變數、`$'...'`、shell history 中 `cd` 後的相對路徑、以管線送入 shell 的腳本、以 PID 執行的 `kill` 與改名的工具不會命中；完整清單見 SPEC。
+- **文字 log**：原始 log 中單獨的 CR 字元仍會將該輸入行切開；本機使用者可用 `logger` 寫入假的文字 sudo 列，因此這類列單獨最高為 Medium。
+- **ZIP 檔名**：.NET 無法讀取的特殊檔名仍可能使 ZIP 載入失敗。
 
 ## [0.27.0] — 2026-12-11
 
