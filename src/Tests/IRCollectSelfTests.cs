@@ -26,6 +26,10 @@ namespace IR_Collect.Tests
         {
             var sb = new StringBuilder();
             int failed = 0;
+            failed += RunOne("WindowsGaps_prefetch_priority", WindowsGaps_prefetch_priority, sb) ? 0 : 1;
+            failed += RunOne("WindowsGaps_autorun_commands", WindowsGaps_autorun_commands, sb) ? 0 : 1;
+            failed += RunOne("WindowsGaps_older_event_selection", WindowsGaps_older_event_selection, sb) ? 0 : 1;
+
             failed += RunOne("Audit_split_arguments_are_joined", Audit_split_arguments_are_joined, sb) ? 0 : 1;
             failed += RunOne("Csv_line_breaks_do_not_start_rows", Csv_line_breaks_do_not_start_rows, sb) ? 0 : 1;
             failed += RunOne("UnixR9_shadow_read", UnixR9_shadow_read, sb) ? 0 : 1;

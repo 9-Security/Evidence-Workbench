@@ -268,6 +268,8 @@ Commands:
 - `Rebuild Selected Host Fact Store (full)`: reruns every normalizer
 - `Rebuild Selected Host Fact Store (changed artifacts only)`: uses the persistent cache; exact matches are reused and filtered Event Log-only changes are rebuilt incrementally
 
+After choosing or rebuilding each event CSV, loading a case adds missing key events from EVTX, including events older than the window. The load warning reports older coverage, additions and logs that could not be checked. Change EventLogDays in Advanced → Settings to change the window. The collected CSV is preserved. Guided Hunt shows stronger hidden-autorun signals first and up to five suspicious modules per Prefetch evidence line; these remain investigation leads.
+
 When:
 
 - Old bundle import

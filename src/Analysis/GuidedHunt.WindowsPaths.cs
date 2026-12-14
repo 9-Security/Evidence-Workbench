@@ -19,6 +19,61 @@ namespace IR_Collect.Analysis
 
         private static readonly string[] ModuleExtensions = { ".dll", ".ocx", ".cpl", ".drv", ".sys", ".ax" };
 
+        private static readonly HashSet<string> SystemModuleNames = new HashSet<string>(
+            ("userenv version cryptsp cryptbase winmm wtsapi32 uxtheme dwmapi propsys profapi secur32 sspicli iphlpapi dnsapi netapi32 wininet winhttp urlmon msimg32 textshaping edputil ntmarta linkinfo ntshrui wbemcomn cscapi srvcli netutils wkscli samcli dpapi cldapi fltlib bcrypt ncrypt apphelp rstrtmgr mswsock rasapi32 rtutils hid devobj slc sppc").Split(' ').Select(n => n + ".dll"), StringComparer.OrdinalIgnoreCase);
+
+        // Resolve dot segments before classifying the first folder on a volume.
+        internal static string NormalizeWindowsPath(string path)
+        {
+            string text = (path ?? "").Trim().Trim('"').Replace('/', '\\');
+            Match root = Regex.Match(text, @"^(?:[a-z]:\\|\\volume\{[^}]*\}\\|\\device\\harddiskvolume[0-9]+\\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            string prefix = root.Success ? root.Value : text.StartsWith("\\", StringComparison.Ordinal) ? "\\" : "";
+            var parts = new List<string>();
+            foreach (string part in text.Substring(prefix.Length).Split('\\'))
+            {
+                if (part == "." || part.Length == 0) continue;
+                if (part == "..") { if (parts.Count > 0) parts.RemoveAt(parts.Count - 1); }
+                else parts.Add(part);
+            }
+            return prefix + string.Join("\\", parts.ToArray());
+        }
+
+        private static string FirstVolumeFolder(string path)
+        {
+            Match match = Regex.Match(NormalizeWindowsPath(path), @"^(?:[a-z]:|\\volume\{[^}]*\}|\\device\\harddiskvolume[0-9]+)\\([^\\]+)\\", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            return match.Success ? match.Groups[1].Value : "";
+        }
+
+        internal static bool IsProtectedRootPath(string path)
+        {
+            string folder = FirstVolumeFolder(path);
+            return folder.Equals("Windows", StringComparison.OrdinalIgnoreCase) || folder.StartsWith("Program Files", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsSystemModuleNameOutsideSystem(string path)
+        {
+            string text = NormalizeWindowsPath(path);
+            return (!IsProtectedRootPath(text) || (FirstVolumeFolder(text).Equals("Windows", StringComparison.OrdinalIgnoreCase) && IsDropLocation(text))) && (IsUserWritableOrTempPath(text) || IsDropLocation(text)) &&
+                !IsWindowsDefenderPath(text) && SystemModuleNames.Contains(text.Substring(text.LastIndexOf('\\') + 1));
+        }
+
+        private static string BoundedWindowsEvidence(string text)
+        {
+            text = IR_Collect.Utils.EventLogDataHelper.SanitizeSingleLine(text ?? "");
+            return text.Length > 400 ? text.Substring(0, 397) + "..." : text;
+        }
+
+        private static string PrefetchModules(Fact fact)
+        {
+            List<string> modules = GetEntityValues(fact, "ReferencedFile").Where(IsModulePath).ToList();
+            var folders = new HashSet<string>(modules.Where(IsSystemModuleNameOutsideSystem)
+                .Select(p => p.Substring(0, p.LastIndexOf('\\') + 1)), StringComparer.OrdinalIgnoreCase);
+            modules = modules.OrderBy(p => IsSystemModuleNameOutsideSystem(p) ? 0 :
+                folders.Contains(p.Substring(0, p.LastIndexOf('\\') + 1)) ? 1 : IsDropLocation(p) ? 2 : 3).ToList();
+            return string.Join("; ", modules.Take(5).Select(BoundedWindowsEvidence).ToArray()) +
+                (modules.Count > 5 ? " (+" + (modules.Count - 5) + " more)" : "");
+        }
+
         internal static bool IsDropLocation(string path)
         {
             string text = (path ?? "").Trim().Trim('"').ToLowerInvariant();

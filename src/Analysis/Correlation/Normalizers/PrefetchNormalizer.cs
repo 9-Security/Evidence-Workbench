@@ -80,20 +80,19 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
         }
 
         // Add up to 15 referenced files from user-writable / non-system paths as ReferencedFile entities.
-        // System DLLs (\Windows\, \Program Files\) are noise; user-writable load locations are signal.
+        // In Windows drop folders retain only known system module names.
         private static void AddSuspiciousReferencedFiles(Fact fact, List<string> refs)
         {
             if (refs == null) return;
             int added = 0;
             // Modules first: the limit must not fill up with data files.
-            foreach (string rf in refs.OrderByDescending(GuidedHuntPack.IsModulePath))
+            foreach (string rf in refs.OrderByDescending(GuidedHuntPack.IsSystemModuleNameOutsideSystem).ThenByDescending(GuidedHuntPack.IsModulePath))
             {
                 if (added >= 15) break;
                 if (string.IsNullOrWhiteSpace(rf)) continue;
-                string up = rf.ToUpperInvariant();
-                if (up.IndexOf("\\WINDOWS\\", StringComparison.Ordinal) >= 0 ||
-                    up.IndexOf("\\PROGRAM FILES", StringComparison.Ordinal) >= 0) continue;
-                if (up.IndexOf("\\USERS\\", StringComparison.Ordinal) >= 0 ||
+                string up = GuidedHuntPack.NormalizeWindowsPath(rf).ToUpperInvariant();
+                if (GuidedHuntPack.IsProtectedRootPath(up) && !GuidedHuntPack.IsSystemModuleNameOutsideSystem(up)) continue;
+                if (GuidedHuntPack.IsDropLocation(up) || up.IndexOf("\\USERS\\", StringComparison.Ordinal) >= 0 ||
                     up.IndexOf("\\TEMP\\", StringComparison.Ordinal) >= 0 ||
                     up.IndexOf("\\APPDATA\\", StringComparison.Ordinal) >= 0 ||
                     up.IndexOf("\\PROGRAMDATA\\", StringComparison.Ordinal) >= 0 ||

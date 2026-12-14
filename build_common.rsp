@@ -27,6 +27,7 @@ src\MFT\NativeMethods.cs
 src\MFT\MftDumper.cs
 src\MFT\MftParser.cs
 src\Analysis\CaseManager.cs
+src\Analysis\OlderKeyEvents.cs
 src\Analysis\AnalystWorkflow.cs
 src\Analysis\GuidedHunt.cs
 src\Analysis\GuidedHunt.Unix.cs
@@ -182,6 +183,7 @@ src\CollectionImpactPolicy.cs
 src\Analysis\UacProcessLinkDeriver.Bounds.cs
 src\Analysis\GuidedHunt.Unix.Safety.cs
 src\Analysis\GuidedHunt.WindowsPaths.cs
+src\Analysis\GuidedHunt.WindowsAutorun.cs
 src\Analysis\UacPersistenceDeriver.Helpers.cs
 src\Analysis\UacPersistenceDeriver.Periodic.cs
 src\Tests\UnixHuntR3SelfTests.cs
@@ -200,5 +202,6 @@ src\Tests\UnixHuntR7SelfTests.cs
 src\Tests\UnixHuntR8SelfTests.cs
 src\Tests\UnixHuntR9SelfTests.cs
 src\Tests\EventLogLimitSelfTests.cs
+src\Tests\WindowsDetectionGapSelfTests.cs
 src\Tests\WindowsTreeSelfTests.cs
 src\Tests\HostTimeZoneSelfTests.cs

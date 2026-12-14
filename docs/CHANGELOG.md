@@ -7,6 +7,11 @@
 
 ## [Unreleased]
 
+- Add missing key events from EVTX on case load, preserving collected CSVs and export selection; report older coverage and failed checks once per case.
+- Add GH-AUTORUN-002 for hidden Run targets, with stronger signals first and each command shown once.
+- Prioritize suspicious system DLL names in Prefetch evidence and correct volume-root path checks.
+- Read one filtered CSV per event log in the timeline and the event views; a copy in the analysis folder no longer shows events twice.
+
 ## [0.30.0] — 2026-12-14
 
 > 本版主題：**正確的時間與更少的誤報**。主機與分析主機時區不同的舊案件，重新載入後時間會改變。CSV 欄位與 JSON schema 不變。
