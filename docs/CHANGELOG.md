@@ -7,6 +7,22 @@
 
 ## [Unreleased]
 
+## [0.30.0] — 2026-12-14
+
+> 本版主題：**正確的時間與更少的誤報**。主機與分析主機時區不同的舊案件，重新載入後時間會改變。CSV 欄位與 JSON schema 不變。
+
+### Added
+- **服務規則辨識具名管道指令**：服務命令如 `cmd.exe /c echo x > \\.\pipe\x`（常見的 SYSTEM 提權手法）現在觸發 `GH-SVC-001` High。
+
+### Changed
+- **Windows 規則依證據分級**：正常主機的日常活動不再標為 High。`GH-RDP-001` 改為 Medium；`GH-SMB-001` 對 `C$`／`ADMIN$` 為 Medium、僅 `IPC$` 為 Low；`GH-EXEC-SUSPATH-001` 僅在由 Temp、Downloads 等投放位置實際執行時為 High，其他使用者可寫位置為 Medium，只有 Amcache／ShimCache 存在紀錄為 Low；`GH-PF-SIDELOAD-001` 只看 DLL 等模組，不再因資料檔觸發，投放位置為 High、其他為 Medium；`GH-SVC-001` 對單純缺少引號的路徑為 Low。Windows Defender 在 `ProgramData` 的元件不再觸發。
+
+### Fixed
+- **收集時間被當成分析主機的時區**：事件記錄、程序、BAM、Jump List 等收集 CSV 與 Unix 文字 auth log 的時間沒有時區，原本以分析主機的時區解讀；主機與分析主機時區不同時，時間軸與跨主機關聯會整體位移且沒有警告。現在以受調查主機的時區換算：新收集記錄於 `collection_coverage.json` 的 `time_zone_id`，舊案件取自 `system_info_full.txt`，Unix 取自 `/etc/localtime`、`/etc/timezone` 或 `timedatectl`；找不到或只知道固定時差時顯示載入警告。Unix 未知時區以 UTC 解讀。GUI 的時間軸關聯改以 UTC 比較。
+- **UTC 時間重複換算**：ShimCache、SRUM 與 UAC bodyfile 的 UTC 時間曾再被當成當地時間換算。帶時區的 ISO 格式 auth log 也不再遺失時區。舊版收集且沒有時區的 SRUM CSV 一律以 UTC 解讀。新產生的事件記錄 CSV 與這些時間一律寫為帶 `Z` 的 UTC。
+- **已加引號的服務路徑誤報**：正確設定的服務曾因解析出的路徑沒有引號而觸發 `GH-SVC-001` High。
+- **大型 Linux 登入記錄無聲略過**：超過 20 MiB 的 `auth.log`／`secure` 現在以串流讀取；超過 2 GiB 時顯示載入警告，過長的單行只保留開頭。
+
 ## [0.29.0] — 2026-12-14
 
 > 本版主題：**直接分析其他工具收集的 Windows 資料，並修正遺漏最新事件的問題**。v0.28.0 與更早版本在事件記錄超過上限時會無聲遺漏最新的事件，建議升級；舊案件重新載入即可自動補回。CSV 欄位與 JSON schema 不變。

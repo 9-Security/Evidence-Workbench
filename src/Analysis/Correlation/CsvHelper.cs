@@ -113,6 +113,13 @@ namespace IR_Collect.Analysis.Correlation
             return row.TryGetValue(key, out v) ? (v ?? "") : (defaultValue ?? "");
         }
 
+        /// <summary>For columns that hold UTC, also when an older collector wrote them without a zone.</summary>
+        public static DateTime ParseUtcDateTime(string s, DateTime defaultVal)
+        {
+            DateTime time = ParseDateTime(s, defaultVal);
+            return time.Kind == DateTimeKind.Unspecified && time != defaultVal ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : time;
+        }
+
         public static DateTime ParseDateTime(string s, DateTime defaultVal)
         {
             if (string.IsNullOrWhiteSpace(s)) return defaultVal;

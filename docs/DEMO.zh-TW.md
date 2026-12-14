@@ -39,7 +39,7 @@ JSON（schema 見 [`schemas/summary_v3.schema.json`](schemas/summary_v3.schema.j
 |------|--------|--------|----------|
 | `GH-EXEC-SUSPATH-001` | High | T1204 / T1036 | `invoice_update.exe` 從 `AppData\Local\Temp` 執行（BAM + Amcache） |
 | `GH-AUTORUN-001` | Medium | T1547.001 | HKCU Run 機碼指向 `AppData\Roaming` |
-| `GH-SMB-001` | High | T1021.002 | 連上 FILE-SRV01 的 `C$` 管理共享 |
+| `GH-SMB-001` | Medium | T1021.002 | 連上 FILE-SRV01 的 `C$` 管理共享 |
 | `GH-LOGCLEAR-001` | High | T1070.001 | Security **1102** —— 稽核日誌被清除 |
 
 同一批 CSV 裡刻意放的正常列（`Program Files` 的 OneDrive、已簽章的 7-Zip、`System32`

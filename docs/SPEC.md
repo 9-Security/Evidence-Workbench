@@ -1,7 +1,7 @@
 # 9SEC Evidence Workbench 開發規格手冊 (Development Specification)
 
 **專案名稱**: 9SEC Evidence Workbench
-**版本**: v0.29.0
+**版本**: v0.30.0
 **最後更新時間**: 2026-12-14
 **開發者**: Antigravity (collaborating with User)
 
@@ -23,6 +23,7 @@
 
 | 版本 | 日期 | 變更類型 | 變更內容摘要 |
 | :--- | :--- | :--- | :--- |
+| **v0.30.0** | 2026-12-14 | **Host time zone and graded Windows rules** | 沒有時區的時間以受調查主機的時區換算，未知時顯示警告；RDP、SMB、可疑路徑、側載與服務規則依證據分級；辨識寫入具名管道的服務；2 GiB 內的 auth log 以串流讀取。欄位與 schema 不變。 |
 | **v0.29.0** | 2026-12-14 | **Windows folders of other collectors** | 依 Windows 原始路徑辨識 KAPE、Velociraptor、CyLR 與手動複製的資料，每個 Case 只讀一個 Windows 安裝；事件記錄上限保留最新事件與重要事件並警告略過範圍，舊案件自動由 EVTX 重讀；事件編號需與 provider 相符。欄位與 schema 不變。 |
 | **v0.28.0** | 2026-12-13 | **Evidence integrity and Unix command rules** | CSV 欄位換行改記為 `\n`／`\r`，證據文字不能再偽造整列；audit 參數逐字讀取、拆開的長參數接回、不同 `node` 分開；sudo 欄位順序與續行信任；9 條新的 Unix 指令規則及 PRELOAD-001 指令比對；journal 公平選檔；封存檔檔名容錯。CSV 欄位不變。 |
 | **v0.27.0** | 2026-12-11 | **Linux/macOS (UAC) analysis** | 原生 systemd journal 解析（`uac_journal_events.csv`，journal auth 列標 `Origin=verified/unverified`）；`/proc` 行程連結與隱藏 PID（`uac_process_links.csv`、`uac_hidden_processes.csv`）；Linux/macOS Guided Hunt 規則（PROC、ROOTKIT、PERSIST-001/002/003、SHELL、SSHBRUTE、SSHKEY、ACCT 等）；binary wtmp/btmp/utmp。只新增輸出，無相容性變更。 |

@@ -42,7 +42,7 @@ The `guided_hunt.rule_matches` array contains **4** ATT&CK-mapped leads:
 |------|----------|--------|--------------|
 | `GH-EXEC-SUSPATH-001` | High | T1204 / T1036 | `invoice_update.exe` ran from `AppData\Local\Temp` (BAM + Amcache) |
 | `GH-AUTORUN-001` | Medium | T1547.001 | HKCU Run-key points into `AppData\Roaming` |
-| `GH-SMB-001` | High | T1021.002 | connection to the `C$` admin share on FILE-SRV01 |
+| `GH-SMB-001` | Medium | T1021.002 | connection to the `C$` admin share on FILE-SRV01 |
 | `GH-LOGCLEAR-001` | High | T1070.001 | Security **1102** — the audit log was cleared |
 
 The benign rows in the same CSVs (OneDrive from `Program Files`, signed 7-Zip, the

@@ -26,7 +26,10 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 string user = CorrelationCsvHelper.Get(row, "User");
                 string details = CorrelationCsvHelper.Get(row, "Details");
 
-                DateTime time = CorrelationCsvHelper.ParseDateTime(timeStr, DateTime.MinValue);
+                // A bodyfile has UTC; the other sources are local to the host.
+                DateTime time = string.Equals(source, "Bodyfile", StringComparison.OrdinalIgnoreCase)
+                    ? CorrelationCsvHelper.ParseUtcDateTime(timeStr, DateTime.MinValue)
+                    : CorrelationCsvHelper.ParseDateTime(timeStr, DateTime.MinValue);
                 string id = "Activity_" + i;
                 var fact = new Fact(id, time, string.IsNullOrWhiteSpace(source) ? SourceName : source, action ?? "Activity");
                 FactTimeMetadata.Apply(fact, FactTimeMetadata.InferTimeKind(fact.Source, time), FactTimeMetadata.InferTimeConfidence(fact.Source, time));

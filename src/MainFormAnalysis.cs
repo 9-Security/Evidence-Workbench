@@ -2125,11 +2125,12 @@ namespace IR_Collect
             {
                 var c = n.Tag as IR_Collect.Analysis.CaseData;
                 if (c == null) continue;
-                events.AddRange(ReadProcessEvents(c));
-                events.AddRange(ReadAutorunEvents(c));
-                events.AddRange(ReadScheduledTaskEvents(c));
-                events.AddRange(ReadMftEvents(c));
-                events.AddRange(ReadEventLogEvents(c));
+                List<ProcEvent> hostEvents = ReadProcessEvents(c).Concat(ReadAutorunEvents(c)).Concat(ReadScheduledTaskEvents(c))
+                    .Concat(ReadMftEvents(c)).Concat(ReadEventLogEvents(c)).ToList();
+                // Hosts in different zones are comparable only in UTC.
+                IR_Collect.Analysis.HostTimeZone zone = IR_Collect.Analysis.HostTimeZone.Resolve(c);
+                foreach (ProcEvent e in hostEvents.Where(e => e.Time.Year > 1980)) e.Time = zone.ToUtc(e.Time);
+                events.AddRange(hostEvents);
             }
 
             var grouped = new Dictionary<string, Dictionary<string, HashSet<string>>>();

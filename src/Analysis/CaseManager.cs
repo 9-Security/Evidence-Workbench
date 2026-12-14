@@ -462,14 +462,14 @@ namespace IR_Collect.Analysis
                             long size;
                             if (long.TryParse(parts[5], out size)) entry.Size = size;
                             DateTime dt;
-                            if (DateTime.TryParse(parts[6], out dt)) entry.StdCreated = dt;
-                            if (DateTime.TryParse(parts[7], out dt)) entry.StdModified = dt;
-                            if (DateTime.TryParse(parts[8], out dt)) entry.StdMftModified = dt;
-                            if (DateTime.TryParse(parts[9], out dt)) entry.StdAccessed = dt;
-                            if (DateTime.TryParse(parts[10], out dt)) entry.FnCreated = dt;
-                            if (DateTime.TryParse(parts[11], out dt)) entry.FnModified = dt;
-                            if (DateTime.TryParse(parts[12], out dt)) entry.FnMftModified = dt;
-                            if (DateTime.TryParse(parts[13], out dt)) entry.FnAccessed = dt;
+                            if (TryParseMftTime(parts[6], out dt)) entry.StdCreated = dt;
+                            if (TryParseMftTime(parts[7], out dt)) entry.StdModified = dt;
+                            if (TryParseMftTime(parts[8], out dt)) entry.StdMftModified = dt;
+                            if (TryParseMftTime(parts[9], out dt)) entry.StdAccessed = dt;
+                            if (TryParseMftTime(parts[10], out dt)) entry.FnCreated = dt;
+                            if (TryParseMftTime(parts[11], out dt)) entry.FnModified = dt;
+                            if (TryParseMftTime(parts[12], out dt)) entry.FnMftModified = dt;
+                            if (TryParseMftTime(parts[13], out dt)) entry.FnAccessed = dt;
                             entry.Created = entry.StdCreated.Year > 1980 ? entry.StdCreated : entry.FnCreated;
                             entry.Modified = entry.StdModified.Year > 1980 ? entry.StdModified : entry.FnModified;
                             newCase.MftEntries.Add(entry);
@@ -480,7 +480,7 @@ namespace IR_Collect.Analysis
                             var entry = new IR_Collect.MFT.MftParser.MftEntry();
                             entry.FileName = parts[3];
                             DateTime dt;
-                            if (DateTime.TryParse(parts[4], out dt)) entry.Created = dt;
+                            if (TryParseMftTime(parts[4], out dt)) entry.Created = dt;
                             newCase.MftEntries.Add(entry);
                             csvCount++;
                         }
@@ -496,6 +496,13 @@ namespace IR_Collect.Analysis
                     Logger.Info("MFT CSV loaded (capped at " + mftMax + "). Set config.ini MftMaxEntries to load more.");
                 }
             }
+        }
+
+        // $MFT times are UTC; older collectors wrote them without a zone.
+        private static bool TryParseMftTime(string text, out DateTime time)
+        {
+            time = CorrelationCsvHelper.ParseUtcDateTime(text, DateTime.MinValue);
+            return time != DateTime.MinValue;
         }
 
         /// <summary>
@@ -1273,6 +1280,7 @@ namespace IR_Collect.Analysis
 
             if (addedAny)
             {
+                HostTimeZone.Apply(c, augmentedFacts);
                 // Thread-safe append: builds new Facts/EntityIndex and swaps them atomically, so a
                 // concurrent UI/correlation reader never sees a half-mutated store.
                 c.FactStore.AppendFacts(augmentedFacts);

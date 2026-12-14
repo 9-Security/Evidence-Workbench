@@ -169,7 +169,7 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 return parsed;
 
             string normalized = timeText.Replace("UTC", "").Trim();
-            return DateTime.TryParse(normalized, out parsed) ? parsed : DateTime.MinValue;
+            return DateTime.TryParse(normalized, out parsed) ? DateTime.SpecifyKind(parsed, DateTimeKind.Utc) : DateTime.MinValue;
         }
 
         private static string MapReasonToAction(string reason)

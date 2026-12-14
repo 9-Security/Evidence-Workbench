@@ -35,8 +35,11 @@ namespace IR_Collect.Analysis
 #endif
         private const int MaxDerivedNetworkRows = 50000;
         private static readonly Regex UacTimestampPrefixRegex = new Regex(@"^(?<stamp>\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,9})?)?(?:\s*[+-]\d{2}:?\d{2}|Z)?)", RegexOptions.CultureInvariant);
+        private static readonly Regex IsoOffsetRegex = new Regex(@"(?:[+-]\d{2}:?\d{2}|Z)$", RegexOptions.CultureInvariant);
         private static readonly Regex SyslogPrefixRegex = new Regex(@"^(?<stamp>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+(?<host>\S+)\s+(?<message>.+)$", RegexOptions.CultureInvariant);
         private const int MaxAuthParseChars = 1024;
+        // Text logs are read as a stream under line and time limits, so a busy server may have large ones.
+        private const long MaxAuthLogFileBytes = 2L * 1024 * 1024 * 1024;
         private const int MaxAuthTextLinesPerFile = 2000000;
         private const int MaxAuthTextSecondsPerFile = 60;
 #if INCLUDE_TESTS
@@ -151,7 +154,7 @@ namespace IR_Collect.Analysis
                         CsvUtils.EscapeField(row.Name),
                         CsvUtils.EscapeField(row.Path),
                         CsvUtils.EscapeField(row.CommandLine),
-                        row.StartTime.Year > 1980 ? row.StartTime.ToString("yyyy-MM-dd HH:mm:ss") : "",
+                        row.StartTime.Year > 1980 ? FormatAuthTime(row.StartTime) : "",
                         CsvUtils.EscapeField(row.User),
                         "",
                         "",
@@ -220,7 +223,7 @@ namespace IR_Collect.Analysis
             string outCsv = Path.Combine(outputRoot, ArtifactNames.UacAuthEventsCsv);
             if (File.Exists(outCsv)) return;
 
-            List<string> candidateFiles = EnumerateUacAuthLogFiles(sourceRoot)
+            List<string> candidateFiles = EnumerateUacAuthLogFiles(sourceRoot, warnings)
                 .OrderBy(f => GetAuthFilePriority(f))
                 .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -269,7 +272,7 @@ namespace IR_Collect.Analysis
                             try
                             {
                             string line;
-                            while ((line = sr.ReadLine()) != null)
+                            while ((line = ReadAuthLine(sr, fileTimer)) != null)
                             {
                                 sawInput = true;
                                 fileLines++;
@@ -500,7 +503,7 @@ namespace IR_Collect.Analysis
             Logger.Info("Derived uac_network_connections.csv from UAC network snapshots (" + rows.Count + " rows).");
         }
 
-        private static IEnumerable<string> EnumerateUacAuthLogFiles(string folder)
+        private static IEnumerable<string> EnumerateUacAuthLogFiles(string folder, List<string> warnings = null)
         {
             IEnumerable<string> files;
             try
@@ -517,7 +520,7 @@ namespace IR_Collect.Analysis
             {
                 long len = 0;
                 try { len = new FileInfo(file).Length; } catch { }
-                if (len <= 0 || len > MaxInspectableTextFileBytes)
+                if (len <= 0)
                     continue;
 
                 string rel = GetRelativeLikePath(folderRoot, file);
@@ -531,6 +534,11 @@ namespace IR_Collect.Analysis
                      name.StartsWith("system.log", StringComparison.Ordinal));
                 if (!isAuthLog)
                     continue;
+                if (len > MaxAuthLogFileBytes)
+                {
+                    Warn(warnings, "auth log was not read because it is larger than 2 GiB: " + (rel ?? name) + ".");
+                    continue;
+                }
 
                 yield return file;
             }
@@ -742,7 +750,36 @@ namespace IR_Collect.Analysis
             string isoMessage;
             if (!TrySplitIsoAuthLine(line, out isoTime, out isoMessage))
                 return false;
-            return TryParseAuthMessage(isoTime.DateTime, isoMessage, out row);
+            // With an offset the time is certain; without one it is local to the host.
+            bool hasOffset = IsoOffsetRegex.IsMatch(UacTimestampPrefixRegex.Match(line.Trim()).Groups["stamp"].Value.Trim());
+            return TryParseAuthMessage(hasOffset ? isoTime.UtcDateTime : isoTime.DateTime, isoMessage, out row);
+        }
+
+        // A log without line breaks must not become one huge string. Text past the limit is dropped; such a line
+        // is longer than any record that is parsed.
+        private static string ReadAuthLine(TextReader reader, System.Diagnostics.Stopwatch timer)
+        {
+            const int maxLineChars = 16 * 1024;
+            StringBuilder line = null;
+            long read = 0;
+            int next;
+            while ((next = reader.Read()) >= 0)
+            {
+                if (line == null) line = new StringBuilder();
+                if (next == '\n') break;
+                if (line.Length < maxLineChars) line.Append((char)next);
+                if (++read % (1024 * 1024) == 0 && timer.Elapsed.TotalSeconds > EffectiveMaxAuthTextSecondsPerFile()) break;
+            }
+            if (line == null) return null;
+            if (line.Length > 0 && line[line.Length - 1] == '\r') line.Length--;
+            return line.ToString();
+        }
+
+        private static string FormatAuthTime(DateTime time)
+        {
+            return time.Kind == DateTimeKind.Utc
+                ? time.ToString("o", CultureInfo.InvariantCulture)
+                : time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         }
 
         private static bool TrySplitIsoAuthLine(string line, out DateTimeOffset timestamp, out string message)
@@ -780,7 +817,7 @@ namespace IR_Collect.Analysis
             if (SudoAuthLineParser.TryParseTextMessage(message, out sudo))
             {
                 row = new UacAuthEventRow();
-                row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
+                row.TimeText = FormatAuthTime(parsedTime);
                 UacJournalAuthMessageParser.ApplySudoParseResult(row, sudo);
                 return true;
             }
@@ -793,7 +830,7 @@ namespace IR_Collect.Analysis
             if (PamSessionAuthLineParser.TryParse(pamMessage, out pam))
             {
                 row = new UacAuthEventRow();
-                row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
+                row.TimeText = FormatAuthTime(parsedTime);
                 row.Source = CleanToken(pam.Service);
                 row.Action = string.Equals(pam.State, "opened", StringComparison.OrdinalIgnoreCase)
                     ? "SessionOpened"
@@ -808,7 +845,7 @@ namespace IR_Collect.Analysis
                 return false;
 
             row = new UacAuthEventRow();
-            row.TimeText = parsedTime.ToString("yyyy-MM-dd HH:mm:ss");
+            row.TimeText = FormatAuthTime(parsedTime);
             row.Source = "sshd";
             string sshNote = string.Equals(ssh.Action, "SshInvalidUser", StringComparison.Ordinal) ? "invalid-user" : null;
             SshAuthLineParser.ApplySshAuthRow(row, ssh, sshNote);
@@ -1692,6 +1729,13 @@ namespace IR_Collect.Analysis
                 string line = (lines[i] ?? "").Trim();
                 if (line.Length == 0) continue;
                 DateTime parsed;
+                if (line.EndsWith("Z", StringComparison.Ordinal) || line.IndexOf(" UTC ", StringComparison.Ordinal) > 0 || IsoOffsetRegex.IsMatch(line))
+                {
+                    const DateTimeStyles utc = DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
+                    if (DateTime.TryParseExact(line, new[] { "ddd MMM d HH:mm:ss 'UTC' yyyy", "ddd MMM dd HH:mm:ss 'UTC' yyyy" }, CultureInfo.InvariantCulture, utc, out parsed) ||
+                        DateTime.TryParse(line, CultureInfo.InvariantCulture, utc, out parsed))
+                        return parsed;
+                }
                 if (TryParseUnixDate(line, out parsed) || DateTime.TryParse(line, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out parsed) || DateTime.TryParse(line, out parsed))
                     return parsed;
             }
@@ -1905,7 +1949,7 @@ namespace IR_Collect.Analysis
                 return 0;
 
             sw.WriteLine(string.Format("{0},{1},{2},{3},{4},{5}",
-                time.ToString("yyyy-MM-dd HH:mm:ss"),
+                time.ToString("o", CultureInfo.InvariantCulture),
                 CsvUtils.EscapeField("Bodyfile"),
                 CsvUtils.EscapeField(action),
                 CsvUtils.EscapeField(path ?? ""),

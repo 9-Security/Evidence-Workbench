@@ -316,7 +316,7 @@ namespace IR_Collect.Utils
             {
                 DateTime dt = DateTime.FromFileTimeUtc(fileTime);
                 if (dt.Year < 1980 || dt.Year > 2200) return "";
-                return dt.ToString("yyyy-MM-ddTHH:mm:ss");
+                return dt.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
             }
             catch { return ""; }
         }
