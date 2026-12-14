@@ -22,22 +22,22 @@ namespace IR_Collect.Analysis
             DeriveInto(folder, folder, warnings);
         }
 
-        public static void DeriveInto(string sourceRoot, string outputRoot, List<string> warnings)
+        public static void DeriveInto(string sourceRoot, string outputRoot, List<string> warnings, WindowsTree tree = null)
         {
             if (string.IsNullOrEmpty(sourceRoot) || !Directory.Exists(sourceRoot)) return;
             if (string.IsNullOrEmpty(outputRoot)) return;
             Directory.CreateDirectory(outputRoot);
-            try { DeriveSrum(sourceRoot, outputRoot, warnings); } catch (Exception ex) { Warn(warnings, "SRUM derive failed: " + ex.Message); }
-            try { DeriveAmcache(sourceRoot, outputRoot, warnings); } catch (Exception ex) { Warn(warnings, "Amcache derive failed: " + ex.Message); }
-            try { DeriveShimCache(sourceRoot, outputRoot, warnings); } catch (Exception ex) { Warn(warnings, "ShimCache derive failed: " + ex.Message); }
+            try { DeriveSrum(sourceRoot, outputRoot, warnings, tree); } catch (Exception ex) { Warn(warnings, "SRUM derive failed: " + ex.Message); }
+            try { DeriveAmcache(sourceRoot, outputRoot, warnings, tree); } catch (Exception ex) { Warn(warnings, "Amcache derive failed: " + ex.Message); }
+            try { DeriveShimCache(sourceRoot, outputRoot, warnings, tree); } catch (Exception ex) { Warn(warnings, "ShimCache derive failed: " + ex.Message); }
         }
 
-        private static void DeriveSrum(string sourceRoot, string outputRoot, List<string> warnings)
+        private static void DeriveSrum(string sourceRoot, string outputRoot, List<string> warnings, WindowsTree tree)
         {
             string appCsv = Path.Combine(outputRoot, ArtifactNames.SrumAppUsageCsv);
             string netCsv = Path.Combine(outputRoot, ArtifactNames.SrumNetworkUsageCsv);
             if (File.Exists(appCsv) || File.Exists(netCsv)) return; // collector CSVs already present
-            string db = FindFirst(sourceRoot, "SRUDB.dat");
+            string db = tree != null ? tree.SrumPath : FindFirst(sourceRoot, "SRUDB.dat");
             if (db == null) return;
             SrumExportResult export = SrumExporter.Export(db);
             if (export == null || (export.AppRows.Count == 0 && export.NetworkRows.Count == 0))
@@ -48,12 +48,12 @@ namespace IR_Collect.Analysis
             ExecutionArtifactCsvWriter.WriteSrumCsvs(export, netCsv, appCsv);
         }
 
-        private static void DeriveAmcache(string sourceRoot, string outputRoot, List<string> warnings)
+        private static void DeriveAmcache(string sourceRoot, string outputRoot, List<string> warnings, WindowsTree tree)
         {
             string progCsv = Path.Combine(outputRoot, ArtifactNames.AmcacheProgramsCsv);
             string fileCsv = Path.Combine(outputRoot, ArtifactNames.AmcacheFilesCsv);
             if (File.Exists(progCsv) || File.Exists(fileCsv)) return;
-            string hive = FindFirst(sourceRoot, "Amcache.hve");
+            string hive = tree != null ? tree.AmcachePath : FindFirst(sourceRoot, "Amcache.hve");
             if (hive == null) return;
             AmcacheParseResult parsed = AmcacheParser.ParseHive(hive);
             if (parsed == null || (parsed.Files.Count == 0 && parsed.Programs.Count == 0))
@@ -64,11 +64,11 @@ namespace IR_Collect.Analysis
             ExecutionArtifactCsvWriter.WriteAmcacheCsvs(parsed, progCsv, fileCsv);
         }
 
-        private static void DeriveShimCache(string sourceRoot, string outputRoot, List<string> warnings)
+        private static void DeriveShimCache(string sourceRoot, string outputRoot, List<string> warnings, WindowsTree tree)
         {
             string entriesCsv = Path.Combine(outputRoot, ArtifactNames.ShimCacheEntriesCsv);
             if (File.Exists(entriesCsv)) return;
-            string sys = FindFirst(sourceRoot, "SYSTEM");
+            string sys = tree != null ? tree.SystemHivePath : FindFirst(sourceRoot, "SYSTEM");
             if (sys == null) return;
             ShimCacheParseResult parsed = ShimCacheParser.ParseFromHiveFile(sys);
             if (parsed == null || parsed.Entries.Count == 0)
@@ -79,13 +79,15 @@ namespace IR_Collect.Analysis
             ExecutionArtifactCsvWriter.WriteShimCacheEntriesCsv(parsed, entriesCsv);
         }
 
-        // Find a file by exact name (case-insensitive) anywhere under root; null if absent.
+        // Find a file by exact name (case-insensitive) under root; null if absent. Files under a
+        // Windows path are skipped: they belong to another host that lies next to this collector's output.
         private static string FindFirst(string root, string fileName)
         {
             try
             {
                 foreach (string f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                    if (string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase) &&
+                        !WindowsTreeIntake.IsWindowsArtifactPath(f.Substring(root.Length).TrimStart('\\', '/')))
                         return f;
             }
             catch { }

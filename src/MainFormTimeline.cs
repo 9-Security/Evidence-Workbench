@@ -488,7 +488,9 @@ namespace IR_Collect
                 }
             }
 
-            string eventLogsDir = Path.Combine(c.ExtractPath ?? "", "EventLogs");
+            string collectedRoot = IR_Collect.Analysis.CaseManager.GetCollectedRoot(c);
+            if (collectedRoot.Length == 0) return result;
+            string eventLogsDir = Path.Combine(collectedRoot, "EventLogs");
             if (Directory.Exists(eventLogsDir))
             {
                 foreach (string path in Directory.GetFiles(eventLogsDir, ArtifactNames.EventLogFilteredGlob))

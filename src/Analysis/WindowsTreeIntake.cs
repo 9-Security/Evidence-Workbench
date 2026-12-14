@@ -1,0 +1,376 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using IR_Collect.Utils;
+
+namespace IR_Collect.Analysis
+{
+    /// <summary>
+    /// The artifacts of one Windows installation that another collector copied with their original paths. Only
+    /// these files are read for facts: anything else in the evidence can belong to another host or a shadow copy.
+    /// </summary>
+    public sealed class WindowsTree
+    {
+        /// <summary>Log label to EVTX path, most useful logs first.</summary>
+        public List<KeyValuePair<string, string>> EventLogs { get; private set; }
+        public List<string> PrefetchFiles { get; private set; }
+        public string MftPath { get; set; }
+        public string SystemHivePath { get; set; }
+        public string AmcachePath { get; set; }
+        public string SrumPath { get; set; }
+
+        public WindowsTree()
+        {
+            EventLogs = new List<KeyValuePair<string, string>>();
+            PrefetchFiles = new List<string>();
+        }
+    }
+
+    /// <summary>
+    /// Finds Windows artifacts by the paths that Windows itself uses (Windows\System32\winevt\Logs and so on), so
+    /// output of KAPE, Velociraptor and CyLR and manual copies work without a format for each tool. One
+    /// installation is read per case, and a load warning names everything that was left out.
+    /// </summary>
+    public static class WindowsTreeIntake
+    {
+        private const int MaxReportedNames = 5;
+        private const int MaxCandidateFolders = 64;
+        private const string MftName = "$MFT";
+        private const RegexOptions PathOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+        // A drive folder: C, C:, C%3A, or \\.\C: in the escaped form of Velociraptor.
+        private static readonly Regex DriveSegment = new Regex(@"^(%5C%5C\.%5C)?(?<letter>[A-Z])(%3A|:|_)?$", PathOptions);
+        // A shadow copy device that takes the place of a drive, or a folder for shadow copies such as VSS1.
+        private static readonly Regex ShadowDeviceSegment = new Regex(@"HarddiskVolumeShadowCopy\d+$", PathOptions);
+        private static readonly Regex ShadowFolderSegment = new Regex(@"^vss\d*$", PathOptions);
+        private static readonly string[] VelociraptorAccessors = { "auto", "file", "ntfs", "lazy_ntfs", "mft" };
+
+        // Logs that are read, in this order. A full Windows host has several hundred, most without
+        // investigative value, and reading them all takes longer than callers wait.
+        private static readonly string[] LogLabels =
+        {
+            "Security", "System", "Sysmon_Operational", "PowerShell_Operational", "Windows PowerShell", "PowerShellCore_Operational",
+            "TaskScheduler_Operational", "TerminalServices-LocalSessionManager_Operational",
+            "TerminalServices-RemoteConnectionManager_Operational", "TerminalServices-RDPClient_Operational",
+            "RemoteDesktopServices-RdpCoreTS_Operational", "Windows Defender_Operational", "WMI-Activity_Operational",
+            "WinRM_Operational", "Bits-Client_Operational", "SmbClient_Security", "SmbClient_Operational", "SmbClient_Connectivity",
+            "SMBServer_Security", "SMBServer_Operational", "SMBServer_Connectivity", "NTLM_Operational",
+            "Windows Firewall With Advanced Security_Firewall", "AppLocker_EXE and DLL", "AppLocker_MSI and Script",
+            "CodeIntegrity_Operational", "Application", "Directory Service", "DNS Server", "User Profile Service_Operational",
+            "Shell-Core_Operational", "PrintService_Operational", "PrintService_Admin", "DriverFrameworks-UserMode_Operational",
+            "Partition_Diagnostic", "Kernel-PnP_Configuration", "GroupPolicy_Operational", "OpenSSH_Operational"
+        };
+
+        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, Amcache, Srum, Mft }
+
+        private sealed class Artifact
+        {
+            public ArtifactKind Kind;
+            /// <summary>The original path; File has the place on disk.</summary>
+            public string[] Parts;
+            public EvidenceFile File;
+
+            public string Name { get { return Parts[Parts.Length - 1]; } }
+            public string OriginalPath { get { return string.Join("/", Parts); } }
+        }
+
+        // One volume of one collection: the folder above the drive, plus the drive letter or shadow device.
+        private sealed class Volume
+        {
+            public string Container;
+            public string Drive;
+            public bool IsShadowCopy;
+            public readonly List<Artifact> Artifacts = new List<Artifact>();
+
+            /// <summary>A data drive has an $MFT but no Windows folder.</summary>
+            public bool IsInstallation { get { return Artifacts.Any(a => a.Kind != ArtifactKind.Mft); } }
+        }
+
+        /// <summary>Null when the evidence has no Windows folder tree or belongs to another intake.</summary>
+        /// <param name="relocated">Original paths of files that extraction moved because their path was too long.</param>
+        public static WindowsTree Inspect(string evidenceRoot, IEnumerable<EvidenceFile> files, List<string> warnings,
+            Dictionary<string, string> relocated = null)
+        {
+            var volumes = new Dictionary<string, Volume>(StringComparer.OrdinalIgnoreCase);
+            var looseMfts = new List<Artifact>();
+            bool hasCollectorOutput = false;
+            foreach (KeyValuePair<string, EvidenceFile> item in RestoreOriginalPaths(files, relocated, warnings))
+            {
+                EvidenceFile file = item.Value;
+                string[] parts = item.Key.Split('/');
+                if (IsCollectorOutput(parts)) hasCollectorOutput = true;
+                int start;
+                ArtifactKind kind = Classify(parts, out start);
+                if (kind == ArtifactKind.None && Same(parts[parts.Length - 1], MftName))
+                    looseMfts.Add(new Artifact { Kind = ArtifactKind.Mft, Parts = parts, File = file });
+                if (kind != ArtifactKind.None) AddToVolume(volumes, new Artifact { Kind = kind, Parts = parts, File = file }, start);
+            }
+            if (volumes.Count == 0) return null;
+            // Copies without a drive folder: HOST1/$MFT belongs to HOST1/Windows.
+            int unplaced = looseMfts.Count(mft => !TryAddToInstallation(volumes, mft));
+            if (unplaced > 0)
+                warnings.Add(unplaced + " $MFT file(s) were not read, because they do not lie next to a Windows folder.");
+            if (hasCollectorOutput)
+            {
+                warnings.Add("A Windows folder tree lies next to the output of this collector and was not analyzed. Open its folder separately: " +
+                    DescribeVolumes(volumes.Values) + ".");
+                return null;
+            }
+
+            List<Volume> ordered = volumes.Values.OrderByDescending(v => v.IsInstallation).ThenBy(v => v.IsShadowCopy)
+                .ThenByDescending(v => v.Artifacts.Count).ThenByDescending(v => v.Drive == "C")
+                .ThenBy(v => v.Container, StringComparer.OrdinalIgnoreCase).ThenBy(v => v.Drive, StringComparer.OrdinalIgnoreCase).ToList();
+            Volume chosen = ordered[0];
+            List<Volume> others = ordered.Skip(1).Where(v => v.IsInstallation).ToList();
+            if (others.Count > 0)
+                warnings.Add("This input has more than one Windows installation (several hosts, drives or shadow copies). Only " + Describe(chosen) +
+                    " was analyzed. Open the others separately: " + DescribeVolumes(others) + ".");
+            List<Volume> dataDrives = ordered.Skip(1).Where(v => !v.IsInstallation).ToList();
+            if (dataDrives.Count > 0)
+                warnings.Add("The $MFT of other drives was not read: " + DescribeVolumes(dataDrives) + ".");
+            return BuildTree(evidenceRoot, chosen, warnings);
+        }
+
+        // Extraction moves files with long paths to __longpath__/<hash of the original path>/. Without an index
+        // (another extractor), the hash shows which folder of the other artifacts a file came from.
+        private static List<KeyValuePair<string, EvidenceFile>> RestoreOriginalPaths(IEnumerable<EvidenceFile> files,
+            Dictionary<string, string> relocated, List<string> warnings)
+        {
+            var result = new List<KeyValuePair<string, EvidenceFile>>();
+            var unknown = new List<KeyValuePair<string, EvidenceFile>>();
+            var folders = new HashSet<string>(StringComparer.Ordinal);
+            foreach (EvidenceFile file in files ?? Enumerable.Empty<EvidenceFile>())
+            {
+                if (file == null || string.IsNullOrEmpty(file.RelPath)) continue;
+                string path = file.RelPath.Replace('\\', '/'), original;
+                bool isMoved = path.StartsWith(ArchiveIntake.LongPathFolder + "/", StringComparison.Ordinal);
+                if (isMoved && relocated != null && relocated.TryGetValue(path, out original)) path = original;
+                else if (isMoved)
+                {
+                    unknown.Add(new KeyValuePair<string, EvidenceFile>(path, file));
+                    continue;
+                }
+                result.Add(new KeyValuePair<string, EvidenceFile>(path, file));
+                if (folders.Count < MaxCandidateFolders && IsWindowsArtifactPath(path)) folders.Add(path.Substring(0, path.LastIndexOf('/') + 1));
+            }
+            AddSiblingFolders(folders);
+
+            int lost = 0;
+            foreach (KeyValuePair<string, EvidenceFile> item in unknown)
+            {
+                string[] parts = item.Key.Split('/');
+                string name = parts[parts.Length - 1].Replace("%0025", "%");
+                string folder = parts.Length == 3 ? folders.FirstOrDefault(f => ArchiveIntake.RelocationKey(f.Replace("%0025", "%") + name) == parts[1]) : null;
+                if (folder != null) result.Add(new KeyValuePair<string, EvidenceFile>(folder + name, item.Value));
+                else if (name.EndsWith(".evtx", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".pf", StringComparison.OrdinalIgnoreCase)) lost++;
+            }
+            if (lost > 0)
+                warnings.Add(lost + " event log or Prefetch file(s) were not read: extraction moved them to " + ArchiveIntake.LongPathFolder +
+                    " because of their long paths, and their original place is unknown. Unpack the archive to a short path and open that folder.");
+            return result;
+        }
+
+        // Long names move first, so the Prefetch folder can be known only from the logs next to it.
+        private static void AddSiblingFolders(HashSet<string> folders)
+        {
+            foreach (string folder in folders.ToList())
+            {
+                int windows = folder.IndexOf("/Windows/", StringComparison.OrdinalIgnoreCase);
+                string root = windows >= 0 ? folder.Substring(0, windows + 9) : folder.StartsWith("Windows/", StringComparison.OrdinalIgnoreCase) ? folder.Substring(0, 8) : null;
+                if (root == null) continue;
+                folders.Add(root + "Prefetch/");
+                folders.Add(root + "prefetch/");
+                foreach (string system in new[] { "System32", "system32" })
+                    foreach (string logs in new[] { "Logs", "logs" })
+                        folders.Add(root + system + "/winevt/" + logs + "/");
+            }
+        }
+
+        /// <summary>True for a path that Windows itself uses for an artifact, wherever the evidence holds it.</summary>
+        internal static bool IsWindowsArtifactPath(string relativePath)
+        {
+            int start;
+            return Classify((relativePath ?? "").Split('/', '\\'), out start) != ArtifactKind.None;
+        }
+
+        /// <summary>Computer name of the newest event in the first readable log; empty when there is none.</summary>
+        public static string ReadHostname(WindowsTree tree)
+        {
+            if (tree == null) return "";
+            foreach (KeyValuePair<string, string> log in tree.EventLogs.Take(3))
+            {
+                string name = EventLogFilteredCsvExporter.ReadNewestComputerName(log.Value);
+                if (name.Length > 0) return Clean(name);
+            }
+            return "";
+        }
+
+        /// <summary>The label this tool gives a log, from a file name that may carry the escapes of a collector.</summary>
+        internal static string GetLogLabel(string fileName)
+        {
+            string name = Path.GetFileNameWithoutExtension(Unescape(fileName));
+            name = name.Replace("%4", "_");
+            const string prefix = "Microsoft-Windows-";
+            return name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? name.Substring(prefix.Length) : name;
+        }
+
+        // Archives are unpacked with %XXXX for characters that are not safe, including the percent sign, and
+        // Velociraptor writes a percent sign as %25.
+        private static string Unescape(string name)
+        {
+            return (name ?? "").Replace("%0025", "%").Replace("%25", "%");
+        }
+
+        // This tool writes these at the top of a case. The same names inside a copied drive mean nothing.
+        private static bool IsCollectorOutput(string[] parts)
+        {
+            string name = parts[parts.Length - 1];
+            bool hasName = Same(name, ArtifactNames.CollectionCoverageJson) ||
+                (parts.Length > 1 && Same(parts[parts.Length - 2], "EventLogs") && name.EndsWith(".evtx", StringComparison.OrdinalIgnoreCase));
+            return hasName && !parts.Take(parts.Length - 1).Any(p => Same(p, "Windows") || Same(p, "Users") || Same(p, "ProgramData") ||
+                DriveSegment.IsMatch(Unescape(p)) || ShadowDeviceSegment.IsMatch(Unescape(p)));
+        }
+
+        /// <param name="start">Index of the first part below the drive.</param>
+        private static ArtifactKind Classify(string[] parts, out int start)
+        {
+            int last = parts.Length - 1;
+            string name = parts[last];
+            start = last - 4;
+            if (EndsWithFolders(parts, "Windows", "System32", "winevt", "Logs") && name.EndsWith(".evtx", StringComparison.OrdinalIgnoreCase)) return ArtifactKind.EventLog;
+            start = last - 3;
+            if (EndsWithFolders(parts, "Windows", "System32", "config") && Same(name, "SYSTEM")) return ArtifactKind.SystemHive;
+            if (EndsWithFolders(parts, "Windows", "System32", "sru") && Same(name, "SRUDB.dat")) return ArtifactKind.Srum;
+            if (EndsWithFolders(parts, "Windows", "AppCompat", "Programs") && Same(name, "Amcache.hve")) return ArtifactKind.Amcache;
+            start = last - 2;
+            if (EndsWithFolders(parts, "Windows", "Prefetch") && name.EndsWith(".pf", StringComparison.OrdinalIgnoreCase)) return ArtifactKind.Prefetch;
+            start = last;
+            if (Same(name, MftName) && (last == 0 || IsVolumeSegment(parts[last - 1]))) return ArtifactKind.Mft;
+            return ArtifactKind.None;
+        }
+
+        private static bool IsVolumeSegment(string part)
+        {
+            string name = Unescape(part);
+            return DriveSegment.IsMatch(name) || ShadowDeviceSegment.IsMatch(name);
+        }
+
+        private static bool EndsWithFolders(string[] parts, params string[] folders)
+        {
+            int start = parts.Length - 1 - folders.Length;
+            if (start < 0) return false;
+            for (int i = 0; i < folders.Length; i++)
+                if (!Same(parts[start + i], folders[i])) return false;
+            return true;
+        }
+
+        private static bool TryAddToInstallation(Dictionary<string, Volume> volumes, Artifact mft)
+        {
+            Volume volume;
+            string container = string.Join("/", mft.Parts.Take(mft.Parts.Length - 1).ToArray());
+            if (!volumes.TryGetValue(container + "\n", out volume)) return false;
+            volume.Artifacts.Add(mft);
+            return true;
+        }
+
+        private static void AddToVolume(Dictionary<string, Volume> volumes, Artifact artifact, int start)
+        {
+            string[] parts = artifact.Parts;
+            string drive = "";
+            int container = start;
+            if (start > 0 && IsVolumeSegment(parts[start - 1]))
+            {
+                container--;
+                string segment = Unescape(parts[start - 1]);
+                Match letter = DriveSegment.Match(segment);
+                drive = letter.Success ? letter.Groups["letter"].Value.ToUpperInvariant() : segment;
+            }
+            bool isShadowCopy = parts.Take(start).Select(Unescape).Any(p => ShadowFolderSegment.IsMatch(p) || ShadowDeviceSegment.IsMatch(p));
+            // Velociraptor can take the files of one host through several accessors.
+            if (container > 1 && Same(parts[container - 2], "uploads") && VelociraptorAccessors.Contains(parts[container - 1], StringComparer.OrdinalIgnoreCase))
+                container--;
+
+            string containerPath = string.Join("/", parts.Take(container).ToArray());
+            string key = containerPath + "\n" + drive;
+            Volume volume;
+            if (!volumes.TryGetValue(key, out volume))
+                volumes[key] = volume = new Volume { Container = containerPath, Drive = drive, IsShadowCopy = isShadowCopy };
+            volume.Artifacts.Add(artifact);
+        }
+
+        private static WindowsTree BuildTree(string evidenceRoot, Volume volume, List<string> warnings)
+        {
+            var copies = new List<string>();
+            Func<Artifact, string> locate = a => Path.Combine(evidenceRoot, a.File.RelPath.Replace('/', '\\'));
+            Func<IEnumerable<Artifact>, string> choose = delegate(IEnumerable<Artifact> candidates)
+            {
+                List<Artifact> sorted = candidates.OrderByDescending(a => a.File.SizeBytes).ThenBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase).ToList();
+                if (sorted.Count == 0) return null;
+                copies.AddRange(sorted.Skip(1).Where(a => string.IsNullOrEmpty(a.File.Sha256) || !Same(a.File.Sha256, sorted[0].File.Sha256)).Select(a => a.OriginalPath));
+                return locate(sorted[0]);
+            };
+            ILookup<ArtifactKind, Artifact> byKind = volume.Artifacts.ToLookup(a => a.Kind);
+            var tree = new WindowsTree
+            {
+                MftPath = choose(byKind[ArtifactKind.Mft]),
+                SystemHivePath = choose(byKind[ArtifactKind.SystemHive]),
+                AmcachePath = choose(byKind[ArtifactKind.Amcache]),
+                SrumPath = choose(byKind[ArtifactKind.Srum])
+            };
+
+            foreach (IGrouping<string, Artifact> prefetch in byKind[ArtifactKind.Prefetch].GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase))
+                tree.PrefetchFiles.Add(choose(prefetch));
+
+            Dictionary<string, List<Artifact>> logs = byKind[ArtifactKind.EventLog].GroupBy(a => GetLogLabel(a.Name), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            foreach (string label in LogLabels)
+            {
+                List<Artifact> candidates;
+                if (!logs.TryGetValue(label, out candidates)) continue;
+                tree.EventLogs.Add(new KeyValuePair<string, string>(label, choose(candidates)));
+                logs.Remove(label);
+            }
+            if (logs.Count > 0)
+                warnings.Add(logs.Count + " of " + (logs.Count + tree.EventLogs.Count) + " event logs were not read, because they rarely help an investigation, for example " +
+                    string.Join(", ", logs.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).Take(MaxReportedNames).Select(Clean).ToArray()) +
+                    ". Examine them with another tool if they matter.");
+            if (copies.Count > 0)
+                warnings.Add(copies.Count + " further copy or copies of artifacts with other content were not read; the largest copy was used: " +
+                    string.Join(", ", copies.Take(MaxReportedNames).Select(Clean).ToArray()) + ".");
+            return tree;
+        }
+
+        private static string DescribeVolumes(IEnumerable<Volume> volumes)
+        {
+            List<string> names = volumes.Select(Describe).ToList();
+            string text = string.Join(", ", names.Take(MaxReportedNames).ToArray());
+            return names.Count > MaxReportedNames ? text + " and " + (names.Count - MaxReportedNames) + " more" : text;
+        }
+
+        private static string Describe(Volume volume)
+        {
+            string name = volume.Container + (volume.Container.Length > 0 && volume.Drive.Length > 0 ? "/" : "") + volume.Drive;
+            return name.Length == 0 ? "the top folder" : "\"" + Clean(name) + "\"";
+        }
+
+        // Names come from the evidence.
+        private static string Clean(string name)
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (char c in name)
+            {
+                if (text.Length >= 120) { text.Append("..."); break; }
+                text.Append(char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format ? '?' : c);
+            }
+            return text.ToString();
+        }
+
+        private static bool Same(string a, string b)
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

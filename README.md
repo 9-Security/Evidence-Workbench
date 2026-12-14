@@ -21,7 +21,7 @@ same-tag documentation to confirm any binary's actual capability set.
 
 9SEC Evidence Workbench can also analyze artifacts **anyone** already collected — point it at a folder or evidence archive and it runs the same facts-only correlation pipeline:
 
-- `9SEC_EvidW.exe -analyze <folder-or-archive> [out.json]` — ingest a folder or ZIP/TAR/TAR.GZ/TGZ archive; UAC output is detected, indexed, and normalized where supported → `summary_v3` JSON. Pass `-` instead of a path to read the evidence path from stdin.
+- `9SEC_EvidW.exe -analyze <folder-or-archive> [out.json]` — ingest a folder or ZIP/TAR/TAR.GZ/TGZ archive; UAC output and Windows files under their original paths (KAPE, Velociraptor, CyLR, manual copies) are detected and normalized where supported → `summary_v3` JSON. Pass `-` instead of a path to read the evidence path from stdin.
 - `9SEC_EvidW.exe -diff <baseline> <target> [out.json]` — compare two folders or evidence archives through their normalized facts → `diff_v1` Added/Modified/Removed JSON.
 - `9SEC_EvidW.exe -correlate <out.json> <pathA> <pathB> [...]` — cross-host shared-entity + temporal correlation → `correlation_v1` JSON.
 - `9SEC_EvidW.exe -graph <seedType> <seedValue> <maxDepth> <out.json> <path...>` — multi-hop investigation graph from a seed entity → `graph_v1` JSON. `maxDepth` must be a positive integer; any other value is rejected with exit code `2`.

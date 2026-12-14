@@ -214,6 +214,10 @@ namespace IR_Collect.Tests
             failed += RunOne("EventLog_limit_note_is_bounded", EventLog_limit_note_is_bounded, sb) ? 0 : 1;
             failed += RunOne("EventLog_id_needs_its_source", EventLog_id_needs_its_source, sb) ? 0 : 1;
             failed += RunOne("EventLog_old_limited_csv_is_rebuilt", EventLog_old_limited_csv_is_rebuilt, sb) ? 0 : 1;
+            failed += RunOne("WindowsTree_reads_layouts_of_other_collectors", WindowsTree_reads_layouts_of_other_collectors, sb) ? 0 : 1;
+            failed += RunOne("WindowsTree_keeps_hosts_apart", WindowsTree_keeps_hosts_apart, sb) ? 0 : 1;
+            failed += RunOne("WindowsTree_finds_relocated_files", WindowsTree_finds_relocated_files, sb) ? 0 : 1;
+            failed += RunOne("WindowsTree_case_has_event_facts", WindowsTree_case_has_event_facts, sb) ? 0 : 1;
             failed += RunOne("OutputSchemas_required_fields_present_in_generated_json", OutputSchemas_required_fields_present_in_generated_json, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_demo_case_trips_expected_rules", GuidedHunt_demo_case_trips_expected_rules, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_unix_sshbrute_001_verified_high_and_text_medium", GuidedHunt_unix_sshbrute_001_verified_high_and_text_medium, sb) ? 0 : 1;

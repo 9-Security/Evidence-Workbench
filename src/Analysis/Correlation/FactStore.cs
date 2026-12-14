@@ -215,7 +215,11 @@ namespace IR_Collect.Analysis.Correlation
 
             // Prefetch (.pf) execution evidence: a directory of raw .pf, parsed in-place.
             string prefetchDir = Path.Combine(basePath, "Prefetch");
-            if (Directory.Exists(prefetchDir))
+            if (c.WindowsTree != null)
+            {
+                store.Facts.AddRange(Normalizers.PrefetchNormalizer.ToFacts(c.WindowsTree.PrefetchFiles));
+            }
+            else if (Directory.Exists(prefetchDir))
             {
                 var prefetchFacts = Normalizers.PrefetchNormalizer.ToFacts(prefetchDir);
                 store.Facts.AddRange(prefetchFacts);
@@ -349,7 +353,7 @@ namespace IR_Collect.Analysis.Correlation
                 store.Facts.AddRange(shellFacts);
             }
 
-            foreach (var kvp in ResolveEventLogFilteredCsvPaths(c, basePath))
+            foreach (var kvp in ResolveEventLogFilteredCsvPaths(c, CaseManager.GetCollectedRoot(c)))
             {
                 var eventLogFacts = Normalizers.EventLogNormalizer.ToFacts(kvp.Value, kvp.Key);
                 store.Facts.AddRange(eventLogFacts);
@@ -493,6 +497,7 @@ namespace IR_Collect.Analysis.Correlation
             string resolved = CaseManager.ResolveArtifactPath(c, fileName);
             if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
                 return resolved;
+            if (c != null && c.WindowsTree != null) return null;
             string combined = Path.Combine(basePath, fileName);
             return File.Exists(combined) ? combined : null;
         }
@@ -500,7 +505,7 @@ namespace IR_Collect.Analysis.Correlation
         /// <summary>傳回 logLabel -> 完整路徑，僅包含 *_filtered.csv 的 Event Log CSV。</summary>
         internal static Dictionary<string, string> GetEventLogFilteredCsvPaths(CaseData c)
         {
-            return ResolveEventLogFilteredCsvPaths(c, c != null ? (c.ExtractPath ?? "") : "");
+            return ResolveEventLogFilteredCsvPaths(c, CaseManager.GetCollectedRoot(c));
         }
 
         private static Dictionary<string, string> ResolveEventLogFilteredCsvPaths(CaseData c, string basePath)
@@ -518,6 +523,7 @@ namespace IR_Collect.Analysis.Correlation
                     result[logLabel] = kvp.Value;
                 }
             }
+            if (string.IsNullOrEmpty(basePath)) return result;
             string eventLogsDir = Path.Combine(basePath, "EventLogs");
             if (Directory.Exists(eventLogsDir))
             {

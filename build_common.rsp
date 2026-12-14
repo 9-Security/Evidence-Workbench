@@ -42,6 +42,7 @@ src\Analysis\ArchiveIntake.cs
 src\Analysis\UacEvidenceIntake.cs
 src\Analysis\AnalysisCli.cs
 src\Analysis\RawArtifactCsvDeriver.cs
+src\Analysis\WindowsTreeIntake.cs
 src\Analysis\UacArtifactCsvDeriver.cs
 src\Analysis\UacStructuredArtifactDeriver.cs
 src\Analysis\BinaryPlistReader.cs
@@ -197,3 +198,4 @@ src\Tests\UnixHuntR7SelfTests.cs
 src\Tests\UnixHuntR8SelfTests.cs
 src\Tests\UnixHuntR9SelfTests.cs
 src\Tests\EventLogLimitSelfTests.cs
+src\Tests\WindowsTreeSelfTests.cs
