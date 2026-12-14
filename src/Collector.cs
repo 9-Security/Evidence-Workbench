@@ -532,11 +532,14 @@ namespace IR_Collect
             foreach (string label in missingRawLabels)
                 missing.Add(Path.Combine("EventLogs", label + ".evtx"));
 
-            string detail = "raw EVTX plus filtered CSV views";
+            string detail = "raw EVTX plus filtered CSV views; " + EventLogLimitNote.NewestPolicy;
             if (missingFilteredLabels.Count > 0)
                 detail += "; missing filtered CSV for: " + string.Join(", ", missingFilteredLabels.ToArray());
             if (missingRawLabels.Count > 0)
                 detail += "; missing raw EVTX for: " + string.Join(", ", missingRawLabels.ToArray());
+            string limitNote = IR_Collect.Collectors.LogCollector.GetLimitNote(logsDir);
+            if (limitNote.Length > 0)
+                detail += "; " + limitNote;
 
             return CreateCoverageStep("Event Logs", failed, present, missing.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), detail);
         }

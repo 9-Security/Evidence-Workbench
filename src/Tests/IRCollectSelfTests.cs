@@ -210,6 +210,10 @@ namespace IR_Collect.Tests
             failed += RunOne("GuidedHunt_flags_prefetch_dll_sideload", GuidedHunt_flags_prefetch_dll_sideload, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_execution_from_suspicious_path", GuidedHunt_flags_execution_from_suspicious_path, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_event_log_cleared", GuidedHunt_flags_event_log_cleared, sb) ? 0 : 1;
+            failed += RunOne("EventLog_limit_keeps_newest_and_key_events", EventLog_limit_keeps_newest_and_key_events, sb) ? 0 : 1;
+            failed += RunOne("EventLog_limit_note_is_bounded", EventLog_limit_note_is_bounded, sb) ? 0 : 1;
+            failed += RunOne("EventLog_id_needs_its_source", EventLog_id_needs_its_source, sb) ? 0 : 1;
+            failed += RunOne("EventLog_old_limited_csv_is_rebuilt", EventLog_old_limited_csv_is_rebuilt, sb) ? 0 : 1;
             failed += RunOne("OutputSchemas_required_fields_present_in_generated_json", OutputSchemas_required_fields_present_in_generated_json, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_demo_case_trips_expected_rules", GuidedHunt_demo_case_trips_expected_rules, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_unix_sshbrute_001_verified_high_and_text_medium", GuidedHunt_unix_sshbrute_001_verified_high_and_text_medium, sb) ? 0 : 1;

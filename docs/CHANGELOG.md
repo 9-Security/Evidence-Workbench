@@ -7,6 +7,11 @@
 
 ## [Unreleased]
 
+### Fixed
+- **事件記錄超過上限時遺漏最新事件**：filtered CSV 每個 log 最多 `EventLogMaxEvents`（預設 10,000）筆，原本保留分析窗內**最舊**的事件且沒有警告，繁忙主機的事件調查時段可能整段消失。現在保留最新的事件，並為每種重要事件（服務安裝、排程工作、帳號與群組變更、清除記錄、Defender 偵測、RDP 驗證）另保留最多上限 1% 的較早紀錄。略過的筆數與時間範圍寫入載入警告與 `collection_coverage.json`；離線讀取 EVTX 時也列出早於分析窗、沒有時間，以及讀取期間遺失的事件數。
+- **舊案件自動重讀**：舊版收集的 filtered CSV（50 列以上）若未包含同案 EVTX 的最後 5 筆事件，表示已被截斷；載入時改由 EVTX 重新產生並顯示警告，寫入分析工作區，不修改證據。
+- **事件編號未檢查來源**：`GH-LOGCLEAR-001` 對編號 1102 不檢查 provider，遠端桌面用戶端等記錄的一般事件被誤報為 High「事件記錄遭清除」。現在事件編號與 provider 需相符才套用已知意義；例如 Application 中 EventSystem 的 4625 不再標為 `LogonFailed`，System 中 Kernel-Boot 的 25 不再標為 `RdpSessionReconnected`。沒有 provider 的列維持原有的動作名稱；`GH-LOGCLEAR-001` 則只接受 Security 記錄中沒有 provider 的 1102。
+
 ## [0.28.0] — 2026-12-13
 
 > 本版主題：**證據可信度與 Unix 指令規則**。修正受調查主機上的使用者可偽造分析紀錄的問題（v0.27.0 與更早版本受影響），建議升級。CSV 欄位與 JSON schema 不變；既有案件請由原始收集資料重新分析。

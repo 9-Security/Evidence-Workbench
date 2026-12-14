@@ -650,11 +650,52 @@ namespace IR_Collect.Analysis
             return newCase;
         }
 
+        // Collectors before v0.29.0 kept the oldest events of a log that was over the limit, so the newest are
+        // missing. The EVTX file is exported before the CSV, so a complete CSV contains its last events. A CSV
+        // with a few rows can belong to a quiet log whose last events are older than the collected window.
+        private static bool MayMissNewestEvents(CaseData c, string csvPath, string evtxPath)
+        {
+            const int minimumRows = 50;
+            CollectionCoverageStep step = FindEventLogCoverageStep(c);
+            if (step != null && (step.Detail ?? "").IndexOf(EventLogLimitNote.NewestPolicy, StringComparison.Ordinal) >= 0)
+                return false;
+            if (IsPathUnderRoot(csvPath, c.AnalysisPath))
+                return false;
+            try
+            {
+                List<Dictionary<string, string>> rows = CorrelationCsvHelper.ReadCsv(csvPath);
+                return rows.Count >= minimumRows && EventLogFilteredCsvExporter.AreLastEventsMissing(evtxPath, rows);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning("MayMissNewestEvents: " + ex.Message);
+                return false;
+            }
+        }
+
+        private static CollectionCoverageStep FindEventLogCoverageStep(CaseData c)
+        {
+            if (c == null || c.CollectionCoverage == null || c.CollectionCoverage.Steps == null) return null;
+            return c.CollectionCoverage.Steps.FirstOrDefault(s => s != null && string.Equals(s.Step, "Event Logs", StringComparison.Ordinal));
+        }
+
+        // The collector records what its event limit left out; repeat it where the analyst looks.
+        private static void WarnForCollectedEventLogLimit(CaseData c)
+        {
+            CollectionCoverageStep step = FindEventLogCoverageStep(c);
+            string detail = step != null ? step.Detail ?? "" : "";
+            int start = detail.IndexOf(EventLogLimitNote.Prefix, StringComparison.Ordinal);
+            if (start < 0) return;
+            string note = EventLogDataHelper.SanitizeSingleLine(detail.Substring(start, Math.Min(detail.Length - start, 1200)));
+            AddLoadWarning(c, note);
+        }
+
         private static void TryRebuildFilteredEventLogsFromEvtx(CaseData c)
         {
             if (c == null || c.Artifacts == null || string.IsNullOrEmpty(c.ExtractPath) || !Directory.Exists(c.ExtractPath))
                 return;
 
+            WarnForCollectedEventLogLimit(c);
             RebuildFilteredEventLogs(c, false);
         }
 
@@ -678,15 +719,19 @@ namespace IR_Collect.Analysis
                 return result;
             }
 
+            var exportStats = new List<EventLogExportStats>();
+            var readAgainLabels = new List<string>();
             foreach (var kvp in evtxFiles)
             {
                 string logLabel = kvp.Key;
                 string evtxPath = kvp.Value;
                 string targetFile = logLabel + ArtifactNames.EventLogFilteredSuffix;
                 string existingCsvPath = ResolveArtifactPath(c, targetFile);
+                bool readAgain = false;
 
                 if (!overwriteExisting && !string.IsNullOrEmpty(existingCsvPath) &&
-                    File.Exists(existingCsvPath) && new FileInfo(existingCsvPath).Length > 0)
+                    File.Exists(existingCsvPath) && new FileInfo(existingCsvPath).Length > 0 &&
+                    !(readAgain = MayMissNewestEvents(c, existingCsvPath, evtxPath)))
                 {
                     RegisterArtifact(c, existingCsvPath);
                     result.SkippedLogs++;
@@ -704,8 +749,11 @@ namespace IR_Collect.Analysis
                 int count;
                 string windowDescription;
                 string error;
-                if (EventLogFilteredCsvExporter.TryExportFromEvtxFile(evtxPath, csvPath, result.EffectiveDaysBack, result.MaxEventsPerLog, out count, out windowDescription, out error))
+                EventLogExportStats stats;
+                if (EventLogFilteredCsvExporter.TryExportFromEvtxFile(evtxPath, csvPath, result.EffectiveDaysBack, result.MaxEventsPerLog, out count, out windowDescription, out error, out stats))
                 {
+                    exportStats.Add(stats);
+                    if (readAgain) readAgainLabels.Add(logLabel);
                     RegisterArtifact(c, csvPath);
                     if (!c.RebuiltEventLogLabels.Any(x => string.Equals(x, logLabel, StringComparison.OrdinalIgnoreCase)))
                         c.RebuiltEventLogLabels.Add(logLabel);
@@ -727,6 +775,16 @@ namespace IR_Collect.Analysis
             RemoveLoadWarningsWithPrefix(c, OfflineEventLogRebuildWarningPrefix);
             if (result.FailedLogs > 0)
                 AddLoadWarning(c, OfflineEventLogWarning(result.RebuiltLogs, evtxFiles.Count));
+
+            string limitNote = EventLogLimitNote.Build(exportStats);
+            if (result.RebuiltLogs > 0 && result.SkippedLogs == 0 && result.FailedLogs == 0)
+                RemoveLoadWarningsWithPrefix(c, EventLogLimitNote.Prefix);
+            if (limitNote.Length > 0)
+                AddLoadWarning(c, limitNote);
+            if (readAgainLabels.Count > 0)
+                AddLoadWarning(c, "An older collector left out the newest events of " + readAgainLabels.Count +
+                    " event log(s), so they were read again from EVTX: " + EventLogDataHelper.SanitizeSingleLine(string.Join(", ", readAgainLabels.Take(5).ToArray())) +
+                    ". The collected CSV files stay unchanged in the evidence.");
 
             result.Detail = overwriteExisting
                 ? "Filtered CSVs were rebuilt using the current EventLogDays/EventLogMaxEvents settings."

@@ -167,6 +167,8 @@ src\Utils\SrumExporter.cs
 src\Utils\EseReader.cs
 src\Utils\EventLogDataHelper.cs
 src\Utils\EventLogFilteredCsvExporter.cs
+src\Utils\EventLogSelector.cs
+src\Utils\EventLogSource.cs
 src\Utils\AtomicFile.cs
 src\Utils\ShellBagsParser.cs
 src\AssemblyInfo.cs
@@ -194,3 +196,4 @@ src\Tests\UnixHuntR7SelfTests.cs
 
 src\Tests\UnixHuntR8SelfTests.cs
 src\Tests\UnixHuntR9SelfTests.cs
+src\Tests\EventLogLimitSelfTests.cs

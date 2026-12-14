@@ -45,7 +45,10 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
 
                 string id = SourcePrefix + "_" + logLabel + "_" + i;
                 string source = SourcePrefix + ":" + logLabel;
-                string action = InferAction(eventId, provider, eventData);
+                // An id from another source has no known meaning: no action name and no extra entities.
+                string knownId = EventLogSource.IsExpected(eventId, provider, logLabel) ? eventId : "";
+                string action = InferAction(knownId, provider, eventData);
+                if (action == "Event" && !string.IsNullOrWhiteSpace(eventId)) action = "EventId " + eventId.Trim();
 
                 var fact = new Fact(id, time, source, action);
                 FactTimeMetadata.Apply(fact,
@@ -91,10 +94,10 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 string pathFromMessage = TryExtractPathFromMessage(message);
                 AddPathEntityIfPresent(fact, pathFromMessage);
 
-                ApplyPhase3LateralMovementEnrichment(fact, eventId, eventData, computer, message);
+                ApplyPhase3LateralMovementEnrichment(fact, knownId, eventData, computer, message);
                 string parserBase = BuildParserNote(flattenedEventData, pathFromMessage);
                 fact.ParserNote = parserBase;
-                AppendPhase3SupplementalParserNote(fact, eventId, eventData);
+                AppendPhase3SupplementalParserNote(fact, knownId, eventData);
                 fact.FallbackUsed = !string.IsNullOrWhiteSpace(parserBase);
 
                 if (!hasUsableTime)

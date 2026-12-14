@@ -458,13 +458,13 @@ namespace IR_Collect.Analysis
         private static void AddEventLogClearedRule(GuidedHuntResult result, List<Fact> facts)
         {
             // Security 1102 (audit log cleared) and System 104 (a log was cleared, from the Eventlog
-            // provider) are near-certain anti-forensic actions (T1070.001) and very low false-positive.
+            // provider) are near-certain anti-forensic actions (T1070.001). Other sources use the same ids
+            // for routine events, such as the Remote Desktop client, so the source must fit too.
+            const string sourcePrefix = "EventLog:";
             List<Fact> matches = facts.Where(f =>
-                f != null && (f.Source ?? "").StartsWith("EventLog:", StringComparison.OrdinalIgnoreCase) &&
-                GetEntityValues(f, "EventId").Any(id =>
-                    string.Equals(id, "1102", StringComparison.Ordinal) ||
-                    (string.Equals(id, "104", StringComparison.Ordinal) &&
-                     GetEntityValues(f, "Provider").Any(p => p != null && p.IndexOf("Eventlog", StringComparison.OrdinalIgnoreCase) >= 0)))).ToList();
+                f != null && (f.Source ?? "").StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase) &&
+                GetEntityValues(f, "EventId").Any(id => IR_Collect.Utils.EventLogSource.IsLogCleared(
+                    id, GetEntityValues(f, "Provider").FirstOrDefault(), f.Source.Substring(sourcePrefix.Length)))).ToList();
             if (matches.Count == 0)
                 return;
 
