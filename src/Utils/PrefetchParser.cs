@@ -67,6 +67,12 @@ namespace IR_Collect.Utils
             try { files = Directory.GetFiles(prefetchDir, "*.pf"); }
             catch (Exception ex) { result.FallbackUsed = true; result.ParserNotes.Add("Prefetch enumerate failed: " + ex.Message); return result; }
 
+            return ParseFiles(files);
+        }
+
+        public static PrefetchParseResult ParseFiles(IEnumerable<string> files)
+        {
+            var result = new PrefetchParseResult();
             foreach (string f in files)
             {
                 PrefetchEntry e = null;

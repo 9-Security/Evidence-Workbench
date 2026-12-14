@@ -15,10 +15,20 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
 
         public static List<Fact> ToFacts(string prefetchDir)
         {
-            var list = new List<Fact>();
             PrefetchParseResult parsed;
             try { parsed = PrefetchParser.ParseDirectory(prefetchDir); }
-            catch { return list; }
+            catch { return new List<Fact>(); }
+            return ToFacts(parsed);
+        }
+
+        public static List<Fact> ToFacts(IEnumerable<string> prefetchFiles)
+        {
+            return ToFacts(PrefetchParser.ParseFiles(prefetchFiles));
+        }
+
+        private static List<Fact> ToFacts(PrefetchParseResult parsed)
+        {
+            var list = new List<Fact>();
             if (parsed == null) return list;
 
             int idx = 0;

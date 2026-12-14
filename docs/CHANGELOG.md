@@ -7,7 +7,11 @@
 
 ## [Unreleased]
 
+### Added
+- **直接分析其他工具收集的 Windows 資料夾**：`-analyze` 與匯入功能現在依 Windows 原始路徑（如 `Windows\System32\winevt\Logs`）辨識資料，不需要先搬移檔案。適用於保留原始路徑的 KAPE、Velociraptor（`uploads\auto\C%3A\…`、`uploads\ntfs\…`）、CyLR 輸出與手動複製。讀取 38 種常用事件記錄、Prefetch、`$MFT` 與 SRUM，主機名稱取自事件記錄；其餘事件記錄以載入警告列出數量與範例。一份資料含多台主機、多個 Windows 磁碟或磁碟陰影複製時只分析其中一份，並警告應分開開啟的資料夾；其他位置中與本工具輸出同名的檔案不會被採用。解壓縮時因路徑過長而移動的檔案會還原原始路徑。Amcache 與 ShimCache 仍需以系統管理員執行；服務、Run 機碼與 `System32\Tasks` 尚未由原始檔案解析。已用公開的真實 KAPE 收集檔測試；Velociraptor 的路徑格式對照其官方測試檔，CyLR 對照其原始碼，兩者尚未以含事件記錄的真實收集檔驗證。
+
 ### Fixed
+- **資料夾輸入的 MFT 上限**：`$MFT` 筆數達到 `MftMaxEntries` 時，資料夾輸入也會與封存檔輸入一樣顯示載入警告。
 - **事件記錄超過上限時遺漏最新事件**：filtered CSV 每個 log 最多 `EventLogMaxEvents`（預設 10,000）筆，原本保留分析窗內**最舊**的事件且沒有警告，繁忙主機的事件調查時段可能整段消失。現在保留最新的事件，並為每種重要事件（服務安裝、排程工作、帳號與群組變更、清除記錄、Defender 偵測、RDP 驗證）另保留最多上限 1% 的較早紀錄。略過的筆數與時間範圍寫入載入警告與 `collection_coverage.json`；離線讀取 EVTX 時也列出早於分析窗、沒有時間，以及讀取期間遺失的事件數。
 - **舊案件自動重讀**：舊版收集的 filtered CSV（50 列以上）若未包含同案 EVTX 的最後 5 筆事件，表示已被截斷；載入時改由 EVTX 重新產生並顯示警告，寫入分析工作區，不修改證據。
 - **事件編號未檢查來源**：`GH-LOGCLEAR-001` 對編號 1102 不檢查 provider，遠端桌面用戶端等記錄的一般事件被誤報為 High「事件記錄遭清除」。現在事件編號與 provider 需相符才套用已知意義；例如 Application 中 EventSystem 的 4625 不再標為 `LogonFailed`，System 中 Kernel-Boot 的 25 不再標為 `RdpSessionReconnected`。沒有 provider 的列維持原有的動作名稱；`GH-LOGCLEAR-001` 則只接受 Security 記錄中沒有 provider 的 1102。

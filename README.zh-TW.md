@@ -19,7 +19,7 @@
 
 9SEC Evidence Workbench 也能分析**任何人**已採集好的 artifact —— 指向資料夾或證據封裝，即可跑與載入 case 完全相同的 facts-only 關聯管線：
 
-- `9SEC_EvidW.exe -analyze <資料夾或封裝> [out.json]` —— 支援 folder、ZIP、TAR、TAR.GZ/TGZ；UAC 證據會自動辨識、索引並正規化可支援來源 → `summary_v3` JSON。路徑改填 `-` 時由 stdin 讀取證據路徑。
+- `9SEC_EvidW.exe -analyze <資料夾或封裝> [out.json]` —— 支援 folder、ZIP、TAR、TAR.GZ/TGZ；UAC 證據，以及保留原始路徑的 Windows 檔案（KAPE、Velociraptor、CyLR 或手動複製），會自動辨識並正規化可支援來源 → `summary_v3` JSON。路徑改填 `-` 時由 stdin 讀取證據路徑。
 - `9SEC_EvidW.exe -diff <基線> <目標> [out.json]` —— 透過正規化 facts 比較兩個資料夾或證據封裝 → `diff_v1` Added/Modified/Removed JSON。
 - `9SEC_EvidW.exe -correlate <out.json> <路徑A> <路徑B> [...]` —— 跨機 shared-entity + 時間關聯 → `correlation_v1` JSON。
 - `9SEC_EvidW.exe -graph <seedType> <seedValue> <maxDepth> <out.json> <路徑...>` —— 從 seed 實體多跳展開的調查圖 → `graph_v1` JSON。`maxDepth` 須為正整數，其他值會以 exit code `2` 拒絕。

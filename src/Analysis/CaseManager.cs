@@ -47,6 +47,8 @@ namespace IR_Collect.Analysis
         /// <summary>Phase 5.2: rollup digest over the evidence manifest (one hash for the whole input set).</summary>
         public string EvidenceDigest { get; set; }
         public UacEvidenceMetadata UacEvidence { get; set; }
+        /// <summary>Windows artifacts under their original paths, copied by another collector; null otherwise.</summary>
+        public WindowsTree WindowsTree { get; set; }
 
         public CaseData()
         {
@@ -66,6 +68,8 @@ namespace IR_Collect.Analysis
 
      public static class CaseManager
      {
+        private const int MaxWindowsTreeFormatSeconds = 45;
+        private const string NotAtTopWarningPrefix = "The collection is not at the top of the evidence";
         private const string MissingFilteredEventLogWarning = "EVTX event logs are present without filtered CSV. Raw evidence is preserved, but event-derived facts/timeline/export will be limited.";
         private const string MissingOriginalEventLogWarning = "Filtered event CSV is present without original EVTX. Event-derived analysis is available, but raw event record preservation is incomplete.";
         private const string OfflineEventLogRebuildWarningPrefix = "Offline Event Log filtered CSV reconstruction was incomplete:";
@@ -156,7 +160,7 @@ namespace IR_Collect.Analysis
             {
                 string[] collections = folders.Where(d => isWrapped || Directory.Exists(Path.Combine(d, "[root]"))).Select(Path.GetFileName).Take(5).ToArray();
                 if (collections.Length > 0)
-                    warnings.Add("The collection is not at the top of the evidence, so sources that are read only from there are missing, " +
+                    warnings.Add(NotAtTopWarningPrefix + ", so sources that are read only from there are missing, " +
                         "such as persistence, process links and Prefetch. Unpack it if needed and open this folder instead: " +
                         string.Join(", ", collections) + ".");
             }
@@ -236,9 +240,11 @@ namespace IR_Collect.Analysis
              newCase.AnalysisPath = CreateAnalysisWorkspace(caseId);
              newCase.UacEvidence = UacEvidenceIntake.Inspect(newCase.EvidencePath, sourceFormat, newCase.EvidenceFiles);
              WarnForUntrustedUacCanonicalSources(newCase);
-             try { RawArtifactCsvDeriver.DeriveInto(newCase.EvidencePath, newCase.AnalysisPath, newCase.LoadWarnings); }
+             InspectWindowsTree(newCase);
+             try { RawArtifactCsvDeriver.DeriveInto(newCase.EvidencePath, newCase.AnalysisPath, newCase.LoadWarnings, newCase.WindowsTree); }
              catch (Exception ex) { Logger.Warning("LoadCase derive: " + (ex.Message ?? "")); }
-             try { UacArtifactCsvDeriver.DeriveInto(newCase.EvidencePath, newCase.AnalysisPath, newCase.LoadWarnings); }
+             // A Windows folder tree has no Unix artifacts of its own; a bodyfile next to it is from another host.
+            try { if (newCase.WindowsTree == null) UacArtifactCsvDeriver.DeriveInto(newCase.EvidencePath, newCase.AnalysisPath, newCase.LoadWarnings); }
              catch (Exception ex) { Logger.Warning("LoadCase UAC derive: " + (ex.Message ?? "")); }
              UacEvidenceIntake.WriteEvidenceIndex(newCase.EvidencePath, newCase.AnalysisPath,
                  newCase.UacEvidence, newCase.EvidenceFiles, newCase.LoadWarnings);
@@ -254,11 +260,12 @@ namespace IR_Collect.Analysis
              }
              if (string.IsNullOrEmpty(newCase.Hostname) && newCase.UacEvidence != null)
                  newCase.Hostname = newCase.UacEvidence.Hostname;
+             if (string.IsNullOrEmpty(newCase.Hostname)) newCase.Hostname = WindowsTreeIntake.ReadHostname(newCase.WindowsTree);
              if (string.IsNullOrEmpty(newCase.Hostname)) newCase.Hostname = Path.GetFileNameWithoutExtension(zipPath);
 
                           // 3. Scan extracted files once for MFT/artifacts (reduces repeated full-tree walks)
              int mftMax = GetMftMaxEntries();
-              string mftBinPath = null;
+              string mftBinPath = newCase.WindowsTree != null ? newCase.WindowsTree.MftPath : null;
               string mftPreviewPath = null;
               string factStoreDbPath = null;
               foreach (string f in Directory.EnumerateFiles(cacheDir, "*", SearchOption.AllDirectories))
@@ -269,7 +276,7 @@ namespace IR_Collect.Analysis
                  string name = Path.GetFileName(f);
                  if (factStoreDbPath == null && string.Equals(name, ArtifactNames.FactStoreDb, StringComparison.OrdinalIgnoreCase))
                      factStoreDbPath = fullPath;
-                 if (IsUntrustedUacCanonicalSource(newCase, name))
+                 if (IsUntrustedUacCanonicalSource(newCase, name) || IsUntrustedTreeSource(newCase, name))
                      continue;
                  if (mftBinPath == null && string.Equals(name, ArtifactNames.MftDumpBin, StringComparison.OrdinalIgnoreCase))
                  {
@@ -379,8 +386,8 @@ namespace IR_Collect.Analysis
 
               try
               {
-                  string shellMsg;
-                  ShellBagsParser.TryEnsureShellBagsCsv(newCase.EvidencePath, newCase.AnalysisPath, false, out shellMsg);
+                  string shellMsg = "";
+                  if (newCase.WindowsTree == null) ShellBagsParser.TryEnsureShellBagsCsv(newCase.EvidencePath, newCase.AnalysisPath, false, out shellMsg);
                   string shellCsv = Path.Combine(newCase.AnalysisPath, "Registry", ArtifactNames.ShellBagsCsv);
                   if (File.Exists(shellCsv))
                       RegisterArtifact(newCase, Path.GetFullPath(shellCsv));
@@ -406,11 +413,7 @@ namespace IR_Collect.Analysis
                   newCase.MftEntries = parseResult.Entries;
                   if (parseResult.SkippedRecords > 0)
                       newCase.LoadWarnings.Add("MFT parse skipped " + parseResult.SkippedRecords + " malformed record(s).");
-                  if (newCase.MftEntries.Count >= mftMax)
-                  {
-                      newCase.LoadWarnings.Add("MFT load was capped at " + mftMax + " entries. Increase config.ini MftMaxEntries to load more.");
-                      Logger.Info("MFT loaded (capped at " + mftMax + "). Set config.ini MftMaxEntries to load more.");
-                  }
+                  WarnForMftLimit(newCase, mftMax);
               }
               else if (!string.IsNullOrEmpty(mftPreviewPath))
               {
@@ -527,12 +530,14 @@ namespace IR_Collect.Analysis
             newCase.CachePath = newCase.AnalysisPath;
             newCase.UacEvidence = UacEvidenceIntake.Inspect(newCase.EvidencePath, "folder", newCase.EvidenceFiles);
             WarnForUntrustedUacCanonicalSources(newCase);
+             InspectWindowsTree(newCase);
 
             // Derivatives are written only to the analysis workspace. The selected evidence folder
             // remains byte-for-byte unchanged and pre-existing canonical names are not trusted.
-            try { RawArtifactCsvDeriver.DeriveInto(newCase.EvidencePath, newCase.AnalysisPath, newCase.LoadWarnings); }
+            try { RawArtifactCsvDeriver.DeriveInto(newCase.EvidencePath, newCase.AnalysisPath, newCase.LoadWarnings, newCase.WindowsTree); }
             catch (Exception ex) { Logger.Warning("LoadCaseFromFolder derive: " + (ex.Message ?? "")); }
-            try { UacArtifactCsvDeriver.DeriveInto(newCase.EvidencePath, newCase.AnalysisPath, newCase.LoadWarnings); }
+            // A Windows folder tree has no Unix artifacts of its own; a bodyfile next to it is from another host.
+            try { if (newCase.WindowsTree == null) UacArtifactCsvDeriver.DeriveInto(newCase.EvidencePath, newCase.AnalysisPath, newCase.LoadWarnings); }
             catch (Exception ex) { Logger.Warning("LoadCaseFromFolder UAC derive: " + (ex.Message ?? "")); }
             UacEvidenceIntake.WriteEvidenceIndex(newCase.EvidencePath, newCase.AnalysisPath,
                 newCase.UacEvidence, newCase.EvidenceFiles, newCase.LoadWarnings);
@@ -545,10 +550,12 @@ namespace IR_Collect.Analysis
             }
             if (string.IsNullOrEmpty(newCase.Hostname) && newCase.UacEvidence != null)
                 newCase.Hostname = newCase.UacEvidence.Hostname;
+            if (string.IsNullOrEmpty(newCase.Hostname)) newCase.Hostname = WindowsTreeIntake.ReadHostname(newCase.WindowsTree);
             if (string.IsNullOrEmpty(newCase.Hostname)) newCase.Hostname = leaf;
 
             int mftMax = GetMftMaxEntries();
-            string mftBinPath = null, mftPreviewPath = null, factStoreDbPath = null;
+            string mftBinPath = newCase.WindowsTree != null ? newCase.WindowsTree.MftPath : null;
+            string mftPreviewPath = null, factStoreDbPath = null;
             foreach (string f in Directory.EnumerateFiles(newCase.EvidencePath, "*", SearchOption.AllDirectories))
             {
                 string fullPath;
@@ -557,7 +564,7 @@ namespace IR_Collect.Analysis
                 string name = Path.GetFileName(f);
                 if (factStoreDbPath == null && string.Equals(name, ArtifactNames.FactStoreDb, StringComparison.OrdinalIgnoreCase))
                     factStoreDbPath = fullPath;
-                if (IsUntrustedUacCanonicalSource(newCase, name))
+                if (IsUntrustedUacCanonicalSource(newCase, name) || IsUntrustedTreeSource(newCase, name))
                     continue;
                 if (mftBinPath == null && string.Equals(name, ArtifactNames.MftDumpBin, StringComparison.OrdinalIgnoreCase)) { mftBinPath = fullPath; continue; }
                 if (mftPreviewPath == null && string.Equals(name, ArtifactNames.MftPreviewCsv, StringComparison.OrdinalIgnoreCase)) { mftPreviewPath = fullPath; continue; }
@@ -619,8 +626,8 @@ namespace IR_Collect.Analysis
 
             try
             {
-                string shellMsg;
-                ShellBagsParser.TryEnsureShellBagsCsv(newCase.EvidencePath, newCase.AnalysisPath, false, out shellMsg);
+                string shellMsg = "";
+                if (newCase.WindowsTree == null) ShellBagsParser.TryEnsureShellBagsCsv(newCase.EvidencePath, newCase.AnalysisPath, false, out shellMsg);
                 string shellCsv = Path.Combine(newCase.AnalysisPath, "Registry", ArtifactNames.ShellBagsCsv);
                 if (File.Exists(shellCsv)) RegisterArtifact(newCase, Path.GetFullPath(shellCsv));
             }
@@ -631,6 +638,7 @@ namespace IR_Collect.Analysis
                 var pr = IR_Collect.MFT.MftParser.ParseWithDiagnostics(mftBinPath, mftMax);
                 newCase.MftEntries = pr.Entries;
                 if (pr.SkippedRecords > 0) newCase.LoadWarnings.Add("MFT parse skipped " + pr.SkippedRecords + " malformed record(s).");
+                WarnForMftLimit(newCase, mftMax);
             }
             else if (!string.IsNullOrEmpty(mftPreviewPath))
             {
@@ -721,6 +729,10 @@ namespace IR_Collect.Analysis
 
             var exportStats = new List<EventLogExportStats>();
             var readAgainLabels = new List<string>();
+            // A folder of another collector can have dozens of logs: one formatting budget for all of them.
+            int formatSeconds = EventLogFilteredCsvExporter.GetConfiguredFormatBudgetSeconds();
+            DateTime? formatDeadlineUtc = c.WindowsTree != null && formatSeconds > 0
+                ? DateTime.UtcNow.AddSeconds(Math.Min(formatSeconds, MaxWindowsTreeFormatSeconds)) : (DateTime?)null;
             foreach (var kvp in evtxFiles)
             {
                 string logLabel = kvp.Key;
@@ -750,7 +762,7 @@ namespace IR_Collect.Analysis
                 string windowDescription;
                 string error;
                 EventLogExportStats stats;
-                if (EventLogFilteredCsvExporter.TryExportFromEvtxFile(evtxPath, csvPath, result.EffectiveDaysBack, result.MaxEventsPerLog, out count, out windowDescription, out error, out stats))
+                if (EventLogFilteredCsvExporter.TryExportFromEvtxFile(evtxPath, csvPath, result.EffectiveDaysBack, result.MaxEventsPerLog, out count, out windowDescription, out error, out stats, formatDeadlineUtc))
                 {
                     exportStats.Add(stats);
                     if (readAgain) readAgainLabels.Add(logLabel);
@@ -802,12 +814,57 @@ namespace IR_Collect.Analysis
             string factStoreDbPath = !string.IsNullOrEmpty(c.AnalysisPath)
                 ? Path.Combine(c.AnalysisPath, ArtifactNames.FactStoreDb)
                 : null;
-            string mftBinPath = ResolveArtifactPath(c, ArtifactNames.MftDumpBin);
+            string mftBinPath = GetMftPath(c);
             string mftPreviewPath = ResolveArtifactPath(c, ArtifactNames.MftPreviewCsv);
             EvaluateFactStoreFreshness(c, factStoreDbPath, mftBinPath, mftPreviewPath);
         }
 
-        private static Dictionary<string, string> ResolveEvtxEventLogArtifacts(CaseData c)
+        private static string GetMftPath(CaseData c)
+        {
+            return c != null && c.WindowsTree != null ? c.WindowsTree.MftPath : ResolveArtifactPath(c, ArtifactNames.MftDumpBin);
+        }
+
+        private static void WarnForMftLimit(CaseData c, int mftMax)
+        {
+            if (c.MftEntries.Count < mftMax) return;
+            c.LoadWarnings.Add("MFT load was capped at " + mftMax + " entries. Increase config.ini MftMaxEntries to load more.");
+            Logger.Info("MFT loaded (capped at " + mftMax + "). Set config.ini MftMaxEntries to load more.");
+        }
+
+        private static void InspectWindowsTree(CaseData c)
+        {
+            if (c.UacEvidence != null && c.UacEvidence.IsUac) return;
+            Dictionary<string, string> relocated = null;
+            try { relocated = ArchiveIntake.ReadRelocatedPaths(c.EvidencePath); }
+            catch (Exception ex) { AddLoadWarning(c, "The archive entry index was not read: " + ex.Message); }
+            c.WindowsTree = WindowsTreeIntake.Inspect(c.EvidencePath, c.EvidenceFiles, c.LoadWarnings, relocated);
+            // This intake reads an installation at any depth.
+            if (c.WindowsTree != null) RemoveLoadWarningsWithPrefix(c, NotAtTopWarningPrefix);
+        }
+
+        // Next to a Windows folder tree, a file with a name that this tool writes can come from any host.
+        private static bool IsUntrustedTreeSource(CaseData c, string fileName)
+        {
+            if (c.WindowsTree == null) return false;
+            string extension = Path.GetExtension(fileName).ToLowerInvariant();
+            return extension == ".csv" || extension == ".txt" || extension == ".xml" || extension == ".json" ||
+                string.Equals(fileName, ArtifactNames.MftDumpBin, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The folder with files this tool collected; empty when the evidence comes from another collector.</summary>
+        internal static string GetCollectedRoot(CaseData c)
+        {
+            return c == null || c.WindowsTree != null ? "" : c.ExtractPath ?? "";
+        }
+
+        private static List<KeyValuePair<string, string>> ResolveEvtxEventLogArtifacts(CaseData c)
+        {
+            if (c != null && c.WindowsTree != null)
+                return c.WindowsTree.EventLogs;
+            return FindCollectedEventLogs(c).ToList();
+        }
+
+        private static Dictionary<string, string> FindCollectedEventLogs(CaseData c)
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (c == null || c.Artifacts == null)
@@ -976,6 +1033,8 @@ namespace IR_Collect.Analysis
                 if (File.Exists(generated))
                     return generated;
             }
+            if (c.WindowsTree != null)
+                return null;
             string root = !string.IsNullOrEmpty(c.EvidencePath) ? c.EvidencePath : c.ExtractPath;
             if (string.IsNullOrEmpty(root))
                 return null;
@@ -1150,7 +1209,7 @@ namespace IR_Collect.Analysis
                 ResolveArtifactPath(c, ArtifactNames.ScheduledTasksXml),
                 ResolveArtifactPath(c, ArtifactNames.UsnJournalCsv),
                 ResolveArtifactPath(c, ArtifactNames.ShellBagsCsv),
-                !string.IsNullOrEmpty(mftBinPath) ? mftBinPath : ResolveArtifactPath(c, ArtifactNames.MftDumpBin),
+                !string.IsNullOrEmpty(mftBinPath) ? mftBinPath : GetMftPath(c),
                 !string.IsNullOrEmpty(mftPreviewPath) ? mftPreviewPath : ResolveArtifactPath(c, ArtifactNames.MftPreviewCsv)
             })
             {
@@ -1171,13 +1230,13 @@ namespace IR_Collect.Analysis
             if (c != null && !string.IsNullOrEmpty(c.ExtractPath))
             {
                 string prefetchDir = Path.Combine(c.ExtractPath, "Prefetch");
-                if (Directory.Exists(prefetchDir))
+                IEnumerable<string> prefetchFiles = c.WindowsTree != null ? c.WindowsTree.PrefetchFiles
+                    : Directory.Exists(prefetchDir) ? Directory.EnumerateFiles(prefetchDir, "*.pf", SearchOption.TopDirectoryOnly)
+                    : Enumerable.Empty<string>();
+                foreach (string prefetch in prefetchFiles)
                 {
-                    foreach (string prefetch in Directory.EnumerateFiles(prefetchDir, "*.pf", SearchOption.TopDirectoryOnly))
-                    {
-                        if (seen.Add(prefetch))
-                            yield return prefetch;
-                    }
+                    if (seen.Add(prefetch))
+                        yield return prefetch;
                 }
             }
         }
@@ -1240,6 +1299,8 @@ namespace IR_Collect.Analysis
                 }
             }
 
+            if (c.WindowsTree != null)
+                return null;
             string eventLogsDir = Path.Combine(c.ExtractPath ?? "", "EventLogs");
             string candidate = Path.Combine(eventLogsDir, targetFile);
             return File.Exists(candidate) ? candidate : null;
@@ -1437,7 +1498,7 @@ namespace IR_Collect.Analysis
                         return generatedFull;
                 }
 
-                if (!string.IsNullOrEmpty(c.ExtractPath))
+                if (!string.IsNullOrEmpty(GetCollectedRoot(c)))
                 {
                     string candidate = Path.Combine(c.ExtractPath, fileName);
                     string full = Path.GetFullPath(candidate);

@@ -96,7 +96,7 @@ namespace IR_Collect.Utils
                 windowDescription = "last " + normalizedDays + " day(s) anchored to current time";
                 stats.DaysBack = normalizedDays;
                 Func<EventLogReader> open = delegate { return new EventLogReader(new EventLogQuery(logName, PathType.LogName, xpath)); };
-                return TryExportEvents(open, logName, true, csvPath, normalizedMax, null, null, stats, out count, out error);
+                return TryExportEvents(open, logName, true, csvPath, normalizedMax, null, null, null, stats, out count, out error);
             }
             catch (Exception ex)
             {
@@ -106,7 +106,7 @@ namespace IR_Collect.Utils
             }
         }
 
-        public static bool TryExportFromEvtxFile(string evtxPath, string csvPath, int daysBack, int maxPerLog, out int count, out string windowDescription, out string error, out EventLogExportStats stats)
+        public static bool TryExportFromEvtxFile(string evtxPath, string csvPath, int daysBack, int maxPerLog, out int count, out string windowDescription, out string error, out EventLogExportStats stats, DateTime? formatDeadlineUtc = null)
         {
             count = 0;
             stats = new EventLogExportStats { Label = Path.GetFileNameWithoutExtension(evtxPath ?? "") };
@@ -140,13 +140,29 @@ namespace IR_Collect.Utils
 
                 stats.DaysBack = normalizedDays;
                 Func<EventLogReader> open = delegate { return new EventLogReader(evtxPath, PathType.FilePath); };
-                return TryExportEvents(open, stats.Label, false, csvPath, normalizedMax, startUtc, endUtc, stats, out count, out error);
+                return TryExportEvents(open, stats.Label, false, csvPath, normalizedMax, startUtc, endUtc, formatDeadlineUtc, stats, out count, out error);
             }
             catch (Exception ex)
             {
                 error = ex.Message;
                 Logger.Error("EventLog filtered EVTX export " + evtxPath, ex);
                 return false;
+            }
+        }
+
+        public static string ReadNewestComputerName(string evtxPath)
+        {
+            try
+            {
+                var query = new EventLogQuery(evtxPath, PathType.FilePath) { ReverseDirection = true };
+                using (var reader = new EventLogReader(query))
+                using (EventRecord record = reader.ReadEvent())
+                    return record != null ? record.MachineName ?? "" : "";
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning("ReadNewestComputerName " + evtxPath + ": " + ex.Message);
+                return "";
             }
         }
 
@@ -184,7 +200,7 @@ namespace IR_Collect.Utils
         // Two passes: choose the events first, then format and write only those. A live log can change between
         // the passes, so its events are identified by record id; in a file the position cannot be forged.
         private static bool TryExportEvents(Func<EventLogReader> open, string logLabel, bool useRecordId, string csvPath, int maxPerLog,
-            DateTime? startUtc, DateTime? endUtc, EventLogExportStats stats, out int count, out string error)
+            DateTime? startUtc, DateTime? endUtc, DateTime? formatDeadlineUtc, EventLogExportStats stats, out int count, out string error)
         {
             var selector = new EventLogSelector(maxPerLog, stats);
             using (EventLogReader reader = open())
@@ -214,7 +230,7 @@ namespace IR_Collect.Utils
             bool written;
             using (EventLogReader reader = open())
             {
-                written = TryExportFromReader(reader, selected, useRecordId, csvPath, maxPerLog, startUtc, endUtc, out count, out error);
+                written = TryExportFromReader(reader, selected, useRecordId, csvPath, maxPerLog, startUtc, endUtc, formatDeadlineUtc, out count, out error);
             }
             // A live log that was cleared or rolled over in between, or records that could not be formatted.
             stats.Lost = Math.Max(0, stats.EventsInWindow - stats.Skipped - count);
@@ -296,7 +312,7 @@ namespace IR_Collect.Utils
             return useRecordId && record.RecordId.HasValue ? record.RecordId.Value : position;
         }
 
-        private static bool TryExportFromReader(EventLogReader reader, HashSet<long> selected, bool useRecordId, string csvPath, int maxPerLog, DateTime? startUtc, DateTime? endUtc, out int count, out string error)
+        private static bool TryExportFromReader(EventLogReader reader, HashSet<long> selected, bool useRecordId, string csvPath, int maxPerLog, DateTime? startUtc, DateTime? endUtc, DateTime? formatDeadlineUtc, out int count, out string error)
         {
             count = 0;
             error = null;
@@ -312,7 +328,8 @@ namespace IR_Collect.Utils
                     sw.WriteLine("TimeCreated,EventId,LevelDisplayName,ProviderName,Computer,UserId,TaskDisplayName,Message," + EventLogDataHelper.EventDataColumn);
 
                     int budgetSec = GetConfiguredFormatBudgetSeconds();
-                    DateTime formatDeadline = budgetSec > 0 ? DateTime.UtcNow.AddSeconds(budgetSec) : DateTime.MaxValue;
+                    DateTime formatDeadline = formatDeadlineUtc.HasValue ? formatDeadlineUtc.Value
+                        : budgetSec > 0 ? DateTime.UtcNow.AddSeconds(budgetSec) : DateTime.MaxValue;
                     int degraded = 0;
 
                     EventRecord record;
