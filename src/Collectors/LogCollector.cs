@@ -10,6 +10,15 @@ namespace IR_Collect.Collectors
 {
     public static class LogCollector
     {
+        private static string _limitNote = "";
+        private static string _limitNoteLogsDir = "";
+
+        /// <summary>What the event limit left out of the CSVs in this folder; empty when nothing is known.</summary>
+        internal static string GetLimitNote(string logsDir)
+        {
+            return string.Equals(_limitNoteLogsDir, logsDir, StringComparison.OrdinalIgnoreCase) ? _limitNote : "";
+        }
+
         public static void Collect(string outputDir)
         {
             Console.WriteLine("[*] Collecting Event Logs...");
@@ -138,6 +147,7 @@ namespace IR_Collect.Collectors
             try
             {
                 int successCount = 0;
+                var allStats = new List<EventLogExportStats>();
 
                 // Each log is independent (its own EventLogReader + its own output CSV) and already
                 // self-bounded by the per-log format budget, so filtering them concurrently turns the
@@ -153,12 +163,15 @@ namespace IR_Collect.Collectors
                         int count;
                         string windowDescription;
                         string error;
+                        EventLogExportStats stats;
                         string safeName = logName.Replace("/", "_").Replace("%4", "_").Replace("Microsoft-Windows-", "");
                         string csvPath = Path.Combine(logsDir, safeName + ArtifactNames.EventLogFilteredSuffix);
-                        if (!EventLogFilteredCsvExporter.TryExportFromLiveLog(logName, csvPath, daysBack, maxPerLog, out count, out windowDescription, out error))
+                        if (!EventLogFilteredCsvExporter.TryExportFromLiveLog(logName, csvPath, daysBack, maxPerLog, out count, out windowDescription, out error, out stats))
                         {
                             throw new InvalidOperationException(error ?? "unknown error");
                         }
+                        stats.Label = safeName;
+                        lock (allStats) allStats.Add(stats);
                         Logger.Info("EventLog filtered " + logName + ": " + count + " events (" + (windowDescription ?? "") + ")");
                         System.Threading.Interlocked.Increment(ref successCount);
                     }
@@ -168,6 +181,9 @@ namespace IR_Collect.Collectors
                         Logger.Error("EventLog filtered " + logName, ex);
                     }
                 });
+                _limitNote = EventLogLimitNote.Build(allStats);
+                _limitNoteLogsDir = logsDir;
+                if (_limitNote.Length > 0) Console.WriteLine("    " + _limitNote);
                 return successCount;
             }
             catch (Exception ex)

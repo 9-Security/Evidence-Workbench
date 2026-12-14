@@ -79,9 +79,10 @@ namespace IR_Collect.Utils
             return Math.Min(maxPerLog, 100000);
         }
 
-        public static bool TryExportFromLiveLog(string logName, string csvPath, int daysBack, int maxPerLog, out int count, out string windowDescription, out string error)
+        public static bool TryExportFromLiveLog(string logName, string csvPath, int daysBack, int maxPerLog, out int count, out string windowDescription, out string error, out EventLogExportStats stats)
         {
             count = 0;
+            stats = new EventLogExportStats { Label = logName };
             error = null;
             windowDescription = null;
 
@@ -92,9 +93,10 @@ namespace IR_Collect.Utils
                 DateTime endUtc = DateTime.UtcNow;
                 DateTime startUtc = endUtc.AddDays(-normalizedDays);
                 string xpath = BuildTimeRangeXPath(startUtc, endUtc);
-                var query = new EventLogQuery(logName, PathType.LogName, xpath);
                 windowDescription = "last " + normalizedDays + " day(s) anchored to current time";
-                return TryExportFromQuery(query, csvPath, normalizedMax, out count, out error);
+                stats.DaysBack = normalizedDays;
+                Func<EventLogReader> open = delegate { return new EventLogReader(new EventLogQuery(logName, PathType.LogName, xpath)); };
+                return TryExportEvents(open, logName, true, csvPath, normalizedMax, null, null, stats, out count, out error);
             }
             catch (Exception ex)
             {
@@ -104,9 +106,10 @@ namespace IR_Collect.Utils
             }
         }
 
-        public static bool TryExportFromEvtxFile(string evtxPath, string csvPath, int daysBack, int maxPerLog, out int count, out string windowDescription, out string error)
+        public static bool TryExportFromEvtxFile(string evtxPath, string csvPath, int daysBack, int maxPerLog, out int count, out string windowDescription, out string error, out EventLogExportStats stats)
         {
             count = 0;
+            stats = new EventLogExportStats { Label = Path.GetFileNameWithoutExtension(evtxPath ?? "") };
             error = null;
             windowDescription = null;
 
@@ -135,10 +138,9 @@ namespace IR_Collect.Utils
                     windowDescription = "all available events (EVTX timestamps unavailable)";
                 }
 
-                using (var reader = new EventLogReader(evtxPath, PathType.FilePath))
-                {
-                    return TryExportFromReader(reader, csvPath, normalizedMax, startUtc, endUtc, out count, out error);
-                }
+                stats.DaysBack = normalizedDays;
+                Func<EventLogReader> open = delegate { return new EventLogReader(evtxPath, PathType.FilePath); };
+                return TryExportEvents(open, stats.Label, false, csvPath, normalizedMax, startUtc, endUtc, stats, out count, out error);
             }
             catch (Exception ex)
             {
@@ -179,15 +181,122 @@ namespace IR_Collect.Utils
             return newestEventUtc > DateTime.MinValue;
         }
 
-        private static bool TryExportFromQuery(EventLogQuery query, string csvPath, int maxPerLog, out int count, out string error)
+        // Two passes: choose the events first, then format and write only those. A live log can change between
+        // the passes, so its events are identified by record id; in a file the position cannot be forged.
+        private static bool TryExportEvents(Func<EventLogReader> open, string logLabel, bool useRecordId, string csvPath, int maxPerLog,
+            DateTime? startUtc, DateTime? endUtc, EventLogExportStats stats, out int count, out string error)
         {
-            using (var reader = new EventLogReader(query))
+            var selector = new EventLogSelector(maxPerLog, stats);
+            using (EventLogReader reader = open())
             {
-                return TryExportFromReader(reader, csvPath, maxPerLog, null, null, out count, out error);
+                EventRecord record;
+                for (long position = 0; (record = reader.ReadEvent()) != null; position++)
+                {
+                    using (record)
+                    {
+                        if (!ShouldIncludeRecord(record, startUtc, endUtc))
+                        {
+                            if (record.TimeCreated.HasValue) stats.EventsOutsideWindow++;
+                            else stats.EventsWithoutTime++;
+                            continue;
+                        }
+                        stats.EventsInWindow++;
+                        EventRecord current = record;
+                        string provider = SafeGetString(delegate { return current.ProviderName; });
+                        DateTime time = record.TimeCreated.HasValue ? record.TimeCreated.Value.ToUniversalTime() : DateTime.MinValue;
+                        selector.Add(GetRecordKey(record, position, useRecordId), record.Id,
+                            EventLogSource.IsKeyEvent(record.Id, provider, logLabel), time);
+                    }
+                }
+            }
+
+            HashSet<long> selected = stats.Skipped > 0 ? selector.GetSelectedKeys() : null;
+            bool written;
+            using (EventLogReader reader = open())
+            {
+                written = TryExportFromReader(reader, selected, useRecordId, csvPath, maxPerLog, startUtc, endUtc, out count, out error);
+            }
+            // A live log that was cleared or rolled over in between, or records that could not be formatted.
+            stats.Lost = Math.Max(0, stats.EventsInWindow - stats.Skipped - count);
+            return written;
+        }
+
+        /// <summary>
+        /// True when the last events of an EVTX file are not all in a CSV that was written after it, so the CSV
+        /// stopped early. The CSV has local times of the collected host, so all of them must fit one time zone
+        /// offset. Several events are needed because scheduled events repeat with the same text.
+        /// </summary>
+        public static bool AreLastEventsMissing(string evtxPath, List<Dictionary<string, string>> csvRows)
+        {
+            const int eventsToFind = 5;
+            const int maxOffsetQuarters = 14 * 4;
+            try
+            {
+                var last = new List<KeyValuePair<DateTime, string>>();
+                var query = new EventLogQuery(evtxPath, PathType.FilePath) { ReverseDirection = true };
+                using (var reader = new EventLogReader(query))
+                {
+                    EventRecord record;
+                    while (last.Count < eventsToFind && (record = reader.ReadEvent()) != null)
+                        using (record)
+                            if (record.TimeCreated.HasValue)
+                                last.Add(new KeyValuePair<DateTime, string>(WholeSecond(record.TimeCreated.Value.ToUniversalTime()),
+                                    BuildEventKey(record.Id.ToString(), record.ProviderName, FlattenRecordData(record.ToXml()))));
+                }
+                if (last.Count == 0) return false;
+
+                var rows = new HashSet<KeyValuePair<DateTime, string>>();
+                foreach (Dictionary<string, string> row in csvRows)
+                {
+                    DateTime time;
+                    if (DateTime.TryParse(GetColumn(row, "TimeCreated"), System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out time))
+                        rows.Add(new KeyValuePair<DateTime, string>(WholeSecond(time),
+                            BuildEventKey(GetColumn(row, "EventId"), GetColumn(row, "ProviderName"), GetColumn(row, EventLogDataHelper.EventDataColumn))));
+                }
+                for (int quarter = -maxOffsetQuarters; quarter <= maxOffsetQuarters; quarter++)
+                {
+                    bool all = true;
+                    foreach (KeyValuePair<DateTime, string> item in last)
+                        if (!rows.Contains(new KeyValuePair<DateTime, string>(item.Key.AddMinutes(15 * quarter), item.Value))) { all = false; break; }
+                    if (all) return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning("AreLastEventsMissing " + evtxPath + ": " + ex.Message);
+                return false;
             }
         }
 
-        private static bool TryExportFromReader(EventLogReader reader, string csvPath, int maxPerLog, DateTime? startUtc, DateTime? endUtc, out int count, out string error)
+        private static string GetColumn(Dictionary<string, string> row, string name)
+        {
+            string value;
+            return row.TryGetValue(name, out value) ? value ?? "" : "";
+        }
+
+        private static string BuildEventKey(string id, string provider, string data)
+        {
+            return id + "\n" + (provider ?? "") + "\n" + data;
+        }
+
+        private static DateTime WholeSecond(DateTime time)
+        {
+            return new DateTime(time.Year, time.Month, time.Day, time.Hour, time.Minute, time.Second, DateTimeKind.Unspecified);
+        }
+
+        private static string FlattenRecordData(string xml)
+        {
+            return EventLogDataHelper.FlattenEventData(EventLogDataHelper.ExtractEventDataFromXml(xml), 48, 220, 2400);
+        }
+
+        private static long GetRecordKey(EventRecord record, long position, bool useRecordId)
+        {
+            return useRecordId && record.RecordId.HasValue ? record.RecordId.Value : position;
+        }
+
+        private static bool TryExportFromReader(EventLogReader reader, HashSet<long> selected, bool useRecordId, string csvPath, int maxPerLog, DateTime? startUtc, DateTime? endUtc, out int count, out string error)
         {
             count = 0;
             error = null;
@@ -207,10 +316,12 @@ namespace IR_Collect.Utils
                     int degraded = 0;
 
                     EventRecord record;
-                    while (writtenCount < maxPerLog && (record = reader.ReadEvent()) != null)
+                    for (long position = 0; writtenCount < maxPerLog && (record = reader.ReadEvent()) != null; position++)
                     {
                         try
                         {
+                            if (selected != null && !selected.Contains(GetRecordKey(record, position, useRecordId)))
+                                continue;
                             if (!ShouldIncludeRecord(record, startUtc, endUtc))
                                 continue;
                             // Past the budget, skip the expensive publisher-template formatting but KEEP
@@ -270,8 +381,7 @@ namespace IR_Collect.Utils
             try { xml = record.ToXml(); }
             catch { xml = ""; }
 
-            Dictionary<string, string> eventData = EventLogDataHelper.ExtractEventDataFromXml(xml);
-            string flattenedEventData = EventLogDataHelper.FlattenEventData(eventData, 48, 220, 2400);
+            string flattenedEventData = FlattenRecordData(xml);
             string time = SafeGetString(delegate { return record.TimeCreated.HasValue ? record.TimeCreated.Value.ToString("yyyy-MM-dd HH:mm:ss") : ""; });
             string eventId = SafeGetString(delegate { return record.Id.ToString(); });
             string level = degrade

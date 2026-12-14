@@ -128,7 +128,7 @@
 - **收集器**: `src\Collectors\LogCollector.cs`
 - **機制**:
   - **預設雙輸出**: 呼叫 `wevtutil epl` 匯出原始 `.evtx` 檔，並額外使用 `EventLogReader` 產出分析用 `EventLogs\*_filtered.csv`。
-  - **分析窗設定**: `config.ini` 的 `EventLogDays=0` 表示使用預設 7 天 filtered CSV 視窗；`EventLogDays>0` 為自訂天數。`EventLogMaxEvents` 控制每個 log 的 filtered CSV 上限。
+  - **分析窗設定**: `config.ini` 的 `EventLogDays=0` 表示使用預設 7 天 filtered CSV 視窗；`EventLogDays>0` 為自訂天數。`EventLogMaxEvents` 控制每個 log 的 filtered CSV 上限；超過時保留最新事件，並為每種重要事件編號保留最多上限 1% 的較早紀錄，略過的筆數與時間範圍列於載入警告與 `collection_coverage.json`。
   - **離線重建**: 若載入的案卷只有 `.evtx` 而缺少 `*_filtered.csv`，`CaseManager` 會在匯入時以離線模式重建 filtered CSV；重建時以各 EVTX 內最新事件時間為分析窗結束點，回推 `EventLogDays` 指定的天數，避免舊案卷因「現在時間」而被錯誤篩空。
 - **收集範圍**: System, Security, Application, PowerShell, TaskScheduler, RDP, Defender, SMB 等。
 
