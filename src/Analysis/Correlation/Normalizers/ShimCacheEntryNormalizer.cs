@@ -25,7 +25,7 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 if (string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(fileName) && string.IsNullOrWhiteSpace(parserNote))
                     continue;
 
-                DateTime time = CorrelationCsvHelper.ParseDateTime(lastModified, DateTime.MinValue);
+                DateTime time = CorrelationCsvHelper.ParseUtcDateTime(lastModified, DateTime.MinValue);
                 var fact = new Fact(SourceName + "_" + i.ToString(), time, SourceName, "ExecutedCandidate");
                 FactTimeMetadata.Apply(
                     fact,

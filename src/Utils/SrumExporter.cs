@@ -293,6 +293,14 @@ namespace IR_Collect.Utils
             return "";
         }
 
+        // The SRUM database holds UTC.
+        private static string FormatUtc(DateTime time)
+        {
+            if (time.Year <= 1980) return "";
+            DateTime utc = time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : DateTime.SpecifyKind(time, DateTimeKind.Utc);
+            return utc.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         private static string ParseSrumTime(object raw)
         {
             if (raw == null) return "";
@@ -301,19 +309,19 @@ namespace IR_Collect.Utils
                 if (raw is DateTime)
                 {
                     DateTime dt = (DateTime)raw;
-                    return dt.Year > 1980 ? dt.ToString("yyyy-MM-dd HH:mm:ss") : "";
+                    return FormatUtc(dt);
                 }
                 string text = SafeText(raw);
                 DateTime parsed;
                 if (DateTime.TryParse(text, out parsed) && parsed.Year > 1980)
-                    return parsed.ToString("yyyy-MM-dd HH:mm:ss");
+                    return FormatUtc(parsed);
                 long n;
                 if (long.TryParse(text, out n))
                 {
                     if (n > 116444736000000000 && n < 200000000000000000)
-                        return DateTime.FromFileTimeUtc(n).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+                        return FormatUtc(DateTime.FromFileTimeUtc(n));
                     if (n > 0 && n < 4102444800)
-                        return new DateTime(1970, 1, 1).AddSeconds(n).ToString("yyyy-MM-dd HH:mm:ss");
+                        return FormatUtc(new DateTime(1970, 1, 1).AddSeconds(n));
                 }
             }
             catch { }

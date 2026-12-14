@@ -218,6 +218,11 @@ namespace IR_Collect.Tests
             failed += RunOne("WindowsTree_keeps_hosts_apart", WindowsTree_keeps_hosts_apart, sb) ? 0 : 1;
             failed += RunOne("WindowsTree_finds_relocated_files", WindowsTree_finds_relocated_files, sb) ? 0 : 1;
             failed += RunOne("WindowsTree_case_has_event_facts", WindowsTree_case_has_event_facts, sb) ? 0 : 1;
+            failed += RunOne("TimeZone_posix_rules", TimeZone_posix_rules, sb) ? 0 : 1;
+            failed += RunOne("TimeZone_hostile_and_odd_times", TimeZone_hostile_and_odd_times, sb) ? 0 : 1;
+            failed += RunOne("TimeZone_of_windows_host_is_used", TimeZone_of_windows_host_is_used, sb) ? 0 : 1;
+            failed += RunOne("TimeZone_of_unix_host_is_used", TimeZone_of_unix_host_is_used, sb) ? 0 : 1;
+            failed += RunOne("GuidedHunt_normal_windows_activity_is_not_high", GuidedHunt_normal_windows_activity_is_not_high, sb) ? 0 : 1;
             failed += RunOne("OutputSchemas_required_fields_present_in_generated_json", OutputSchemas_required_fields_present_in_generated_json, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_demo_case_trips_expected_rules", GuidedHunt_demo_case_trips_expected_rules, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_unix_sshbrute_001_verified_high_and_text_medium", GuidedHunt_unix_sshbrute_001_verified_high_and_text_medium, sb) ? 0 : 1;
@@ -1039,7 +1044,7 @@ namespace IR_Collect.Tests
             var e = r.Entries[0];
             return string.Equals(e.Path, @"C:\Windows\System32\evil.exe", StringComparison.Ordinal)
                 && string.Equals(e.FileName, "evil.exe", StringComparison.Ordinal)
-                && string.Equals(e.LastModifiedTime, "2025-03-14T09:30:00", StringComparison.Ordinal);
+                && string.Equals(e.LastModifiedTime, "2025-03-14T09:30:00.0000000Z", StringComparison.Ordinal);
         }
 
         // Write a minimal artifact folder: system_info.txt (hostname) + mft_preview.csv with one row for

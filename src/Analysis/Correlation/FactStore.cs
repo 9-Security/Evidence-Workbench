@@ -360,6 +360,7 @@ namespace IR_Collect.Analysis.Correlation
             }
 
             AppendCsvDiagnostics(c);
+            HostTimeZone.Apply(c, store.Facts);
             FactProvenanceHelper.ApplyCaseMetadata(c, store.Facts);
             store.BuildEntityIndex();
             return store;
@@ -416,6 +417,7 @@ namespace IR_Collect.Analysis.Correlation
                 Hostname = c != null ? (c.Hostname ?? "") : ""
             };
             store.Facts = (facts ?? Enumerable.Empty<Fact>()).Where(x => x != null).ToList();
+            HostTimeZone.Apply(c, store.Facts);
             FactProvenanceHelper.ApplyCaseMetadata(c, store.Facts);
             store.BuildEntityIndex();
             return store;

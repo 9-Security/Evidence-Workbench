@@ -99,7 +99,7 @@ namespace IR_Collect.Analysis.Correlation
             var result = new FactStoreBuildResult();
             result.Inputs = BuildInputManifest(c);
             string sourceIdentity = ResolveSourceIdentity(c);
-            string configFingerprint = BuildConfigFingerprint();
+            string configFingerprint = BuildConfigFingerprint(c);
             string cachePath = ResolveCachePath(sourceIdentity, cacheRootOverride);
             result.CachePath = cachePath;
 
@@ -374,13 +374,14 @@ namespace IR_Collect.Analysis.Correlation
             return source.Trim().ToLowerInvariant();
         }
 
-        private static string BuildConfigFingerprint()
+        private static string BuildConfigFingerprint(CaseData c)
         {
             var cfg = new ConfigManager();
             string value = "tool=" + BuildInfo.Version +
                 "|mft=" + cfg.Get("MftMaxEntries") +
                 "|event_days=" + cfg.Get("EventLogDays") +
-                "|event_max=" + cfg.Get("EventLogMaxEvents");
+                "|event_max=" + cfg.Get("EventLogMaxEvents") +
+                "|zone=" + HostTimeZone.Resolve(c).Zone.ToSerializedString();
             return HashText(value);
         }
 

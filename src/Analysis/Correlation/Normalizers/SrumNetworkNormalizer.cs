@@ -28,7 +28,7 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 if (IsEmpty(appId, path, user, remoteIp, iface, parserNote))
                     continue;
 
-                DateTime time = CorrelationCsvHelper.ParseDateTime(timestamp, DateTime.MinValue);
+                DateTime time = CorrelationCsvHelper.ParseUtcDateTime(timestamp, DateTime.MinValue);
                 var fact = new Fact(SourceName + "_" + i.ToString(), time, SourceName, "NetworkUsageObserved");
                 FactTimeMetadata.Apply(
                     fact,

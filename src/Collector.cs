@@ -163,14 +163,14 @@ namespace IR_Collect
                             IR_Collect.Utils.CsvUtils.EscapeField(e.FileName),
                             IR_Collect.Utils.CsvUtils.EscapeField(e.FullPath),
                             e.Size,
-                            e.StdCreated,
-                            e.StdModified,
-                            e.StdMftModified,
-                            e.StdAccessed,
-                            e.FnCreated,
-                            e.FnModified,
-                            e.FnMftModified,
-                            e.FnAccessed
+                            FormatMftTime(e.StdCreated),
+                            FormatMftTime(e.StdModified),
+                            FormatMftTime(e.StdMftModified),
+                            FormatMftTime(e.StdAccessed),
+                            FormatMftTime(e.FnCreated),
+                            FormatMftTime(e.FnModified),
+                            FormatMftTime(e.FnMftModified),
+                            FormatMftTime(e.FnAccessed)
                         ));
                     }
                 }
@@ -367,6 +367,7 @@ namespace IR_Collect
         {
             var report = new CollectionCoverageReport();
             report.GeneratedAt = DateTime.UtcNow.ToString("o");
+            report.TimeZoneId = TimeZoneInfo.Local.Id;
             report.Host = Environment.MachineName;
             report.EvidenceId = evidenceId ?? "";
             report.CollectionModeProfile = runContext != null
@@ -848,6 +849,11 @@ namespace IR_Collect
             s.ArtifactsMissing = missing.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             s.ArtifactCount = s.ArtifactsPresent.Count;
             return s;
+        }
+
+        private static string FormatMftTime(DateTime time)
+        {
+            return time.Year <= 1601 ? "" : time.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private static CollectionCoverageStep CreateCoverageStep(string stepName, bool failed, System.Collections.Generic.List<string> present, System.Collections.Generic.List<string> missing, string detail)

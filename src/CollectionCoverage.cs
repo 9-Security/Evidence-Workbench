@@ -36,6 +36,10 @@ namespace IR_Collect
         [DataMember(Name = "generated_at")]
         public string GeneratedAt { get; set; }
 
+        /// <summary>Windows id of the time zone of the collected host; most collected times are local to it.</summary>
+        [DataMember(Name = "time_zone_id", EmitDefaultValue = false)]
+        public string TimeZoneId { get; set; }
+
         [DataMember(Name = "host")]
         public string Host { get; set; }
 

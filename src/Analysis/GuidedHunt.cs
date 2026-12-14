@@ -153,13 +153,13 @@ namespace IR_Collect.Analysis
             var match = CreateMatch(
                 "GH-RDP-001",
                 "Remote interactive logon session observed",
-                "High",
+                "Medium",
                 "Lateral Movement",
                 "T1021.001",
                 "Remote Desktop Protocol",
                 "GH-HYP-RDP");
             match.Summary = matches.Count.ToString() + " remote interactive logon session fact(s) were observed outside the Event Log dependency path.";
-            match.Explanation = "The rule matched live-observed LogonSession facts with LogonType=10 semantics. This can indicate RDP usage and should be correlated with operator approval, source host, and follow-on process activity.";
+            match.Explanation = "The rule matched live-observed LogonSession facts with LogonType=10 semantics. This can indicate RDP usage and should be correlated with operator approval, source host, and follow-on process activity. Administrators use RDP every day, so this alone is not suspicious.";
             PopulateEvidence(match, matches, 4);
             AddHypothesis(result,
                 "GH-HYP-RDP",
@@ -183,7 +183,8 @@ namespace IR_Collect.Analysis
             var match = CreateMatch(
                 "GH-SMB-001",
                 "Administrative share connection observed",
-                "High",
+                // Windows itself connects to IPC$ for ordinary file sharing.
+                matches.All(f => GetEntityValues(f, "ShareName").Where(IsAdminShare).All(v => string.Equals(v.Trim(), "IPC$", StringComparison.OrdinalIgnoreCase))) ? "Low" : "Medium",
                 "Lateral Movement",
                 "T1021.002",
                 "SMB/Windows Admin Shares",
@@ -394,20 +395,26 @@ namespace IR_Collect.Analysis
             List<Fact> matches = facts.Where(f =>
                 (string.Equals(f.Source, "Service", StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(f.Action, "ServiceInstalled", StringComparison.OrdinalIgnoreCase)) &&
-                GetEntityValues(f, "Path").Any(v => IsTaskOrServiceSuspiciousPath(v) || IsPotentialUnquotedServicePath(v))).ToList();
+                (GetEntityValues(f, "Path").Any(IsSuspiciousServicePath) || HasUnquotedServicePath(f))).ToList();
             if (matches.Count == 0)
                 return;
+            List<Fact> suspicious = matches.Where(f => GetEntityValues(f, "Path").Any(IsSuspiciousServicePath)).ToList();
+            matches = suspicious.Concat(matches.Except(suspicious)).ToList();
 
             var match = CreateMatch(
                 "GH-SVC-001",
                 "Service path suggests suspicious persistence or execution",
-                "High",
+                suspicious.Count > 0 ? "High" : "Low",
                 "Persistence",
                 "T1543.003",
                 "Windows Service",
                 "GH-HYP-SVC");
-            match.Summary = matches.Count.ToString() + " service fact(s) referenced user-writable, interpreter-driven, or potentially unsafe service paths.";
-            match.Explanation = "The rule matched current service configuration or service-install facts where the binary path points to user-writable locations, common interpreter binaries, or resembles an unquoted service path. Review service ownership and installation context before drawing conclusions.";
+            int unquoted = matches.Count - suspicious.Count;
+            const string unquotedText = " service fact(s) have a path with spaces and no quotes.";
+            match.Summary = suspicious.Count == 0 ? unquoted + unquotedText
+                : suspicious.Count + " service fact(s) run from a user-writable location, through an interpreter or script, or write to a named pipe." +
+                    (unquoted > 0 ? " " + unquoted + unquotedText : "");
+            match.Explanation = "The rule matched current service configuration or service-install facts where the binary path points to user-writable locations, common interpreter binaries, or a command shell that writes to a named pipe, which is a common way to take over SYSTEM. A path without quotes is a weakness of the installation, not a sign of an attack. Review service ownership and installation context before drawing conclusions.";
             PopulateEvidence(match, matches, 4);
             AddHypothesis(result,
                 "GH-HYP-SVC",
@@ -426,9 +433,11 @@ namespace IR_Collect.Analysis
             // (Users / Temp / AppData / ProgramData / Downloads) - a hallmark of DLL side-loading.
             List<Fact> matches = facts.Where(f =>
                 f != null && string.Equals(f.Source, "Prefetch", StringComparison.OrdinalIgnoreCase) &&
-                GetEntityValues(f, "ReferencedFile").Any()).ToList();
+                GetEntityValues(f, "ReferencedFile").Any(IsModulePath)).ToList();
             if (matches.Count == 0)
                 return;
+            List<Fact> dropped = matches.Where(f => GetEntityValues(f, "ReferencedFile").Any(v => IsModulePath(v) && IsDropLocation(v))).ToList();
+            matches = dropped.Concat(matches.Except(dropped)).ToList();
 
             int exeCount = matches.SelectMany(f => GetEntityValues(f, "FileName"))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count();
@@ -436,14 +445,14 @@ namespace IR_Collect.Analysis
             var match = CreateMatch(
                 "GH-PF-SIDELOAD-001",
                 "Executable loaded a file from a user-writable location (possible DLL side-loading)",
-                "High",
+                dropped.Count > 0 ? "High" : "Medium",
                 "Defense Evasion",
                 "T1574.002",
                 "Hijack Execution Flow: DLL Side-Loading",
                 "GH-HYP-PF-SIDELOAD");
             match.Summary = matches.Count.ToString() + " Prefetch execution fact(s) across " + exeCount
-                + " executable(s) loaded a file from a user-writable / non-system path (Users / Temp / AppData / ProgramData / Downloads).";
-            match.Explanation = "Loading a DLL or module from a user-writable location rather than System32 / WinSxS / Program Files is a hallmark of DLL side-loading and masquerading. Confirm the loaded file's Authenticode signature and whether the legitimate vendor ships it from that path.";
+                + " executable(s) used a module (DLL or similar) from a user-writable path; " + dropped.Count + " of them from Temp, Downloads or a similar drop folder.";
+            match.Explanation = "Programs installed for one user load their own modules from AppData, so only drop folders make this High. Loading a module from a user-writable location rather than System32 / WinSxS / Program Files is a hallmark of DLL side-loading and masquerading. Confirm the loaded file's Authenticode signature and whether the legitimate vendor ships it from that path.";
             PopulateEvidence(match, matches, 6);
             AddHypothesis(result,
                 "GH-HYP-PF-SIDELOAD",
@@ -512,7 +521,8 @@ namespace IR_Collect.Analysis
         {
             List<Fact> matches = facts.Where(f =>
                 f != null && ExecutionEvidenceSources.Contains(f.Source ?? "") &&
-                GetEntityValues(f, "Path").Any(IsSuspiciousExecutablePath)).ToList();
+                GetEntityValues(f, "Path").Any(p => IsSuspiciousExecutablePath(p) && !IsWindowsDefenderPath(p)))
+                .OrderByDescending(f => IsExecutionAction(f) && GetEntityValues(f, "Path").Any(IsDropLocation)).ThenByDescending(IsExecutionAction).ToList();
             if (matches.Count == 0)
                 return;
 
@@ -522,13 +532,13 @@ namespace IR_Collect.Analysis
             var match = CreateMatch(
                 "GH-EXEC-SUSPATH-001",
                 "Execution evidence for a binary in a user-writable / suspicious location",
-                "High",
+                GetExecutionSeverity(matches),
                 "Execution",
                 "T1204",
                 "User Execution",
                 "GH-HYP-EXEC-SUSPATH");
-            match.Summary = pathCount.ToString() + " distinct executable(s) in user-writable / non-standard locations (Temp / AppData / Downloads / ProgramData / $Recycle.Bin / Public) have execution evidence (Amcache / ShimCache / BAM / Process).";
-            match.Explanation = "Legitimate software almost always runs from Program Files or System32. Execution of a binary from a user-writable location is a common malware / masquerading pattern (T1036). Review the binary's Authenticode signature, hash (Amcache SHA1) and first-seen time.";
+            match.Summary = pathCount.ToString() + " distinct executable(s) in user-writable / non-standard locations (Temp / AppData / Downloads / ProgramData / $Recycle.Bin / Public) have execution or presence evidence (Amcache / ShimCache / BAM / Process / Prefetch).";
+            match.Explanation = "High means execution from a drop folder such as Temp or Downloads. Medium covers other user-writable folders, where software installed for one user also runs. Low means that Amcache or ShimCache list the file, which does not prove that it ran. Execution of a binary from a user-writable location is a common malware / masquerading pattern (T1036). Review the binary's Authenticode signature, hash (Amcache SHA1) and first-seen time.";
             PopulateEvidence(match, matches, 8);
             AddHypothesis(result,
                 "GH-HYP-EXEC-SUSPATH",

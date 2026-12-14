@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using IR_Collect.Utils;
 
 namespace IR_Collect.Analysis.Correlation.Normalizers
@@ -84,7 +85,8 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
         {
             if (refs == null) return;
             int added = 0;
-            foreach (string rf in refs)
+            // Modules first: the limit must not fill up with data files.
+            foreach (string rf in refs.OrderByDescending(GuidedHuntPack.IsModulePath))
             {
                 if (added >= 15) break;
                 if (string.IsNullOrWhiteSpace(rf)) continue;

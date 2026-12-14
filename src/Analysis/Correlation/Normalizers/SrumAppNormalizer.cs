@@ -26,7 +26,7 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 if (IsEmpty(appId, path, user, fg, bg, parserNote))
                     continue;
 
-                DateTime time = CorrelationCsvHelper.ParseDateTime(timestamp, DateTime.MinValue);
+                DateTime time = CorrelationCsvHelper.ParseUtcDateTime(timestamp, DateTime.MinValue);
                 var fact = new Fact(SourceName + "_" + i.ToString(), time, SourceName, "AppResourceUsageObserved");
                 FactTimeMetadata.Apply(
                     fact,

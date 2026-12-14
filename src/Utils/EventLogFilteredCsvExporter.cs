@@ -399,7 +399,7 @@ namespace IR_Collect.Utils
             catch { xml = ""; }
 
             string flattenedEventData = FlattenRecordData(xml);
-            string time = SafeGetString(delegate { return record.TimeCreated.HasValue ? record.TimeCreated.Value.ToString("yyyy-MM-dd HH:mm:ss") : ""; });
+            string time = SafeGetString(delegate { return record.TimeCreated.HasValue ? record.TimeCreated.Value.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture) : ""; });
             string eventId = SafeGetString(delegate { return record.Id.ToString(); });
             string level = degrade
                 ? SafeGetString(delegate { return record.Level.HasValue ? record.Level.Value.ToString() : ""; })
