@@ -182,6 +182,7 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 
 ## 最近更新 (Recent Updates)
 
+- **v0.29.0（2026-12-14）**：可直接分析 KAPE、Velociraptor、CyLR 與手動複製的 Windows 資料夾；事件記錄超過上限時改為保留最新事件並警告；事件編號需與來源相符。欄位與 schema 不變。
 - **v0.28.0（2026-12-13）**：證據可信度修正（CSV 偽造列、sudo 欄位、audit 參數解析）、Unix 指令類 Guided Hunt 規則、journal 公平選檔與封存檔檔名容錯；CSV 欄位不變，既有 UAC 案件建議重新分析。
 - **v0.27.0（2026-12-11）**：Linux/macOS（UAC）分析深化：原生 systemd journal 解析、`/proc` 行程連結與隱藏 PID、Linux/macOS Guided Hunt 規則、binary wtmp/btmp/utmp；只新增輸出，無相容性變更。
 - **v0.26.4（2026-12-09）**：舊產品名稱清理：`memory_*.json` 的 `args_governance_note` 改稱 9SEC Evidence Workbench（欄位不變），JSON Schema `$id` 改指向新 repo，Agent 規則檔改名為 `evidence-workbench-agents.mdc`。

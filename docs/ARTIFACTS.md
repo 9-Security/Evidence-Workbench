@@ -1,8 +1,8 @@
 # 9SEC Evidence Workbench 證據項目與可行性評估 (Artifact Feasibility Map)
 
-**最後更新**: 2026-12-13
+**最後更新**: 2026-12-14
 
-**對齊版本**: v0.28.0
+**對齊版本**: v0.29.0
 
 以下是本專案目前已實作能力、部分能力與明確範圍外項目的對照；Windows live collection 與 UAC Linux/macOS evidence intake 都納入本表。
 符號說明：
