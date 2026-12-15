@@ -66,7 +66,8 @@ namespace IR_Collect.Analysis.Correlation
                 return "System Info";
             if (string.Equals(source, "UacAuth", StringComparison.OrdinalIgnoreCase))
                 return "Event Logs";
-            if (string.Equals(source, "UacNetworkConnection", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(source, "UacNetworkConnection", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(source, "NetworkConnection", StringComparison.OrdinalIgnoreCase))
                 return "Network";
             if (string.Equals(source, "UacPackage", StringComparison.OrdinalIgnoreCase))
                 return "System Info";
@@ -181,7 +182,8 @@ namespace IR_Collect.Analysis.Correlation
                 string.Equals(source, "SRUMApp", StringComparison.OrdinalIgnoreCase))
                 return FactProvenanceMetadata.StructuredParseLevel;
             if (string.Equals(source, "StoredCredential", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(source, "KerberosTicketCache", StringComparison.OrdinalIgnoreCase))
+                string.Equals(source, "KerberosTicketCache", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(source, "NetworkConnection", StringComparison.OrdinalIgnoreCase))
                 return FactProvenanceMetadata.RawArtifactDerivedParseLevel;
             if (string.Equals(source, "MemoryAcquisition", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(source, "MemoryAnalysis", StringComparison.OrdinalIgnoreCase))

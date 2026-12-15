@@ -97,6 +97,7 @@ src\Analysis\Correlation\Normalizers\ProcessNormalizer.cs
 src\Analysis\Correlation\Normalizers\LogonSessionNormalizer.cs
 src\Analysis\Correlation\Normalizers\NetworkResourceNormalizer.cs
 src\Analysis\Correlation\Normalizers\ServerConnectionNormalizer.cs
+src\Analysis\Correlation\Normalizers\NetworkConnectionNormalizer.cs
 src\Analysis\Correlation\Normalizers\StoredCredentialNormalizer.cs
 src\Analysis\Correlation\Normalizers\KerberosTicketCacheNormalizer.cs
 src\Analysis\Correlation\Normalizers\MemoryAcquisitionNormalizer.cs
@@ -185,6 +186,9 @@ src\Analysis\GuidedHunt.Unix.Safety.cs
 src\Analysis\GuidedHunt.WindowsPaths.cs
 src\Analysis\GuidedHunt.WindowsAutorun.cs
 src\Analysis\GuidedHunt.WindowsProducts.cs
+src\Analysis\GuidedHunt.WindowsNetwork.cs
+src\Analysis\GuidedHunt.WindowsNetworkProcesses.cs
+src\Analysis\GuidedHunt.WindowsNetworkPrefetch.cs
 src\Analysis\UacPersistenceDeriver.Helpers.cs
 src\Analysis\UacPersistenceDeriver.Periodic.cs
 src\Tests\UnixHuntR3SelfTests.cs
@@ -204,5 +208,7 @@ src\Tests\UnixHuntR8SelfTests.cs
 src\Tests\UnixHuntR9SelfTests.cs
 src\Tests\EventLogLimitSelfTests.cs
 src\Tests\WindowsDetectionGapSelfTests.cs
+src\Tests\WindowsNetworkSelfTests.cs
+src\Tests\WindowsNetworkSideLoadSelfTests.cs
 src\Tests\WindowsTreeSelfTests.cs
 src\Tests\HostTimeZoneSelfTests.cs

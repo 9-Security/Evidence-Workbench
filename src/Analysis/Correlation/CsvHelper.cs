@@ -27,7 +27,7 @@ namespace IR_Collect.Analysis.Correlation
             return result;
         }
 
-        private static void ReportDiagnostic(string message)
+        internal static void ReportDiagnostic(string message)
         {
             Logger.Warning(message);
             if (_diagnostics == null) _diagnostics = new List<string>();

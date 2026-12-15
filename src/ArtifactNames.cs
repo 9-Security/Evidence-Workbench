@@ -12,6 +12,7 @@ namespace IR_Collect
         public const string LogonSessionsCsv = "logon_sessions.csv";
         public const string NetworkResourcesCsv = "network_resources.csv";
         public const string ServerConnectionsCsv = "server_connections.csv";
+        public const string NetworkConnectionsTxt = "network_connections.txt";
         public const string StoredCredentialsTxt = "stored_credentials.txt";
         public const string KerberosTicketsTxt = "kerberos_tickets.txt";
         public const string AutorunsRegistryCsv = "autoruns_registry.csv";

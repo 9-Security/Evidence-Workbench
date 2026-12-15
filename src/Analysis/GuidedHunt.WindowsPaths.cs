@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using IR_Collect.Analysis.Correlation;
 
@@ -57,10 +59,76 @@ namespace IR_Collect.Analysis
                 !IsWindowsDefenderPath(text) && SystemModuleNames.Contains(text.Substring(text.LastIndexOf('\\') + 1));
         }
 
-        private static string BoundedWindowsEvidence(string text)
+        internal static string BoundedWindowsEvidence(string text)
         {
-            text = IR_Collect.Utils.EventLogDataHelper.SanitizeSingleLine(text ?? "");
-            return text.Length > 400 ? text.Substring(0, 397) + "..." : text;
+            if (string.IsNullOrEmpty(text))
+                return "";
+
+            // Flatten CR/LF/TAB to spaces first so ordinary single-line spacing stays identical.
+            string normalized = IR_Collect.Utils.EventLogDataHelper.SanitizeSingleLine(text);
+            if (normalized.Length == 0)
+                return "";
+
+            string sanitized = UntrustedText.SanitizeUtf8String(normalized);
+            var sb = new StringBuilder(sanitized.Length);
+            for (int i = 0; i < sanitized.Length; i++)
+            {
+                char ch = sanitized[i];
+                if (ch == '|')
+                {
+                    sb.Append('/');
+                    continue;
+                }
+                if (char.IsHighSurrogate(ch))
+                {
+                    if (i + 1 < sanitized.Length && char.IsLowSurrogate(sanitized[i + 1]))
+                    {
+                        sb.Append(ch);
+                        sb.Append(sanitized[i + 1]);
+                        i++;
+                    }
+                    else
+                    {
+                        sb.Append('\uFFFD');
+                    }
+                    continue;
+                }
+                if (char.IsLowSurrogate(ch))
+                {
+                    sb.Append('\uFFFD');
+                    continue;
+                }
+                if (IsUnsafeWindowsEvidenceChar(ch))
+                {
+                    sb.Append('\uFFFD');
+                    continue;
+                }
+                sb.Append(ch);
+            }
+
+            string clean = sb.ToString().Trim();
+            if (clean.Length <= 400)
+                return clean;
+
+            int cut = 397;
+            if (cut > 0 && char.IsHighSurrogate(clean[cut - 1]))
+                cut--;
+            return clean.Substring(0, cut) + "...";
+        }
+
+        private static bool IsUnsafeWindowsEvidenceChar(char ch)
+        {
+            if (ch <= '\u001F' || (ch >= '\u007F' && ch <= '\u009F'))
+                return true;
+            if (ch == '\u061C' || ch == '\u200E' || ch == '\u200F' || ch == '\u2028' || ch == '\u2029')
+                return true;
+            if ((ch >= '\u202A' && ch <= '\u202E') || (ch >= '\u2066' && ch <= '\u2069'))
+                return true;
+            UnicodeCategory category = char.GetUnicodeCategory(ch);
+            return category == UnicodeCategory.Control ||
+                category == UnicodeCategory.Format ||
+                category == UnicodeCategory.LineSeparator ||
+                category == UnicodeCategory.ParagraphSeparator;
         }
 
         private static string PrefetchModules(Fact fact)

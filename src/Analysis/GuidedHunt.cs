@@ -134,6 +134,7 @@ namespace IR_Collect.Analysis
             AddScheduledTaskRule(result, facts);
             AddServiceRule(result, facts);
             AddPrefetchSideLoadRule(result, facts);
+            AddPrivatePortRule(c, result, facts);
             AddSuspiciousExecutionPathRule(result, facts);
             AddEventLogClearedRule(result, facts);
             EvaluateUnixRules(result, facts);
@@ -429,14 +430,25 @@ namespace IR_Collect.Analysis
             result.RuleMatches.Add(match);
         }
 
+        private static bool IsPrefetchSideLoadFact(Fact fact)
+        {
+            return fact != null &&
+                string.Equals(fact.Source, "Prefetch", StringComparison.OrdinalIgnoreCase) &&
+                GetEntityValues(fact, "ReferencedFile").Any(IsModulePath);
+        }
+
+        private static bool IsStrongPrefetchSideLoadFact(Fact fact)
+        {
+            return IsPrefetchSideLoadFact(fact) &&
+                GetEntityValues(fact, "ReferencedFile").Any(p => (IsModulePath(p) && IsDropLocation(p)) || IsSystemModuleNameOutsideSystem(p));
+        }
+
         private static void AddPrefetchSideLoadRule(GuidedHuntResult result, List<Fact> facts)
         {
             // Prefetch records the files an executable loaded at startup. PrefetchNormalizer only attaches
             // a ReferencedFile entity when that file was loaded from a user-writable / non-system path
             // (Users / Temp / AppData / ProgramData / Downloads) - a hallmark of DLL side-loading.
-            List<Fact> matches = facts.Where(f =>
-                f != null && string.Equals(f.Source, "Prefetch", StringComparison.OrdinalIgnoreCase) &&
-                GetEntityValues(f, "ReferencedFile").Any(IsModulePath)).ToList();
+            List<Fact> matches = facts.Where(IsPrefetchSideLoadFact).ToList();
             if (matches.Count == 0)
                 return;
             List<Fact> dropped = matches.Where(f => GetEntityValues(f, "ReferencedFile").Any(v => IsModulePath(v) && IsDropLocation(v))).ToList();
@@ -448,7 +460,7 @@ namespace IR_Collect.Analysis
             var match = CreateMatch(
                 "GH-PF-SIDELOAD-001",
                 "Executable loaded a file from a user-writable location (possible DLL side-loading)",
-                dropped.Count > 0 || systemCount > 0 ? "High" : "Medium",
+                matches.Any(IsStrongPrefetchSideLoadFact) ? "High" : "Medium",
                 "Defense Evasion",
                 "T1574.002",
                 "Hijack Execution Flow: DLL Side-Loading",

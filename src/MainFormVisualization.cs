@@ -98,7 +98,7 @@ namespace IR_Collect
         private TabPage CreateConnectionsTab(IR_Collect.Analysis.CaseData c)
         {
             try {
-                string path = GetArtifactPath(c, "network_connections.txt");
+                string path = GetArtifactPath(c, ArtifactNames.NetworkConnectionsTxt);
                 if (!File.Exists(path)) return null;
                 if (new FileInfo(path).Length > MaxTxtFileBytes) { Logger.Warning("Connections file too large: " + path); return null; }
 
