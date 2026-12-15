@@ -62,6 +62,10 @@ namespace IR_Collect.Tests
             if (signals("x", "cmd /c start \"\" /b \"C:\\payloads\\index.html\"&exit") != 3 || signals("x", @"cmd /c cd C:\p & start C:\p\a.html") != 3 ||
                 signals("x", "cmd /c start \"\" \"C:\\a&b\\index.html\"") != 3 || signals("x", @"cmd /c start C:\a^&b\app.exe>C:\p\out.log") != 1 ||
                 signals("x", @"cmd /c C:\app.exe | C:\tool.exe") != 0) return false;
+            foreach (string command in new[] { "cmd /c start >nul \"\" /b \"C:\\payloads\\index.html\"", "cmd /c start \"\" 2>nul C:\\p\\a.html", "cmd /c start \"\" >>\"C:\\my log.txt\" 2>&1 C:\\p\\a.html", @"cmd /c echo x>C:\p\y.txt&start C:\p\a.html" })
+                if (signals("x", command) != 3) return false;
+            if (signals("TrustedInstaller", @"cmd /c C:\Windows\servicing\TrustedInstaller.exe & exit") != 0 || signals("x", @"cmd /c type C:\p\a.txt") != 0 ||
+                signals("TrustedInstaller", @"cmd /c cd C:\p & C:\p\a.exe") != 4 || signals("x", @"cmd /c call C:\p\a.html") != 2) return false;
             foreach (string path in new[] { @"HKLM\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce\x", @"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnceEx\001\x", @"HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run\x" })
                 if (GuidedHuntPack.HiddenAutorunSignals(path, @"C:\x\page.html") != 2) return false;
             if (GuidedHuntPack.HiddenAutorunSignals(@"HKLM\Other\Run\x", @"C:\x\page.html") != 0) return false;
@@ -76,6 +80,67 @@ namespace IR_Collect.Tests
             if (ranked.FactIds[0] != "run") return false;
             return match.Severity == "High" && match.Evidence[0].Contains(key + "TrustedInstaller") && match.Evidence[0].Contains(fact.Details) &&
                 match.Summary.Contains("A (cmd start): 1") && result.HypothesisTemplates.Any(x => x.Id == "GH-HYP-AUTORUN-002");
+        }
+
+        private static bool WindowsGaps_security_product_names()
+        {
+            string hash = new string('a', 64), trusted = "Signed-Trusted", untrusted = "Signed-Untrusted(0x800B0109)";
+            Func<string, string, string, string> check = (path, status, signer) => GuidedHuntPack.SecurityProductMismatch(path, hash, status, signer);
+            foreach (string path in new[] { @"C:\Program Files (x86)\Sophos\SophosEndpoint.exe", @"C:\p\ekrn.exe", @"C:\p\Trend Micro.exe", @"C:\p\CSFalconService.exe" })
+                if (check(path, "Unsigned", "").Length == 0) return false;
+            if (check(@"C:\p\SophosUI.exe", trusted, "CN=Evil Ltd").Length == 0 ||
+                check(@"C:\p\SophosUI.exe", trusted, "CN=Unrelated Publisher, OU=Sophos compatibility").Length == 0 ||
+                check(@"C:\p\SophosUI.exe", "Signed-Untrusted(0x80096010)", "CN=Sophos Ltd").Length == 0) return false;
+            if (check(@"C:\p\SophosUI.exe", untrusted, "CN=Sophos Ltd") != "" || check(@"C:\p\mcshield.exe", trusted, "CN=\"McAfee, LLC\", O=\"McAfee, LLC\"") != "") return false;
+            // Real products, sold products, other words, other files of a product, and files that could not be judged.
+            if (check(@"C:\p\SophosUI.exe", trusted, "CN=Sophos Ltd, O=Sophos Ltd") != "" || check(@"C:\p\AvastUI.exe", trusted, "CN=Gen Digital Inc.") != "" ||
+                check(@"C:\p\avgcalc.exe", "Unsigned", "") != "" || check(@"C:\p\reset.exe", "Unsigned", "") != "" || check(@"C:\p\SentinelHasp.exe", "Unsigned", "") != "" ||
+                check(@"C:\Program Files\Sophos\python.exe", "Unsigned", "") != "" || check(@"C:\Windows\System32\SecurityHealthSystray.exe", "Unsigned", "") != "" ||
+                check(@"C:\p\SophosUI.exe", "", "") != "" || check(@"C:\p\SophosUI.exe", "Missing", "") != "" || check(null, "Unsigned", "") != "") return false;
+            if (GuidedHuntPack.SecurityProductMismatch(@"C:\p\SophosUI.exe", "", "Unsigned", "") != "" ||
+                GuidedHuntPack.SecurityProductMismatch(@"C:\p\SophosUI.exe", "[Skipped-LargeFile]", "Unsigned", "") != "") return false;
+
+            string file = System.IO.Path.GetTempFileName();
+            try
+            {
+                System.IO.File.WriteAllText(file, "PID,Name,Path,CommandLine,StartTime,User,SHA256,SignatureStatus,Signer\r\n" +
+                    "1,SophosEndpoint,C:\\S\\SophosEndpoint.exe,C:\\S\\SophosEndpoint.exe,2026-12-14 05:52:10,," + hash + ",Unsigned,\r\n" +
+                    "2,SophosUI,C:\\S\\SophosUI.exe,C:\\S\\SophosUI.exe,2026-12-14 05:52:10,," + hash + ",Signed-Trusted,CN=Sophos Ltd\r\n");
+                List<Fact> facts = ProcessNormalizer.ToFacts(file);
+                facts.Add(CreateFact("run", EvStart, "Autorun", "Persist", "RegistryKey", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SophosAgent", "Path", "\"C:\\S\\SophosEndpoint.exe\" /background"));
+                facts.Add(CreateFact("other", EvStart, "Autorun", "Persist", "RegistryKey", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\x", "Path", @"C:\S\SophosUI.exe"));
+                facts.Add(CreateFact("scan", EvStart, "Autorun", "Persist", "RegistryKey", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\y", "Path", @"C:\Tools\scanner.exe --scan C:\S\SophosEndpoint.exe"));
+                facts.Add(CreateFact("wrapped", EvStart.AddDays(-1), "Autorun", "Persist", "RegistryKey", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\z", "Path", "cmd /c start \"\" \"C:\\S\\SophosEndpoint.exe\""));
+                var store = new FactStore(); store.AppendFacts(facts);
+                var match = GuidedHuntPack.Evaluate(new CaseData { FactStore = store }, true).RuleMatches.Single(x => x.Id == "GH-SECPRODUCT-001");
+                return match.Severity == "High" && match.FactIds.SequenceEqual(new[] { "Process_1", "run", "wrapped" }) &&
+                    match.Evidence[0].Contains("Sophos: no signature") && match.Evidence[1].Contains("SophosAgent");
+            }
+            finally { System.IO.File.Delete(file); }
+        }
+
+        // A newer harmless entry must not push the suspicious service out of the evidence lines.
+        private static bool WindowsGaps_suspicious_service_first()
+        {
+            var facts = new List<Fact> { CreateFact("bad", EvStart, "Service", "Installed", "Path", @"C:\Users\a\AppData\Local\Temp\x.exe") };
+            for (int i = 0; i < 6; i++)
+                facts.Add(CreateFact("plain" + i, EvStart.AddDays(i + 1), "Service", "Installed", "Path", @"C:\Program Files\Some App\service.exe"));
+            var store = new FactStore(); store.AppendFacts(facts);
+            var match = GuidedHuntPack.Evaluate(new CaseData { FactStore = store }, true).RuleMatches.Single(x => x.Id == "GH-SVC-001");
+            if (match.Severity != "High" || match.FactIds.Count != 4 || match.FactIds[0] != "bad") return false;
+
+            // The service of Defender is normal. The text of the event must not add a path that ends at the space.
+            string data = "ServiceName=Defender | ImagePath=\"C:\\ProgramData\\Microsoft\\Windows Defender\\platform\\4.18\\MpDefenderCoreService.exe\"";
+            string file = System.IO.Path.GetTempFileName();
+            try
+            {
+                System.IO.File.WriteAllText(file, OlderKeyEvents.Header + "\r\n" + string.Join(",", new[] { "2026-06-01T12:00:00Z", "7045", "", "Service Control Manager", "host", "", "", data, data }.Select(CsvUtils.EscapeField).ToArray()) + "\r\n");
+                List<Fact> defender = EventLogNormalizer.ToFacts(file, "System");
+                if (defender.Single().EntityRefs.Where(x => x.Type == "Path").Select(x => x.Value).Distinct().Count() != 1) return false;
+                store = new FactStore(); store.AppendFacts(defender);
+                return GuidedHuntPack.Evaluate(new CaseData { FactStore = store }, true).RuleMatches.All(x => x.Id != "GH-SVC-001");
+            }
+            finally { System.IO.File.Delete(file); }
         }
 
         private static OlderKeyEvents.Candidate KeyCandidate(int id, DateTime time, string data)
@@ -97,6 +162,8 @@ namespace IR_Collect.Tests
             var selected = OlderKeyEvents.Select(events);
             if (selected.Count != 500 || !selected.Contains(clear) || !selected.Contains(events.Last())) return false;
             string header = OlderKeyEvents.Header + "\r\n";
+            // Newest by time, not by position, so a clock that was set back does not hide older events.
+            if (OlderKeyEvents.CompareText(new OlderKeyEvents.Candidate[0], header + winter.Row + clear.Row).Newest != winter.Time) return false;
             string local = clear.Row.Replace(clear.Time.ToString("o"), clear.Time.AddHours(-4).ToString("yyyy-MM-dd HH:mm:ss")) +
                 winter.Row.Replace(winter.Time.ToString("o"), winter.Time.AddHours(-5).ToString("yyyy-MM-dd HH:mm:ss"));
             if (OlderKeyEvents.CompareText(new[] { clear, winter }, header + local).Missing.Count != 0) return false;

@@ -29,6 +29,8 @@ namespace IR_Collect.Analysis
         public bool FactStoreBuilding { get; set; }
         public List<string> LoadWarnings { get; set; }
         public List<string> RebuiltEventLogLabels { get; set; }
+        /// <summary>Logs for which an export of this session skipped events older than the window.</summary>
+        internal HashSet<string> EventLogsOutsideWindow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public CollectionCoverageReport CollectionCoverage { get; set; }
         public string FactStoreFreshnessStatus { get; set; }
         public string FactStoreFreshnessDetail { get; set; }
@@ -740,7 +742,6 @@ namespace IR_Collect.Analysis
             int formatSeconds = EventLogFilteredCsvExporter.GetConfiguredFormatBudgetSeconds();
             DateTime? formatDeadlineUtc = c.WindowsTree != null && formatSeconds > 0
                 ? DateTime.UtcNow.AddSeconds(Math.Min(formatSeconds, MaxWindowsTreeFormatSeconds)) : (DateTime?)null;
-            var outsideLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var kvp in evtxFiles)
             {
                 string logLabel = kvp.Key;
@@ -773,7 +774,8 @@ namespace IR_Collect.Analysis
                 if (EventLogFilteredCsvExporter.TryExportFromEvtxFile(evtxPath, csvPath, result.EffectiveDaysBack, result.MaxEventsPerLog, out count, out windowDescription, out error, out stats, formatDeadlineUtc))
                 {
                     exportStats.Add(stats);
-                    if (stats != null && stats.EventsOutsideWindow > 0) outsideLabels.Add(logLabel);
+                    if (stats != null && stats.EventsOutsideWindow > 0) c.EventLogsOutsideWindow.Add(logLabel);
+                    else c.EventLogsOutsideWindow.Remove(logLabel);
                     if (readAgain) readAgainLabels.Add(logLabel);
                     RegisterArtifact(c, csvPath);
                     if (!c.RebuiltEventLogLabels.Any(x => string.Equals(x, logLabel, StringComparison.OrdinalIgnoreCase)))
@@ -807,7 +809,7 @@ namespace IR_Collect.Analysis
                     Logger.Warning(OlderKeyEvents.Prefix + " " + log.Key + ": " + ex.Message);
                 }
                 // The export finds the newest event by time, also after the clock was set back.
-                if (outsideLabels.Contains(log.Key)) check.Older = true;
+                if (c.EventLogsOutsideWindow.Contains(log.Key)) check.Older = true;
                 keyChecks.Add(check);
                 if (check.Output != null)
                 {

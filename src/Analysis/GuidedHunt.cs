@@ -130,6 +130,7 @@ namespace IR_Collect.Analysis
             AddWmiRule(result, facts);
             AddAutorunRule(result, facts);
             AddHiddenAutorunRule(result, facts);
+            AddSecurityProductRule(result, facts);
             AddScheduledTaskRule(result, facts);
             AddServiceRule(result, facts);
             AddPrefetchSideLoadRule(result, facts);
@@ -402,7 +403,6 @@ namespace IR_Collect.Analysis
             if (matches.Count == 0)
                 return;
             List<Fact> suspicious = matches.Where(f => GetEntityValues(f, "Path").Any(IsSuspiciousServicePath)).ToList();
-            matches = suspicious.Concat(matches.Except(suspicious)).ToList();
 
             var match = CreateMatch(
                 "GH-SVC-001",
@@ -418,7 +418,7 @@ namespace IR_Collect.Analysis
                 : suspicious.Count + " service fact(s) run from a user-writable location, through an interpreter or script, or write to a named pipe." +
                     (unquoted > 0 ? " " + unquoted + unquotedText : "");
             match.Explanation = "The rule matched current service configuration or service-install facts where the binary path points to user-writable locations, common interpreter binaries, or a command shell that writes to a named pipe, which is a common way to take over SYSTEM. A path without quotes is a weakness of the installation, not a sign of an attack. Review service ownership and installation context before drawing conclusions.";
-            PopulateEvidence(match, matches, 4);
+            PopulateEvidence(match, matches, 4, f => GetEntityValues(f, "Path").Any(IsSuspiciousServicePath) ? 0 : 1);
             AddHypothesis(result,
                 "GH-HYP-SVC",
                 "Validate service persistence path",
@@ -456,7 +456,7 @@ namespace IR_Collect.Analysis
             match.Summary = matches.Count.ToString() + " Prefetch execution fact(s) across " + exeCount
                 + " executable(s) used a module (DLL or similar) from a user-writable path; " + dropped.Count + " of them from Temp, Downloads or a similar drop folder.";
             if (systemCount > 0) match.Summary += " " + systemCount + " fact(s) used a Windows system module name outside system folders.";
-            match.Explanation = "Programs installed for one user load their own modules from AppData, while drop folders or Windows system module names in writable paths make this High. Loading a module from a user-writable location rather than System32 / WinSxS / Program Files is a hallmark of DLL side-loading and masquerading. Confirm the loaded file's Authenticode signature and whether the legitimate vendor ships it from that path.";
+            match.Explanation = "Programs installed for one user load their own modules from AppData, while drop folders or Windows system module names in writable paths make this High. Loading a module from a user-writable location rather than System32 / WinSxS / Program Files is a hallmark of DLL side-loading and masquerading. Portable programs and game mods also put such files next to the program. Confirm the loaded file's Authenticode signature and whether the legitimate vendor ships it from that path.";
             PopulateEvidence(match, matches, 6, f => GetEntityValues(f, "ReferencedFile").Any(IsSystemModuleNameOutsideSystem) ? 0 : GetEntityValues(f, "ReferencedFile").Any(p => IsModulePath(p) && IsDropLocation(p)) ? 1 : 2, f => BuildEvidenceLine(f, false, PrefetchModules));
             AddHypothesis(result,
                 "GH-HYP-PF-SIDELOAD",

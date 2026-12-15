@@ -44,6 +44,11 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                     fact.AddEntity("User", user.Trim());
                 if (!string.IsNullOrWhiteSpace(cmd))
                     fact.AddEntity("CommandLine", cmd.Trim());
+                // Only the mismatch becomes an entity; a signature value on every process would link unrelated facts.
+                string mismatch = GuidedHuntPack.SecurityProductMismatch(path, hash,
+                    CorrelationCsvHelper.Get(row, "SignatureStatus"), CorrelationCsvHelper.Get(row, "Signer"));
+                if (mismatch.Length > 0)
+                    fact.AddEntity(GuidedHuntPack.SecurityProductEntity, mismatch);
 
                 list.Add(fact);
             }

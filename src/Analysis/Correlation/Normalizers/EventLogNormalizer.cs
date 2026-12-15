@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using IR_Collect.Analysis.Correlation;
 using IR_Collect.Utils;
@@ -92,6 +93,7 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 AddPathEntityIfPresent(fact, EventLogDataHelper.GetValue(eventData, "ImagePath", "ServiceFileName", "FilePath", "TargetFilename", "Path"));
                 AddPathEntityIfPresent(fact, EventLogDataHelper.GetValue(eventData, "ParentProcessName", "ScriptPath", "ObjectName"));
                 string pathFromMessage = TryExtractPathFromMessage(message);
+                if (IsCutCopyOfKnownPath(fact, pathFromMessage)) pathFromMessage = null;
                 AddPathEntityIfPresent(fact, pathFromMessage);
 
                 ApplyPhase3LateralMovementEnrichment(fact, knownId, eventData, computer, message);
@@ -442,6 +444,15 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
             if (normalized == "-" || normalized == "N/A" || normalized == "n/a" || normalized == "(null)")
                 return "";
             return normalized;
+        }
+
+        // The message pattern stops at a space, so "C:\ProgramData\Microsoft\Windows Defender\x.exe" gives a second,
+        // shorter path that does not exist and that the path rules judge differently.
+        private static bool IsCutCopyOfKnownPath(Fact fact, string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            return fact.EntityRefs.Where(e => e.Type == "Path").Select(e => (e.Value ?? "").Trim('"')).Any(known =>
+                known.Length > path.Length && known.StartsWith(path, StringComparison.OrdinalIgnoreCase) && char.IsWhiteSpace(known[path.Length]));
         }
 
         private static string TryExtractPathFromMessage(string message)

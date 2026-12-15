@@ -35,6 +35,7 @@ namespace IR_Collect.Analysis
         {
             internal List<Candidate> Missing = new List<Candidate>();
             internal int Rows, PhysicalRows;
+            internal DateTime? Newest;
             internal string Error;
         }
 
@@ -112,12 +113,13 @@ namespace IR_Collect.Analysis
                     result.Rows++;
                     string[] row = CsvUtils.SplitLine(raw);
                     if (row.Length != columns.Length) throw new IOException("CSV row has wrong column count");
-                    List<Candidate> possible;
-                    if (!pending.TryGetValue(Signature(row[id], row[pr], row[da]), out possible)) continue;
                     DateTime time;
                     if (!DateTime.TryParse(row[ti], CultureInfo.CurrentCulture, DateTimeStyles.RoundtripKind, out time)) continue;
                     bool explicitZone = time.Kind != DateTimeKind.Unspecified;
                     if (explicitZone) time = time.ToUniversalTime();
+                    if (explicitZone && (!result.Newest.HasValue || time > result.Newest.Value)) result.Newest = time;
+                    List<Candidate> possible;
+                    if (!pending.TryGetValue(Signature(row[id], row[pr], row[da]), out possible)) continue;
                     long second = time.Ticks / TimeSpan.TicksPerSecond;
                     foreach (Candidate candidate in possible)
                     {
@@ -138,7 +140,14 @@ namespace IR_Collect.Analysis
 
         internal static int Supplement(string source, string destination, IEnumerable<Candidate> candidates, out int rows)
         {
+            DateTime? newest;
+            return Supplement(source, destination, candidates, out rows, out newest);
+        }
+
+        private static int Supplement(string source, string destination, IEnumerable<Candidate> candidates, out int rows, out DateTime? newest)
+        {
             rows = 0;
+            newest = null;
             Comparison comparison;
             // Keep the source locked through comparison and staging so its contents cannot change between them.
             using (var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -147,6 +156,7 @@ namespace IR_Collect.Analysis
                 comparison = Compare(candidates, reader, stream.Length);
                 if (comparison.Error != null) throw new IOException(comparison.Error);
                 rows = comparison.Rows;
+                newest = comparison.Newest;
                 if (comparison.Missing.Count == 0) return 0;
                 long extra = comparison.Missing.Sum(c => (long)Encoding.UTF8.GetByteCount(c.Row));
                 if (stream.Length + extra > CorrelationCsvHelper.MaxCsvFileBytes || comparison.PhysicalRows + comparison.Missing.Count > CorrelationCsvHelper.MaxCsvRows)
@@ -219,7 +229,10 @@ namespace IR_Collect.Analysis
                     }
                 }
                 int rows;
-                check.Added = Supplement(csv, destination, candidates, out rows);
+                DateTime? newestRow;
+                check.Added = Supplement(csv, destination, candidates, out rows, out newestRow);
+                // The last record is not the newest one when the clock was set back; the CSV holds the newest events.
+                if (newestRow.HasValue && check.Oldest.HasValue && check.Oldest.Value < newestRow.Value.AddDays(-days)) check.Older = true;
                 if (rows == 0 && hasEvents) check.Older = true;
                 if (check.Added > 0) check.Output = destination;
             }

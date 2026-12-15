@@ -184,6 +184,7 @@ src\Analysis\UacProcessLinkDeriver.Bounds.cs
 src\Analysis\GuidedHunt.Unix.Safety.cs
 src\Analysis\GuidedHunt.WindowsPaths.cs
 src\Analysis\GuidedHunt.WindowsAutorun.cs
+src\Analysis\GuidedHunt.WindowsProducts.cs
 src\Analysis\UacPersistenceDeriver.Helpers.cs
 src\Analysis\UacPersistenceDeriver.Periodic.cs
 src\Tests\UnixHuntR3SelfTests.cs

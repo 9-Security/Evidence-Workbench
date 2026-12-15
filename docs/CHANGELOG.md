@@ -9,6 +9,9 @@
 
 - Add missing key events from EVTX on case load, preserving collected CSVs and export selection; report older coverage and failed checks once per case.
 - Add GH-AUTORUN-002 for hidden Run targets, with stronger signals first and each command shown once.
+- Add GH-SECPRODUCT-001 for running programs that have the name of a third-party security product but not the signature of its vendor.
+- Show the suspicious services first in the evidence of GH-SVC-001; newer harmless services could hide them.
+- Do not add a path from the event text that ends at a space when the event has the full path; it made the service of Microsoft Defender look suspicious.
 - Prioritize suspicious system DLL names in Prefetch evidence and correct volume-root path checks.
 - Read one filtered CSV per event log in the timeline and the event views; a copy in the analysis folder no longer shows events twice.
 
