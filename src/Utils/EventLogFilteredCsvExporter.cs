@@ -392,7 +392,7 @@ namespace IR_Collect.Utils
         /// <param name="degrade">When true, skip the expensive publisher-template lookups
         /// (FormatDescription / LevelDisplayName / TaskDisplayName) and use cheap numeric/structured
         /// equivalents. The structured EventData column is unaffected, so normalizers are unchanged.</param>
-        private static void WriteRecord(StreamWriter sw, EventRecord record, bool degrade)
+        internal static void WriteRecord(StreamWriter sw, EventRecord record, bool degrade)
         {
             string xml = "";
             try { xml = record.ToXml(); }

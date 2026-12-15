@@ -4,6 +4,8 @@
 
 **對齊版本**: v0.30.0
 
+Load-time key-event supplements use the existing `EventLogs/*_filtered.csv` schema in the analysis workspace. Added rows have UTC `Z` timestamps and precede unchanged original rows; collected files remain intact. The registered derivative follows the normal EventLog normalizer, Fact Store, timeline and full LOG JSON export pipeline. No new collection artifact or export schema is introduced.
+
 以下是本專案目前已實作能力、部分能力與明確範圍外項目的對照；Windows live collection 與 UAC Linux/macOS evidence intake 都納入本表。
 符號說明：
 - [v] **已實作 (Implemented)**: 現行程式與案卷／分析管線已支援。

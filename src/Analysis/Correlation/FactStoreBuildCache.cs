@@ -377,7 +377,7 @@ namespace IR_Collect.Analysis.Correlation
         private static string BuildConfigFingerprint(CaseData c)
         {
             var cfg = new ConfigManager();
-            string value = "tool=" + BuildInfo.Version +
+            string value = "windows_rules=5|tool=" + BuildInfo.Version +
                 "|mft=" + cfg.Get("MftMaxEntries") +
                 "|event_days=" + cfg.Get("EventLogDays") +
                 "|event_max=" + cfg.Get("EventLogMaxEvents") +

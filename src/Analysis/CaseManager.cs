@@ -29,6 +29,8 @@ namespace IR_Collect.Analysis
         public bool FactStoreBuilding { get; set; }
         public List<string> LoadWarnings { get; set; }
         public List<string> RebuiltEventLogLabels { get; set; }
+        /// <summary>Logs for which an export of this session skipped events older than the window.</summary>
+        internal HashSet<string> EventLogsOutsideWindow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public CollectionCoverageReport CollectionCoverage { get; set; }
         public string FactStoreFreshnessStatus { get; set; }
         public string FactStoreFreshnessDetail { get; set; }
@@ -745,7 +747,7 @@ namespace IR_Collect.Analysis
                 string logLabel = kvp.Key;
                 string evtxPath = kvp.Value;
                 string targetFile = logLabel + ArtifactNames.EventLogFilteredSuffix;
-                string existingCsvPath = ResolveArtifactPath(c, targetFile);
+                string existingCsvPath = ResolveRebuiltEventLogCsvPath(c, logLabel) ?? ResolveArtifactPath(c, targetFile);
                 bool readAgain = false;
 
                 if (!overwriteExisting && !string.IsNullOrEmpty(existingCsvPath) &&
@@ -772,6 +774,8 @@ namespace IR_Collect.Analysis
                 if (EventLogFilteredCsvExporter.TryExportFromEvtxFile(evtxPath, csvPath, result.EffectiveDaysBack, result.MaxEventsPerLog, out count, out windowDescription, out error, out stats, formatDeadlineUtc))
                 {
                     exportStats.Add(stats);
+                    if (stats != null && stats.EventsOutsideWindow > 0) c.EventLogsOutsideWindow.Add(logLabel);
+                    else c.EventLogsOutsideWindow.Remove(logLabel);
                     if (readAgain) readAgainLabels.Add(logLabel);
                     RegisterArtifact(c, csvPath);
                     if (!c.RebuiltEventLogLabels.Any(x => string.Equals(x, logLabel, StringComparison.OrdinalIgnoreCase)))
@@ -788,6 +792,36 @@ namespace IR_Collect.Analysis
                 }
             }
 
+            var keyChecks = new List<OlderKeyEvents.Check>();
+            foreach (var log in evtxFiles)
+            {
+                OlderKeyEvents.Check check;
+                try
+                {
+                    if (string.IsNullOrEmpty(c.AnalysisPath)) throw new IOException("Analysis workspace is unavailable");
+                    string csv = ResolveRebuiltEventLogCsvPath(c, log.Key) ?? ResolveArtifactPath(c, log.Key + ArtifactNames.EventLogFilteredSuffix);
+                    string destination = GetAnalysisOutputPath(c, Path.Combine("EventLogs", log.Key + ArtifactNames.EventLogFilteredSuffix));
+                    check = OlderKeyEvents.Run(log.Key, log.Value, csv, destination, result.EffectiveDaysBack);
+                }
+                catch (Exception ex)
+                {
+                    check = new OlderKeyEvents.Check { Label = log.Key, Error = ex.Message };
+                    Logger.Warning(OlderKeyEvents.Prefix + " " + log.Key + ": " + ex.Message);
+                }
+                // The export finds the newest event by time, also after the clock was set back.
+                if (c.EventLogsOutsideWindow.Contains(log.Key)) check.Older = true;
+                keyChecks.Add(check);
+                if (check.Output != null)
+                {
+                    RegisterArtifact(c, check.Output);
+                    if (!c.RebuiltEventLogLabels.Contains(log.Key)) c.RebuiltEventLogLabels.Add(log.Key);
+                }
+            }
+            int olderLogs = keyChecks.Count(k => k.Older);
+            RemoveLoadWarningsWithPrefix(c, OlderKeyEvents.Prefix);
+            string keyWarning = OlderKeyEvents.Warning(keyChecks, result.EffectiveDaysBack);
+            if (keyWarning.Length > 0) AddLoadWarning(c, keyWarning);
+
             if (result.RebuiltLogs > 0)
                 RemoveLoadWarning(c, MissingFilteredEventLogWarning);
 
@@ -795,7 +829,12 @@ namespace IR_Collect.Analysis
             if (result.FailedLogs > 0)
                 AddLoadWarning(c, OfflineEventLogWarning(result.RebuiltLogs, evtxFiles.Count));
 
-            string limitNote = EventLogLimitNote.Build(exportStats);
+            string limitNote = OlderKeyEvents.WithoutWindowClause(EventLogLimitNote.Build(exportStats), olderLogs);
+            for (int i = c.LoadWarnings.Count - 1; i >= 0; i--)
+            {
+                c.LoadWarnings[i] = OlderKeyEvents.WithoutWindowClause(c.LoadWarnings[i], olderLogs);
+                if (string.IsNullOrEmpty(c.LoadWarnings[i])) c.LoadWarnings.RemoveAt(i);
+            }
             if (result.RebuiltLogs > 0 && result.SkippedLogs == 0 && result.FailedLogs == 0)
                 RemoveLoadWarningsWithPrefix(c, EventLogLimitNote.Prefix);
             if (limitNote.Length > 0)
@@ -808,7 +847,7 @@ namespace IR_Collect.Analysis
             result.Detail = overwriteExisting
                 ? "Filtered CSVs were rebuilt using the current EventLogDays/EventLogMaxEvents settings."
                 : "Missing filtered CSVs were rebuilt when possible.";
-            if (result.RebuiltLogs > 0)
+            if (result.RebuiltLogs > 0 || keyChecks.Any(k => k.Added > 0))
                 RefreshAnalysisWorkspaceManifest(c);
             return result;
         }
@@ -1294,6 +1333,11 @@ namespace IR_Collect.Analysis
                 return null;
 
             string targetFile = logLabel + ArtifactNames.EventLogFilteredSuffix;
+            if (!string.IsNullOrEmpty(c.AnalysisPath))
+            {
+                string derivative = Path.Combine(c.AnalysisPath, "EventLogs", targetFile);
+                if (IsPathUnderRoot(derivative, c.AnalysisPath) && File.Exists(derivative)) return derivative;
+            }
             if (c.Artifacts != null)
             {
                 foreach (var kvp in c.Artifacts)

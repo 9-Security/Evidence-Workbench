@@ -296,6 +296,8 @@ Event Logs 分頁可檢視：
 - `Rebuild Selected Host Fact Store (full)`：重跑所有 normalizer
 - `Rebuild Selected Host Fact Store (changed artifacts only)`：使用持久化 cache；exact match 直接重用，只有 filtered Event Log 變更時局部重建
 
+載入案件時，工具會在選用或重建事件 CSV 後，從 EVTX 補入缺少的關鍵事件，包括時間範圍以外的事件。載入警告會列出較舊事件的涵蓋情況、實際新增筆數，以及無法檢查的記錄。可在 Advanced → Settings 調整 EventLogDays；原始收集 CSV 不會變更。Guided Hunt 優先顯示訊號較強的隱藏自動啟動項目，每筆 Prefetch 證據最多列出五個可疑模組；這些都是調查線索，不是惡意判定。
+
 適用情境：
 
 - 匯入的是舊案卷

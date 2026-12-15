@@ -251,7 +251,7 @@ namespace IR_Collect
             TextBox t3 = new TextBox() { Left = 20, Top = y, Width = 120, Text = config.Get("MftMaxEntries") }; y += 28;
             Label l5 = new Label() { Text = "Post-collect delay (0–30 sec):", Left = 20, Top = y, Width = 460 }; y += 22;
             TextBox t4 = new TextBox() { Left = 20, Top = y, Width = 120, Text = config.Get("PostCollectDelaySeconds") }; y += 28;
-            Label l6 = new Label() { Text = "Event log days (0 = default 7-day filtered CSV + full .evtx; >0 = custom filtered CSV window):", Left = 20, Top = y, Width = 460 }; y += 22;
+            Label l6 = new Label() { Text = "Event log days (0 = default 7-day filtered CSV + full .evtx; >0 = custom filtered CSV window): Key events older than the window are still added on load.", Left = 20, Top = y, Width = 460, Height = 44 }; y += 46;
             TextBox tEventLogDays = new TextBox() { Left = 20, Top = y, Width = 120, Text = config.Get("EventLogDays") }; y += 28;
             Label l7 = new Label() { Text = "Event log max events per log (1–100000):", Left = 20, Top = y, Width = 460 }; y += 22;
             TextBox tEventLogMax = new TextBox() { Left = 20, Top = y, Width = 120, Text = config.Get("EventLogMaxEvents") }; y += 28;

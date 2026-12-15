@@ -471,47 +471,12 @@ namespace IR_Collect
             return blob.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private List<Tuple<string, string>> GetFilteredEventLogCsvPaths(IR_Collect.Analysis.CaseData c)
+        // One CSV per log, chosen like the fact store does; a copy in the analysis folder replaces the collected file.
+        internal static List<Tuple<string, string>> GetFilteredEventLogCsvPaths(IR_Collect.Analysis.CaseData c)
         {
-            var result = new List<Tuple<string, string>>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            if (c == null) return result;
-
-            if (c.Artifacts != null)
-            {
-                foreach (var kvp in c.Artifacts)
-                {
-                    if (!ArtifactNames.IsEventLogFilteredCsv(kvp.Key)) continue;
-                    if (kvp.Key.IndexOf("EventLogs", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    AddFilteredEventLogCsvPath(result, seen, kvp.Value);
-                }
-            }
-
-            string collectedRoot = IR_Collect.Analysis.CaseManager.GetCollectedRoot(c);
-            if (collectedRoot.Length == 0) return result;
-            string eventLogsDir = Path.Combine(collectedRoot, "EventLogs");
-            if (Directory.Exists(eventLogsDir))
-            {
-                foreach (string path in Directory.GetFiles(eventLogsDir, ArtifactNames.EventLogFilteredGlob))
-                    AddFilteredEventLogCsvPath(result, seen, path);
-            }
-
-            return result;
-        }
-
-        private void AddFilteredEventLogCsvPath(List<Tuple<string, string>> result, HashSet<string> seen, string path)
-        {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
-
-            string fullPath;
-            try { fullPath = Path.GetFullPath(path); }
-            catch { return; }
-
-            if (!seen.Add(fullPath)) return;
-
-            string logLabel = ArtifactNames.GetEventLogLabelFromFileName(Path.GetFileName(fullPath));
-            result.Add(Tuple.Create(logLabel, fullPath));
+            if (c == null) return new List<Tuple<string, string>>();
+            return IR_Collect.Analysis.Correlation.FactStore.GetEventLogFilteredCsvPaths(c)
+                .Select(p => Tuple.Create(p.Key, p.Value)).ToList();
         }
 
         private TabPage CreateTimelineTab(IR_Collect.Analysis.CaseData c)

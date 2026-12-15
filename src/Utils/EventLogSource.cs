@@ -12,7 +12,7 @@ namespace IR_Collect.Utils
         private static readonly Dictionary<string, string[]> Providers = BuildProviders();
 
         // Rare events that keep a place when a log has more events than the limit.
-        private static readonly HashSet<string> KeyEventIds = new HashSet<string>(StringComparer.Ordinal)
+        internal static readonly HashSet<string> KeyEventIds = new HashSet<string>(StringComparer.Ordinal)
         {
             "104", "1102", "1116", "1117", "1149", "4697", "4698", "4702", "4719", "4720", "4722", "4724",
             "4726", "4728", "4732", "4756", "5001", "7045"

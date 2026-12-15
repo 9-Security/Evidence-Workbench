@@ -9,9 +9,9 @@ namespace IR_Collect.Analysis.Correlation
     internal static class CorrelationCsvHelper
     {
         /// <summary>Max file size (bytes) before refusing to load CSV; 0 = no limit.</summary>
-        private const long MaxCsvFileBytes = 100L * 1024 * 1024;
+        internal const long MaxCsvFileBytes = 100L * 1024 * 1024;
         /// <summary>Max rows to read; 0 = no limit.</summary>
-        private const int MaxCsvRows = 500000;
+        internal const int MaxCsvRows = 500000;
         [ThreadStatic]
         private static List<string> _diagnostics;
 
