@@ -127,7 +127,7 @@ namespace IR_Collect.Collectors
         private static bool CollectNetwork(string outputDir)
         {
             int collected = 0;
-            if (TryCollectNetworkArtifact("network connections", "netstat", "-ano", Path.Combine(outputDir, "network_connections.txt"))) collected++;
+            if (TryCollectNetworkArtifact("network connections", "netstat", "-ano", Path.Combine(outputDir, ArtifactNames.NetworkConnectionsTxt))) collected++;
             if (TryCollectNetworkArtifact("ARP table", "arp", "-a", Path.Combine(outputDir, "arp_table.txt"))) collected++;
             if (TryCollectNetworkArtifact("DNS cache", "ipconfig", "/displaydns", Path.Combine(outputDir, "dns_cache.txt"))) collected++;
             if (TryCollectNetworkArtifact("network configuration", "ipconfig", "/all", Path.Combine(outputDir, "network_config.txt"))) collected++;

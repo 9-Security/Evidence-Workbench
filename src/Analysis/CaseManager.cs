@@ -968,6 +968,7 @@ namespace IR_Collect.Analysis
             {
                 ArtifactNames.SystemInfoTxt,
                 ArtifactNames.ProcessListCsv,
+                ArtifactNames.NetworkConnectionsTxt,
                 ArtifactNames.ActivityTimelineCsv,
                 ArtifactNames.UacAuthEventsCsv,
                 ArtifactNames.UacNetworkConnectionsCsv,
@@ -1236,6 +1237,7 @@ namespace IR_Collect.Analysis
                 ResolveArtifactPath(c, ArtifactNames.LogonSessionsCsv),
                 ResolveArtifactPath(c, ArtifactNames.NetworkResourcesCsv),
                 ResolveArtifactPath(c, ArtifactNames.ServerConnectionsCsv),
+                (c == null || c.UacEvidence == null || !c.UacEvidence.IsUac) ? ResolveArtifactPath(c, ArtifactNames.NetworkConnectionsTxt) : null,
                 ResolveArtifactPath(c, ArtifactNames.StoredCredentialsTxt),
                 ResolveArtifactPath(c, ArtifactNames.KerberosTicketsTxt),
                 ResolveArtifactPath(c, ArtifactNames.MemoryAcquisitionJson),

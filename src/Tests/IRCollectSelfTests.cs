@@ -31,6 +31,19 @@ namespace IR_Collect.Tests
             failed += RunOne("WindowsGaps_security_product_names", WindowsGaps_security_product_names, sb) ? 0 : 1;
             failed += RunOne("WindowsGaps_suspicious_service_first", WindowsGaps_suspicious_service_first, sb) ? 0 : 1;
             failed += RunOne("WindowsGaps_older_event_selection", WindowsGaps_older_event_selection, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_normalizer_parses_english_localized_and_bounds", WindowsNetwork_normalizer_parses_english_localized_and_bounds, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_normalizer_row_limit_boundary", WindowsNetwork_normalizer_row_limit_boundary, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_private_port_rule_positives_and_sideload", WindowsNetwork_private_port_rule_positives_and_sideload, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_empty_pid_row_never_joins_or_escalates", WindowsNetwork_empty_pid_row_never_joins_or_escalates, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_extensionless_process_name_sideload_fallback", WindowsNetwork_extensionless_process_name_sideload_fallback, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_private_port_rule_negatives", WindowsNetwork_private_port_rule_negatives, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_ambiguous_pid_and_evidence_sanitizing", WindowsNetwork_ambiguous_pid_and_evidence_sanitizing, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_uac_case_ignores_network_connections_txt", WindowsNetwork_uac_case_ignores_network_connections_txt, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_ordering_and_decoys", WindowsNetwork_ordering_and_decoys, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_high_tier_uses_line_order_for_path_and_name", WindowsNetwork_high_tier_uses_line_order_for_path_and_name, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_prefetch_path_vs_name_sideload_association", WindowsNetwork_prefetch_path_vs_name_sideload_association, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_extended_prefix_separators", WindowsNetwork_extended_prefix_separators, sb) ? 0 : 1;
+            failed += RunOne("WindowsNetwork_drive_path_classification_boundaries", WindowsNetwork_drive_path_classification_boundaries, sb) ? 0 : 1;
 
             failed += RunOne("Audit_split_arguments_are_joined", Audit_split_arguments_are_joined, sb) ? 0 : 1;
             failed += RunOne("Csv_line_breaks_do_not_start_rows", Csv_line_breaks_do_not_start_rows, sb) ? 0 : 1;

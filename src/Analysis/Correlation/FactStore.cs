@@ -199,6 +199,16 @@ namespace IR_Collect.Analysis.Correlation
                 store.Facts.AddRange(serverConnectionFacts);
             }
 
+            if (c.UacEvidence == null || !c.UacEvidence.IsUac)
+            {
+                string networkConnectionsPath = ResolvePath(c, basePath, ArtifactNames.NetworkConnectionsTxt);
+                if (!string.IsNullOrEmpty(networkConnectionsPath))
+                {
+                    var networkConnectionFacts = Normalizers.NetworkConnectionNormalizer.ToFacts(networkConnectionsPath);
+                    store.Facts.AddRange(networkConnectionFacts);
+                }
+            }
+
             string storedCredentialsPath = ResolvePath(c, basePath, ArtifactNames.StoredCredentialsTxt);
             if (!string.IsNullOrEmpty(storedCredentialsPath))
             {
@@ -494,12 +504,19 @@ namespace IR_Collect.Analysis.Correlation
                         .OrderByDescending(f => ToComparableUtc(f.Time)).ToList();
         }
 
+        internal static string ResolvePath(CaseData c, string fileName)
+        {
+            if (c == null || string.IsNullOrEmpty(fileName)) return null;
+            return ResolvePath(c, c.ExtractPath ?? "", fileName);
+        }
+
         private static string ResolvePath(CaseData c, string basePath, string fileName)
         {
             string resolved = CaseManager.ResolveArtifactPath(c, fileName);
             if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
                 return resolved;
             if (c != null && c.WindowsTree != null) return null;
+            if (string.IsNullOrEmpty(basePath) || !Directory.Exists(basePath)) return null;
             string combined = Path.Combine(basePath, fileName);
             return File.Exists(combined) ? combined : null;
         }

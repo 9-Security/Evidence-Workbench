@@ -446,7 +446,7 @@ namespace IR_Collect
             AddFileCoverage(outputDir, ArtifactNames.StoredCredentialsTxt, "stored_credentials.txt", present, missing);
             AddFileCoverage(outputDir, ArtifactNames.KerberosTicketsTxt, "kerberos_tickets.txt", present, missing);
 
-            int networkCount = CountFiles(outputDir, new string[] { "network_connections.txt", "arp_table.txt", "dns_cache.txt", "network_config.txt" });
+            int networkCount = CountFiles(outputDir, new string[] { ArtifactNames.NetworkConnectionsTxt, "arp_table.txt", "dns_cache.txt", "network_config.txt" });
             if (networkCount > 0) present.Add("network artifacts (" + networkCount + "/4)");
             else missing.Add("network artifacts");
 
