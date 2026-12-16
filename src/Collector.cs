@@ -439,6 +439,8 @@ namespace IR_Collect
 
             AddFileCoverage(outputDir, ArtifactNames.SystemInfoTxt, "system_info.txt", present, missing);
             AddFileCoverage(outputDir, ArtifactNames.SystemInfoFullTxt, "system_info_full.txt", present, missing);
+            AddFileCoverage(outputDir, ArtifactNames.LoadedModulesCsv, "loaded_modules.csv", present, missing);
+            if (IR_Collect.Collectors.SystemCollector.ModuleCoverageGap) missing.Add(IR_Collect.Collectors.SystemCollector.ModuleCoverageNote);
             AddFileCoverage(outputDir, ArtifactNames.ProcessListCsv, "process_list.csv", present, missing);
             AddFileCoverage(outputDir, ArtifactNames.LogonSessionsCsv, "logon_sessions.csv", present, missing);
             AddFileCoverage(outputDir, ArtifactNames.NetworkResourcesCsv, "network_resources.csv", present, missing);
@@ -451,7 +453,7 @@ namespace IR_Collect
             else missing.Add("network artifacts");
 
             string detail = "system info, process inventory, live logon/network identity artifacts, credential artifacts, and network artifacts";
-            return CreateCoverageStep("System Info", failed, present, missing, detail);
+            return CreateCoverageStep("System Info", failed, present, missing, detail + (string.IsNullOrEmpty(IR_Collect.Collectors.SystemCollector.ModuleCoverageNote) ? "" : "; " + IR_Collect.Collectors.SystemCollector.ModuleCoverageNote));
         }
 
         private static CollectionCoverageStep BuildPersistenceCoverageStep(string outputDir, System.Collections.Generic.List<string> failedSteps)

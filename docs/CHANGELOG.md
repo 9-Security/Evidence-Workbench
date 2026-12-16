@@ -7,6 +7,7 @@
 
 ## [Unreleased]
 
+- Collect the modules loaded by each process (`loaded_modules.csv`) with hash and signature, read through one non-reparsing local handle, and add GH-MODULE-SIDELOAD-001 for unsigned modules that signed programs load from user-writable or drop locations.
 - Add missing key events from EVTX on case load, preserving collected CSVs and export selection; report older coverage and failed checks once per case.
 - Add GH-AUTORUN-002 for hidden Run targets, with stronger signals first and each command shown once.
 - Add GH-SECPRODUCT-001 for running programs that have the name of a third-party security product but not the signature of its vendor.

@@ -8,7 +8,7 @@ using System.Text;
 
 namespace IR_Collect.Collectors
 {
-    public static class SystemCollector
+    public static partial class SystemCollector
     {
         private sealed class ProcessWmiInfo
         {
@@ -30,6 +30,7 @@ namespace IR_Collect.Collectors
         public static void Collect(string outputDir)
         {
             Console.WriteLine("[*] Collecting System Information...");
+            ModuleCoverageGap = false; ModuleCoverageNote = "";
             var failedParts = new List<string>();
             if (!CollectProcesses(outputDir)) failedParts.Add("Processes");
             if (!CollectNetwork(outputDir)) failedParts.Add("Network");
@@ -48,6 +49,7 @@ namespace IR_Collect.Collectors
                     sw.WriteLine("PID,Name,Path,CommandLine,StartTime,User,SHA256,SignatureStatus,Signer,PPID,SessionId,ThreadCount,WorkingSetSize");
                     var wmiInfo = GetProcessWmiInfo();
                     var binaryCache = new Dictionary<string, ProcessBinaryMetadata>(StringComparer.OrdinalIgnoreCase);
+
 
                     foreach (Process p in Process.GetProcesses())
                     {
@@ -112,6 +114,8 @@ namespace IR_Collect.Collectors
                             try { p.Dispose(); } catch { }
                         }
                     }
+                    sw.Flush();
+                    CollectLoadedModules(outputDir, binaryCache);
                 }
                 Console.WriteLine("    + Processes collected (with Hashes, PPID, User, SessionId, ThreadCount, WorkingSetSize).");
                 return true;
@@ -405,7 +409,7 @@ namespace IR_Collect.Collectors
                 {
                     FileInfo fi = new FileInfo(file);
                     // 50MB limit to improve speed
-                    if (fi.Length > 50 * 1024 * 1024) return "[Skipped-LargeFile]";
+                    if (fi.Length > 50L * 1024 * 1024) return "[Skipped-LargeFile]";
 
                     using (var stream = File.OpenRead(file))
                     {

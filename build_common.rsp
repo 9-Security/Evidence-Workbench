@@ -212,3 +212,8 @@ src\Tests\WindowsNetworkSelfTests.cs
 src\Tests\WindowsNetworkSideLoadSelfTests.cs
 src\Tests\WindowsTreeSelfTests.cs
 src\Tests\HostTimeZoneSelfTests.cs
+src\Collectors\SystemCollector.Modules.cs
+src\Analysis\Correlation\Normalizers\LoadedModuleNormalizer.cs
+
+src\Analysis\GuidedHunt.WindowsModules.cs
+src\Tests\LoadedModulesSelfTests.cs

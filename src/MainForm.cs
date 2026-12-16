@@ -1124,6 +1124,7 @@ namespace IR_Collect
             TabPage pageBasic = new TabPage("Basic Info");
             TabControl subBasic = CreateSubTabControl();
             AddTabIfExists(subBasic, CreateSystemInfoTab(c));
+            AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.LoadedModulesCsv) != null ? CreateDeferredTab("Loaded Modules", () => LoadCsvDataForTab(c, "Loaded Modules", ArtifactNames.LoadedModulesCsv), data => BuildCsvTabFromData("Loaded Modules", data as CsvTabData)) : null);
             AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.ProcessListCsv) != null ? CreateDeferredTab("Processes", () => LoadCsvDataForTab(c, "Processes", ArtifactNames.ProcessListCsv), data => BuildCsvTabFromData("Processes", data as CsvTabData)) : null);
             AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.UacProcessLinksCsv) != null ? CreateDeferredTab("UAC Process Links", () => LoadCsvDataForTab(c, "UAC Process Links", ArtifactNames.UacProcessLinksCsv), data => BuildCsvTabFromData("UAC Process Links", data as CsvTabData)) : null);
             AddTabIfExists(subBasic, ResolveArtifactPathFlexible(c, ArtifactNames.UacHiddenProcessesCsv) != null ? CreateDeferredTab("UAC Hidden Processes", () => LoadCsvDataForTab(c, "UAC Hidden Processes", ArtifactNames.UacHiddenProcessesCsv), data => BuildCsvTabFromData("UAC Hidden Processes", data as CsvTabData)) : null);

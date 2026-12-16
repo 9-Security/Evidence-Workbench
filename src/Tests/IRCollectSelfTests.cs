@@ -193,6 +193,7 @@ namespace IR_Collect.Tests
             failed += RunOne("AnalyzeFolder_uac_native_journal_parses_events_and_auth", AnalyzeFolder_uac_native_journal_parses_events_and_auth, sb) ? 0 : 1;
             failed += RunOne("UacJournalReader_synthetic_edge_cases", UacJournalReader_synthetic_edge_cases, sb) ? 0 : 1;
             failed += JournalSelfTests.RunAll(sb);
+            failed += RunOne("LoadedModules_path_and_normalizer", LoadedModulesSelfTests.Run, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc", AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources", AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_binary_wtmp_oversized_tail_window", AnalyzeFolder_uac_binary_wtmp_oversized_tail_window, sb) ? 0 : 1;

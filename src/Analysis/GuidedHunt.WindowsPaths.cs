@@ -46,6 +46,13 @@ namespace IR_Collect.Analysis
             return match.Success ? match.Groups[1].Value : "";
         }
 
+        // Module rule only: also accepts volume shadow copy device roots.
+        internal static string FirstModuleVolumeFolder(string path)
+        {
+            Match match = Regex.Match(NormalizeWindowsPath(path), @"^(?:[a-z]:|\\volume\{[^}]*\}|\\device\\harddiskvolume(?:shadowcopy)?[0-9]+)\\([^\\]+)\\", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            return match.Success ? match.Groups[1].Value : "";
+        }
+
         internal static bool IsProtectedRootPath(string path)
         {
             string folder = FirstVolumeFolder(path);
@@ -140,6 +147,67 @@ namespace IR_Collect.Analysis
                 folders.Contains(p.Substring(0, p.LastIndexOf('\\') + 1)) ? 1 : IsDropLocation(p) ? 2 : 3).ToList();
             return string.Join("; ", modules.Take(5).Select(BoundedWindowsEvidence).ToArray()) +
                 (modules.Count > 5 ? " (+" + (modules.Count - 5) + " more)" : "");
+        }
+
+        internal static string NormalizeModulePath(string path)
+        {
+            string text = (path ?? "").Trim().Trim('"').Replace('/', '\\');
+            if (text.StartsWith(@"\\?\", StringComparison.Ordinal) || text.StartsWith(@"\??\", StringComparison.Ordinal)) text = text.Substring(4);
+            if (text.StartsWith(@"\\.\", StringComparison.Ordinal)) text = text.Substring(4);
+            if (text.StartsWith(@"GLOBALROOT\", StringComparison.OrdinalIgnoreCase)) text = text.Substring(11);
+            if (text.StartsWith(@"GLOBAL??\", StringComparison.OrdinalIgnoreCase)) text = text.Substring(9);
+            if (text.StartsWith(@"Device\", StringComparison.OrdinalIgnoreCase)) text = @"\" + text;
+            if (Regex.IsMatch(text, @"^HarddiskVolume(?:ShadowCopy)?[0-9]+\\", RegexOptions.IgnoreCase)) text = @"\Device\" + text;
+            if (text.StartsWith(@"Volume{", StringComparison.OrdinalIgnoreCase)) text = @"\" + text;
+            if (text.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) text = @"\\" + text.Substring(4);
+            Match root = Regex.Match(text, @"^(?:\\\\[^\\]+\\[^\\]+\\?|[a-z]:\\|\\volume\{[^}]*\}\\|\\device\\harddiskvolume(?:shadowcopy)?[0-9]+\\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            string prefix = root.Success ? root.Value : text.StartsWith("\\", StringComparison.Ordinal) ? "\\" : "";
+            var parts = new List<string>();
+            foreach (string part in text.Substring(prefix.Length).Split('\\'))
+            {
+                if (part == "." || part.Length == 0) continue;
+                if (part == "..") { if (parts.Count > 0) parts.RemoveAt(parts.Count - 1); }
+                else parts.Add(part);
+            }
+            return prefix + string.Join("\\", parts.ToArray());
+        }
+
+        internal static readonly string[] WritableWindowsModuleFolders = {
+            @"System32\com\dmp", @"System32\FxsTmp", @"System32\spool\PRINTERS", @"System32\spool\SERVERS",
+            @"System32\Tasks_Migrated", @"Registration\CRMLog", @"SysWOW64\Tasks", @"SysWOW64\com\dmp",
+            @"SysWOW64\FxsTmp", @"SysWOW64\spool\drivers\color",
+            @"System32\spool\drivers\color", @"System32\Tasks", @"Tasks", @"Tracing", @"Temp",
+            @"System32\Microsoft\Crypto\RSA\MachineKeys"
+        };
+        internal static bool IsWritableWindowsModulePath(string path, string windows = null)
+        {
+            string text = NormalizeModulePath(path);
+            if (windows == null)
+            {
+                Match root = Regex.Match(text, @"^((?:[a-z]:|\\Device\\HarddiskVolume(?:ShadowCopy)?[0-9]+|\\Volume\{[^}]+\})\\Windows)\\", RegexOptions.IgnoreCase);
+                if (!root.Success) return false;
+                windows = root.Groups[1].Value;
+            }
+            string prefix = NormalizeModulePath(windows).TrimEnd('\\') + "\\";
+            return WritableWindowsModuleFolders.Any(f => (text.StartsWith(prefix + f + "\\", StringComparison.OrdinalIgnoreCase) || text.StartsWith(prefix + f + ":", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        internal static string EffectiveModuleName(string path)
+        {
+            string name = path.Substring(path.LastIndexOf('\\') + 1);
+            if (name.EndsWith(":$DATA", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 6);
+            name = name.TrimEnd(':');
+            return name.Substring(name.LastIndexOf(':') + 1);
+        }
+        internal static bool HasModuleStream(string path)
+        {
+            string text = NormalizeModulePath(path);
+            return text.IndexOf(':', text.Length > 1 && text[1] == ':' ? 2 : 0) >= 0;
+        }
+        internal static bool IsModuleWritableLocation(string path)
+        {
+            string text = NormalizeModulePath(path);
+            return HasModuleStream(text) || IsWritableWindowsModulePath(text) || IsDropLocation(text) || IsUserWritableOrTempPath(text);
         }
 
         internal static bool IsDropLocation(string path)

@@ -134,6 +134,7 @@ namespace IR_Collect.Analysis
             AddScheduledTaskRule(result, facts);
             AddServiceRule(result, facts);
             AddPrefetchSideLoadRule(result, facts);
+            AddLoadedModuleRule(c, result, facts);
             AddPrivatePortRule(c, result, facts);
             AddSuspiciousExecutionPathRule(result, facts);
             AddEventLogClearedRule(result, facts);

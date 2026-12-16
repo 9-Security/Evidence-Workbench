@@ -117,3 +117,8 @@ Existing UAC process-link, hidden-process, persistence and journal artifacts con
 `uac_process_links.csv` also carries `ExeConflict`/`CwdConflict` to `uac_process_links.csv`, preserving aggregate `LinkConflict` compatibility. Normalized Details retain separate conflict flags through Fact Store and LOG export. Periodic Details add `body_binary_like=1` and `body_scan_limits`; incomplete scans without persistence matches produce GH-UNIX-PERSIST-002. No new artifact or intake path is introduced.
 
 Unix persistence intake: `authorized_keys` and `authorized_keys2` are accepted in standard homes and absolute homes listed in `[root]/etc/passwd` (read once, at most 4,096 lines, existing 20 MiB file bound; empty paths, `..` segments and shared scratch homes such as `/tmp` rejected; case-insensitive matching). `/var/root/Library/LaunchAgents/<file>.plist` is also accepted. These sources retain the existing `uac_persistence.csv` schema and normalized evidence-index status.
+
+### Loaded modules
+
+`loaded_modules.csv` lists the modules loaded by each running process: PID, ProcessName, ProcessPath, ModulePath, ModuleName, SHA256, SignatureStatus, Signer, FileVersion, CompanyName. FileVersion and CompanyName are empty for modules. System-folder modules are listed without hash or signature. See SPEC "Loaded modules" for limits, status values and coverage notes. The Loaded Modules tab and LoadedModule facts keep the source row; facts have no PID entity or invented timestamp.
+
