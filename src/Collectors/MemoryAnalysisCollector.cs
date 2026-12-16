@@ -371,23 +371,24 @@ namespace IR_Collect.Collectors
             return null;
         }
 
-        private static string ResolveInputDumpPath(string outputDir)
+        internal static string ResolveInputDumpPath(string outputDir)
         {
+            outputDir = Path.GetFullPath(outputDir);
             string jsonPath = Path.Combine(outputDir, ArtifactNames.MemoryAcquisitionJson);
             MemoryAcquisitionRecord acq = MemoryAcquisitionRecord.TryLoad(jsonPath);
             if (acq != null && !string.IsNullOrWhiteSpace(acq.OutputRelativePath))
             {
                 try
                 {
-                    string candidate = Path.GetFullPath(Path.Combine(outputDir, acq.OutputRelativePath));
-                    if (File.Exists(candidate) && IsPathUnderRoot(candidate, Path.GetFullPath(outputDir)))
+                    string candidate = SystemCollector.CanonicalizeBinaryPath(Path.Combine(outputDir, acq.OutputRelativePath));
+                    if (AcceptAcquisitionPath(candidate, SystemCollector.CanonicalizeBinaryPath(outputDir), p => SystemCollector.ClassifyModulePath(p) != SystemCollector.ModulePathClass.Local, p => SystemCollector.AcceptLocalFolder(Path.GetDirectoryName(p)) && File.Exists(p)))
                         return candidate;
                 }
-                catch { }
+                catch (Exception ex) { Logger.Warning(SystemCollector.ModuleReadFailure(ex) + ": skipped acquisition metadata path."); return null; }
             }
 
             string memoryDir = Path.Combine(outputDir, ArtifactNames.MemoryFolder);
-            if (!Directory.Exists(memoryDir))
+            if (!SystemCollector.AcceptLocalFolder(memoryDir) || !Directory.Exists(memoryDir))
                 return null;
 
             string[] patterns = new string[] { "*.raw", "*.dmp" };
@@ -452,12 +453,17 @@ namespace IR_Collect.Collectors
             }
         }
 
+        internal static bool AcceptAcquisitionPath(string candidate, string root, Func<string, bool> remote, Func<string, bool> exists)
+        {
+            return !remote(candidate) && IsPathUnderRoot(candidate, root) && exists(candidate);
+        }
+
         private static bool IsPathUnderRoot(string candidateFull, string rootFull)
         {
             try
             {
-                string a = Path.GetFullPath(candidateFull).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                string b = Path.GetFullPath(rootFull).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string a = SystemCollector.CanonicalizeBinaryPath(candidateFull).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string b = SystemCollector.CanonicalizeBinaryPath(rootFull).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 return a.StartsWith(b + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
             }

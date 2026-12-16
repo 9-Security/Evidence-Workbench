@@ -20,7 +20,7 @@ namespace IR_Collect.Collectors
             public string User;
         }
 
-        private sealed class ProcessBinaryMetadata
+        internal sealed class ProcessBinaryMetadata
         {
             public string Hash;
             public string SignatureStatus;
@@ -81,7 +81,7 @@ namespace IR_Collect.Collectors
                                 user = info.User ?? "";
                             }
 
-                            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                            if (!string.IsNullOrEmpty(path))
                             {
                                 ProcessBinaryMetadata metadata = GetProcessBinaryMetadata(path, binaryCache);
                                 hash = metadata.Hash;
@@ -401,43 +401,62 @@ namespace IR_Collect.Collectors
         }
 
 
-        private static string ComputeSha256(string file)
-        {
-            try
-            {
-                using (var sha256 = System.Security.Cryptography.SHA256.Create())
-                {
-                    FileInfo fi = new FileInfo(file);
-                    // 50MB limit to improve speed
-                    if (fi.Length > 50L * 1024 * 1024) return "[Skipped-LargeFile]";
-
-                    using (var stream = File.OpenRead(file))
-                    {
-                        var hash = sha256.ComputeHash(stream);
-                        return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
-                    }
-                }
-            }
-            catch 
-            {
-                return "";
-            }
-        }
-
         private static ProcessBinaryMetadata GetProcessBinaryMetadata(string path, Dictionary<string, ProcessBinaryMetadata> cache)
         {
+            return GetProcessBinaryMetadata(path, cache, root => new DriveInfo(root).DriveType, file => true, ReadProcessBinaryMetadata);
+        }
+
+        internal static ProcessBinaryMetadata GetProcessBinaryMetadata(string path, Dictionary<string, ProcessBinaryMetadata> cache,
+            Func<string, DriveType> driveType, Func<string, bool> exists, Func<string, ProcessBinaryMetadata> read)
+        {
+            return GetProcessBinaryMetadata(path, cache, driveType, ResolveModuleDrive, exists, read);
+        }
+
+        internal static ProcessBinaryMetadata GetProcessBinaryMetadata(string path, Dictionary<string, ProcessBinaryMetadata> cache,
+            Func<string, DriveType> driveType, Func<string, string> resolveDrive, Func<string, bool> exists, Func<string, ProcessBinaryMetadata> read)
+        {
+            var classification = ClassifyModulePath(path, driveType, resolveDrive);
+            if (classification != ModulePathClass.Local)
+                return new ProcessBinaryMetadata { Hash = "", SignatureStatus = classification + "-NotRead", Signer = "" };
+            if (!exists(path)) return new ProcessBinaryMetadata { Hash = "", SignatureStatus = "", Signer = "" };
             if (cache == null) cache = new Dictionary<string, ProcessBinaryMetadata>(StringComparer.OrdinalIgnoreCase);
 
             ProcessBinaryMetadata metadata;
             if (cache.TryGetValue(path, out metadata))
                 return metadata;
 
-            metadata = new ProcessBinaryMetadata();
-            metadata.Hash = ComputeSha256(path);
-            string signer;
-            metadata.SignatureStatus = IR_Collect.SignatureHelper.GetSignatureStatus(path, out signer);
-            metadata.Signer = signer ?? "";
+            metadata = read(path);
             cache[path] = metadata;
+            return metadata;
+        }
+
+        internal delegate Microsoft.Win32.SafeHandles.SafeFileHandle BinaryOpener(string path, out string status);
+
+        internal static ProcessBinaryMetadata ReadProcessBinaryMetadata(string path)
+        {
+            return ReadProcessBinaryMetadata(path, OpenModuleFile);
+        }
+
+        internal static ProcessBinaryMetadata ReadProcessBinaryMetadata(string path, BinaryOpener open)
+        {
+            var metadata = new ProcessBinaryMetadata { Hash = "", Signer = "", SignatureStatus = "Unreadable" };
+            try
+            {
+                path = CanonicalizeBinaryPath(path);
+                string status;
+                using (var held = open(path, out status))
+                {
+                    if (held == null) { metadata.SignatureStatus = status; return metadata; }
+                    long size;
+                    if (!IR_Collect.MFT.NativeMethods.GetFileSizeEx(held, out size)) return metadata;
+                    metadata.SignatureStatus = SignatureHelper.GetModuleSignatureStatus(path, held, out metadata.Signer);
+                    if (size > PriorityModuleSizeLimit) return metadata;
+                    using (var stream = new FileStream(held, FileAccess.Read))
+                        metadata.Hash = HashModuleStream(stream, size);
+                    if (!ValidModuleHash(metadata.Hash)) metadata.SignatureStatus = "Unreadable";
+                }
+            }
+            catch (Exception ex) { metadata.Hash = ""; metadata.SignatureStatus = ModuleReadFailure(ex); }
             return metadata;
         }
 

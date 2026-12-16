@@ -11,19 +11,59 @@ namespace IR_Collect.Collectors
     {
         internal const string ModuleHeader = "PID,ProcessName,ProcessPath,ModulePath,ModuleName,SHA256,SignatureStatus,Signer,FileVersion,CompanyName";
         internal enum ModuleAction { Truncate, Error, System, Large, Budget, Hash }
-        // Classify before any file metadata access. Unknown drive types fail closed.
-        internal static bool IsRemoteModulePath(string path)
+        internal enum ModulePathClass { Local, Remote, Redirected }
+        private static readonly object DriveResolutionLock = new object();
+        private static readonly Dictionary<string, string> DriveResolutions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern uint QueryDosDevice(string name, StringBuilder target, int length);
+        private static string ResolveModuleDrive(string root)
         {
-            return IsRemoteModulePath(path, root => new DriveInfo(root).DriveType);
+            lock (DriveResolutionLock)
+            {
+                string value;
+                if (DriveResolutions.TryGetValue(root, out value)) return value;
+                var target = new StringBuilder(32768);
+                value = QueryDosDevice(root.Substring(0, 2), target, target.Capacity) == 0 ? null : target.ToString();
+                DriveResolutions[root] = value;
+                return value;
+            }
         }
-        internal static bool IsRemoteModulePath(string path, Func<string, DriveType> driveType)
+        internal static bool IsRemoteModulePath(string path) { return ClassifyModulePath(path) == ModulePathClass.Remote; }
+        internal static bool IsRemoteModulePath(string path, Func<string, DriveType> driveType) { return ClassifyModulePath(path, driveType, ResolveModuleDrive) == ModulePathClass.Remote; }
+        internal static bool IsRemoteModulePath(string path, Func<string, DriveType> driveType, Func<string, string> resolveDrive) { return ClassifyModulePath(path, driveType, resolveDrive) == ModulePathClass.Remote; }
+        internal static ModulePathClass ClassifyModulePath(string path) { return ClassifyModulePath(path, root => new DriveInfo(root).DriveType, ResolveModuleDrive); }
+        internal static string ModulePathReadStatus(string path) { var kind = ClassifyModulePath(path); return kind == ModulePathClass.Local ? null : kind + "-NotRead"; }
+        internal static ModulePathClass ClassifyModulePath(string path, Func<string, DriveType> driveType, Func<string, string> resolveDrive)
         {
-            if ((path ?? "").StartsWith(@"\\.\", StringComparison.Ordinal) || (path ?? "").StartsWith(@"\\?\GLOBALROOT\", StringComparison.OrdinalIgnoreCase)) return true;
-            string normalized = IR_Collect.Analysis.GuidedHuntPack.NormalizeModulePath(path ?? "");
-            if (normalized.StartsWith(@"\\") || normalized.IndexOf("://", StringComparison.Ordinal) >= 0) return true;
-            if (normalized.Length < 3 || normalized[1] != ':' || normalized[2] != '\\') return true;
-            try { DriveType type = driveType(normalized.Substring(0, 3)); return type != DriveType.Fixed && type != DriveType.Removable && type != DriveType.CDRom && type != DriveType.Ram; }
-            catch { return true; }
+            string normalized;
+            try { normalized = CanonicalizeBinaryPath(path ?? ""); } catch { return ModulePathClass.Redirected; }
+            try
+            {
+                for (int hop = 0; hop <= 8; hop++)
+                {
+                    if (normalized.StartsWith(@"\Device\Mup", StringComparison.OrdinalIgnoreCase) || normalized.StartsWith(@"\Device\LanmanRedirector", StringComparison.OrdinalIgnoreCase) || normalized.StartsWith(@"\Device\WebDav", StringComparison.OrdinalIgnoreCase) || normalized.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase) || normalized.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) || normalized.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase)) return ModulePathClass.Remote;
+                    if (normalized.StartsWith(@"\\.\") || normalized.StartsWith(@"\\?\")) return ModulePathClass.Redirected;
+                    if (normalized.StartsWith(@"\\") || normalized.Contains("://")) return ModulePathClass.Remote;
+                    if (normalized.Length < 3 || !char.IsLetter(normalized[0]) || normalized[1] != ':' || normalized[2] != '\\') return ModulePathClass.Redirected;
+                    string root = normalized.Substring(0, 3);
+                    string target = resolveDrive(root);
+                    if (string.IsNullOrEmpty(target)) return ModulePathClass.Redirected;
+                    if (target.StartsWith(@"\??\", StringComparison.OrdinalIgnoreCase) && target.Length >= 7 && target[5] == ':' && target[6] == '\\')
+                    {
+                        if (hop == 8) return ModulePathClass.Redirected;
+                        normalized = CanonicalizeBinaryPath(target.Substring(4).TrimEnd('\\') + @"\" + normalized.Substring(3));
+                        continue;
+                    }
+                    if (target.StartsWith(@"\Device\HarddiskVolume", StringComparison.OrdinalIgnoreCase) || target.StartsWith(@"\Device\CdRom", StringComparison.OrdinalIgnoreCase))
+                    {
+                        DriveType type = driveType(root);
+                        return type == DriveType.Network ? ModulePathClass.Remote : type == DriveType.Fixed || type == DriveType.Removable || type == DriveType.CDRom ? ModulePathClass.Local : ModulePathClass.Redirected;
+                    }
+                    normalized = target;
+                }
+            }
+            catch { }
+            return ModulePathClass.Redirected;
         }
         internal static bool IsRedirectedModulePath(string path, Func<string, FileAttributes> attributes)
         {
@@ -89,13 +129,11 @@ namespace IR_Collect.Collectors
                     if (++hops > 8) return null;
                     if (mount && System.Text.RegularExpressions.Regex.IsMatch(target, @"^\\\?\?\\Volume\{[0-9a-fA-F-]{36}\}\\$")) continue;
                     if (target.StartsWith(@"\??\", StringComparison.Ordinal)) target = target.Substring(4);
-                    bool rawRemote = remote(target);
                     if (relative)
                     {
                         if (target.StartsWith(@"\") || target.StartsWith("/") || target.Contains(":")) return null;
                         target = IR_Collect.Analysis.GuidedHuntPack.NormalizeModulePath(Path.GetDirectoryName(current) + @"\" + target);
                     }
-                    else if (rawRemote) return null;
                     if (remote(target)) return null;
                     for (int j = i + 1; j < parts.Length; j++) target = Path.Combine(target, parts[j]);
                     path = target; restart = true; break;
@@ -108,9 +146,10 @@ namespace IR_Collect.Collectors
             byte[] reparse = null;
             return ResolveModulePath(path, p => {
                 string status;
+                p = CanonicalizeBinaryPath(p);
                 using (var h = OpenModuleHandle(p, true, out status))
                 {
-                    if (h == null) throw new IOException(status);
+                    if (h == null) throw new PathReadException(status);
                     var info = ModuleTag(h);
                     reparse = null;
                     if ((info.Attributes & 0x400) != 0)
@@ -127,7 +166,7 @@ namespace IR_Collect.Collectors
                     }
                     return (FileAttributes)info.Attributes;
                 }
-            }, p => reparse, IsRemoteModulePath);
+            }, p => reparse, p => { string classification = ModulePathReadStatus(p); if (classification != null) throw new PathReadException(classification); return false; });
         }
         internal static bool ValidModuleFinalPath(string path)
         {
@@ -140,8 +179,113 @@ namespace IR_Collect.Collectors
             uint n = IR_Collect.MFT.NativeMethods.GetFinalPathNameByHandleW(handle, b, (uint)b.Capacity, 2);
             return n > 0 && n < b.Capacity ? b.ToString() : null;
         }
+        internal static bool UnsafeWin32Segment(string part)
+        {
+            if (part == "." || part == "..") return false;
+            string basename = part.Split('.', ':')[0].TrimEnd(' ');
+            return part.EndsWith(".") || part.EndsWith(" ") || System.Text.RegularExpressions.Regex.IsMatch(basename, @"^(CON|NUL|AUX|PRN|CONIN\$|CONOUT\$|COM[0-9\u00B9\u00B2\u00B3]|LPT[0-9\u00B9\u00B2\u00B3])$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+        private sealed class PathReadException : IOException
+        {
+            internal readonly string Status;
+            internal PathReadException(string status) : base(status) { Status = status; }
+        }
+        internal static string CanonicalizeBinaryPath(string path)
+        {
+            path = NormalizeObservedModulePath(path);
+            if (path != null && path.Length >= 3 && char.IsLetter(path[0]) && path[1] == ':' && path[2] == '\\')
+            {
+                var parts = new List<string>();
+                foreach (string part in path.Substring(3).Split('\\'))
+                {
+                    if (part == "." || part.Length == 0) continue;
+                    if (part == "..") { if (parts.Count > 0) parts.RemoveAt(parts.Count - 1); }
+                    else { if (UnsafeWin32Segment(part)) throw new PathReadException("Redirected-NotRead"); parts.Add(part); }
+                }
+                return path.Substring(0, 2) + @"\" + string.Join(@"\", parts);
+            }
+            return path;
+        }
+        internal static bool ValidateLocalFolder(string path, out string status)
+        {
+            return ValidateLocalFolder(path, out status, ModulePathReadStatus, delegate(string candidate) {
+                string nativeStatus;
+                return ValidateLocalFolderNative(candidate, out nativeStatus) ? null : nativeStatus;
+            });
+        }
+        internal static bool ValidateLocalFolder(string path, out string status, Func<string, string> classify, Func<string, string> probe)
+        {
+            try
+            {
+                status = classify(path);
+                if (status != null) return false;
+                status = probe(CanonicalizeBinaryPath(path));
+                return status == null;
+            }
+            catch (Exception ex) { status = ModuleReadFailure(ex); return false; }
+        }
+        internal static bool IsReparseDirectory(FileAttributes attributes)
+        {
+            bool rejected = (attributes & FileAttributes.ReparsePoint) != 0;
+            if (rejected) RecordFolderRejection("Redirected-NotRead");
+            return rejected;
+        }
+        private static bool ValidateLocalFolderNative(string path, out string status)
+        {
+            status = "Redirected-NotRead";
+            try
+            {
+                status = ModulePathReadStatus(path); if (status != null) return false;
+                path = CanonicalizeBinaryPath(path);
+                uint result;
+                using (var direct = OpenModuleHandle(path, true, out status, out result))
+                {
+                    if (direct != null && (ModuleTag(direct).Attributes & 0x10) == 0) { status = "Unreadable"; return false; }
+                    if (direct != null && (ModuleTag(direct).Attributes & 0x10) != 0 && !ModuleNameSurrogate(ModuleTag(direct).Tag)) return true;
+                    if (direct == null && !ModuleNeedsWalk(result)) return false;
+                }
+                string resolved = ResolveModulePath(path);
+                if (resolved == null) { status = "Redirected-NotRead"; return false; }
+                using (var h = OpenModuleHandle(resolved, true, out status))
+                {
+                    if (h == null) return false;
+                    if ((ModuleTag(h).Attributes & 0x10) == 0) { status = "Unreadable"; return false; }
+                    if ((ModuleTag(h).Attributes & 0x10) != 0 && !ModuleNameSurrogate(ModuleTag(h).Tag)) return true;
+                }
+            }
+            catch (Exception ex) { status = ModuleReadFailure(ex); return false; }
+            status = "Redirected-NotRead";
+            return false;
+        }
+        internal static int FolderRejections;
+        internal static void RecordFolderRejection(string status)
+        {
+            if (status != "Missing") FolderRejections++;
+        }
+        internal sealed class FolderWarnings : IDisposable
+        {
+            private int rejected;
+            internal bool Accept(string path)
+            {
+                string status;
+                if (ValidateLocalFolder(path, out status)) return true;
+                RecordFolderRejection(status);
+                if (status != "Missing" && ++rejected <= 20) Logger.Warning(status + ": skipped folder " + (path ?? "").Substring(0, Math.Min((path ?? "").Length, 200)));
+                return false;
+            }
+            public void Dispose() { if (rejected > 20) Logger.Warning("Suppressed " + (rejected - 20) + " additional folder warnings."); }
+        }
+        internal static bool AcceptLocalFolder(string path)
+        {
+            string status;
+            if (ValidateLocalFolder(path, out status)) return true;
+                RecordFolderRejection(status);
+            if (status != "Missing") Logger.Warning(status + ": skipped folder " + (path ?? "").Substring(0, Math.Min((path ?? "").Length, 200)));
+            return false;
+        }
         private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status)
         {
+            path = CanonicalizeBinaryPath(path);
             uint result;
             var handle = OpenModuleHandle(path, false, out status, out result);
             if (handle != null || !ModuleNeedsWalk(result)) return handle;
@@ -155,11 +299,19 @@ namespace IR_Collect.Collectors
             return OpenModuleHandle(path, component, out status, out result);
         }
         internal static bool ModuleNeedsWalk(uint status) { return status == 0xC000050B; }
+        // Win32 resolves "." and ".." in \\.\ paths above the drive letter (\\.\C:\..\UNC\h\s becomes \\.\UNC\h\s),
+        // so a device-prefixed path is only treated as a drive path when nothing in it can be rewritten.
+        private static bool HasWin32Rewrite(string rest)
+        {
+            if (rest.IndexOf('/') >= 0) return true;
+            foreach (string segment in rest.Split('\\')) if (segment == "." || segment == "..") return true;
+            return false;
+        }
         internal static string NormalizeObservedModulePath(string path)
         {
             if (path == null) return null;
             if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + path.Substring(8);
-            if (path.Length >= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) && char.IsLetter(path[4]) && path[5] == ':' && path[6] == '\\') return path.Substring(4);
+            if (path.Length >= 7 && (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)) && char.IsLetter(path[4]) && path[5] == ':' && path[6] == '\\' && !HasWin32Rewrite(path.Substring(7))) return path.Substring(4);
             return path;
         }
         private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleHandle(string path, bool component, out string status, out uint result)
@@ -178,9 +330,9 @@ namespace IR_Collect.Collectors
                 var a = new IR_Collect.MFT.NativeMethods.ModuleAttributes { Length = System.Runtime.InteropServices.Marshal.SizeOf(typeof(IR_Collect.MFT.NativeMethods.ModuleAttributes)), Name = name, Flags = 0x1040 };
                 IR_Collect.MFT.NativeMethods.ModuleIo io;
                 Microsoft.Win32.SafeHandles.SafeFileHandle h;
-                result = IR_Collect.MFT.NativeMethods.NtCreateFile(out h, component ? 0x100080u : 0x80100000u, ref a, out io, IntPtr.Zero, 0, component ? 7u : 1u, 1, component ? 0x200020u : 0x60u, IntPtr.Zero, 0);
+                result = IR_Collect.MFT.NativeMethods.NtCreateFile(out h, component ? 0x100080u : 0x80100000u, ref a, out io, IntPtr.Zero, 0, component ? 7u : 1u, 1, component ? 0x204020u : 0x60u, IntPtr.Zero, 0);
                 if (result != 0) { if (h != null) h.Dispose(); status = ModuleOpenStatus(result); return null; }
-                try { if (h.IsInvalid || !ValidModuleFinalPath(ModuleFinalPath(h)) || (!component && ModuleNameSurrogate(ModuleTag(h).Tag))) { status = "Redirected-NotRead"; h.Dispose(); return null; } }
+                try { if (h.IsInvalid || !ValidModuleFinalPath(ModuleFinalPath(h) + (component ? @"\" : "")) || (!component && ModuleNameSurrogate(ModuleTag(h).Tag))) { status = "Redirected-NotRead"; h.Dispose(); return null; } }
                 catch { h.Dispose(); throw; }
                 return h;
             }
@@ -227,6 +379,7 @@ namespace IR_Collect.Collectors
         }
         internal static string ModuleReadFailure(Exception ex)
         {
+            if (ex is PathReadException) return ((PathReadException)ex).Status;
             return ex is FileNotFoundException || ex is DirectoryNotFoundException ? "Missing" : "Unreadable";
         }
         internal static string[] ModuleVersion(string path, bool system, long size,
@@ -410,9 +563,9 @@ namespace IR_Collect.Collectors
                                         name = module[1];
                                         path = NormalizeObservedModulePath(IR_Collect.Analysis.GuidedHuntPack.NormalizeModulePath(path));
                                         if (module.Length > 2 && module[2] == "Unreadable") { metadata.SignatureStatus = "Unreadable"; errors++; }
-                                        else if (IsRemoteModulePath(path))
+                                        else if (ModulePathReadStatus(path) != null)
                                         {
-                                            metadata.SignatureStatus = "Remote-NotRead";
+                                            metadata.SignatureStatus = ModulePathReadStatus(path);
                                             remote++;
                                         }
                                         else

@@ -13,6 +13,69 @@ namespace IR_Collect.Tests
     {
         internal static bool Run()
         {
+
+            foreach (string raw in new[] { @"\\?\C:\x", @"\\.\C:\x" })
+                if (SystemCollector.ClassifyModulePath(raw, r => DriveType.Fixed, r => @"\Device\HarddiskVolume1") != SystemCollector.ModulePathClass.Local || SystemCollector.CanonicalizeBinaryPath(raw) != @"C:\x") throw new Exception("Local namespace normalization");
+            string relativeCase = "review_dump_" + Guid.NewGuid().ToString("N");
+            string dumpFolder = Path.Combine(relativeCase, ArtifactNames.MemoryFolder);
+            Directory.CreateDirectory(dumpFolder);
+            string dumpFile = Path.Combine(dumpFolder, "sample.raw");
+            try
+            {
+                File.WriteAllText(dumpFile, "fixture");
+                if (MemoryAnalysisCollector.ResolveInputDumpPath(relativeCase) != Path.GetFullPath(dumpFile)) throw new Exception("Relative acquisition root");
+                string folderStatus;
+                if (SystemCollector.ValidateLocalFolder(Path.GetFullPath(dumpFile), out folderStatus) || folderStatus != "Unreadable") throw new Exception("File accepted as parent folder");
+            }
+            finally { File.Delete(dumpFile); Directory.Delete(dumpFolder); Directory.Delete(relativeCase); }
+
+            Func<string, string> localVolume = r => @"\Device\HarddiskVolume3";
+            foreach (string extended in new[] { @"\\?\C:\Users\x\a.exe", @"\\.\C:\Users\x\a.exe" })
+                if (SystemCollector.ClassifyModulePath(extended, r => DriveType.Fixed, localVolume) != SystemCollector.ModulePathClass.Local) throw new Exception("Extended local prefix: " + extended);
+            foreach (string dotted in new[] { @"\\.\C:\..\UNC\h\s", @"\\.\C:\..\..\GLOBALROOT\Device\Mup\h", @"\\?\C:\.\x.exe", @"\\.\C:\x/../UNC/h/s", @"\\.\C:\\..\UNC\h\s", @"\\.\C:\x\..", @"\\.\C:\x\.. \UNC" })
+                if (SystemCollector.ClassifyModulePath(dotted, r => DriveType.Fixed, localVolume) == SystemCollector.ModulePathClass.Local) throw new Exception("Dotted device prefix treated as local: " + dotted);
+            {
+                string folderStatus; bool probed = false;
+                if (SystemCollector.ValidateLocalFolder(@"\\.\C:\..\UNC\h\s", out folderStatus, SystemCollector.ModulePathReadStatus, c => { probed = true; return null; }) || probed)
+                    throw new Exception("Dotted device folder accepted");
+            }
+            if (SystemCollector.ClassifyModulePath(@"\\?\UNC\server\share\a.exe", r => DriveType.Fixed, localVolume) != SystemCollector.ModulePathClass.Remote) throw new Exception("Extended UNC prefix");
+            if (SystemCollector.ClassifyModulePath(@"\\?\GLOBALROOT\Device\HarddiskVolume3\a.exe", r => DriveType.Fixed, localVolume) != SystemCollector.ModulePathClass.Redirected) throw new Exception("GLOBALROOT prefix");
+            foreach (string device in new[] { null, "", @"\Device\Ramdisk0" })
+                if (SystemCollector.ClassifyModulePath(@"Z:\x", r => DriveType.Fixed, r => device) != SystemCollector.ModulePathClass.Redirected) throw new Exception("Redirected device");
+            foreach (string device in new[] { @"\Device\Mup\server", @"\??\UNC\server" })
+                if (!SystemCollector.IsRemoteModulePath(@"Z:\x", r => DriveType.Fixed, r => device)) throw new Exception("Remote device");
+            foreach (bool chain in new[] { false, true })
+                if (SystemCollector.ClassifyModulePath(@"Z:\x", r => DriveType.Fixed, r => r[0] == 'Z' ? (chain ? @"\??\Y:\local" : @"\??\C:\local") : r[0] == 'Y' ? @"\??\C:\local" : @"\Device\HarddiskVolume1") != SystemCollector.ModulePathClass.Local) throw new Exception("Local subst chain");
+            int hops = 0;
+            if (SystemCollector.ClassifyModulePath(@"Z:\x", r => DriveType.Fixed, r => { hops++; return @"\??\Z:\loop"; }) != SystemCollector.ModulePathClass.Redirected || hops != 9) throw new Exception("Subst bound");
+            foreach (string state in new[] { "Unreadable", "Missing", "Redirected-NotRead", "Remote-NotRead", "", "Unsigned" })
+                if (IntegrityCollector.IntegrityStatusComplete(state)) throw new Exception("Integrity coverage gap");
+            foreach (string state in new[] { "Present" })
+                if (!IntegrityCollector.IntegrityStatusComplete(state)) throw new Exception("Integrity coverage complete");
+            foreach (string bad in new[] { @"C:\evil.\x", @"C:\evil \x", @"C:\CON.txt\x", @"C:\LPT9\x" })
+            {
+                bool rejected = false;
+                try { SystemCollector.CanonicalizeBinaryPath(bad); } catch { rejected = true; }
+                if (!rejected) throw new Exception("Ambiguous folder accepted");
+            }
+            foreach (uint code in new uint[] { 0xC0000034, 0xC000003A, 0xC0000022, 0xC000050B })
+            {
+                string folderStatus;
+                string expected = code == 0xC000050B ? "Redirected-NotRead" : code == 0xC0000022 ? "Unreadable" : "Missing";
+                if (SystemCollector.ValidateLocalFolder(@"C:\safe", out folderStatus, p => null, p => SystemCollector.ModuleOpenStatus(code)) || folderStatus != expected)
+                    throw new Exception("Folder failure status");
+            }
+            if (!SystemCollector.IsReparseDirectory(FileAttributes.Directory | FileAttributes.ReparsePoint) ||
+                SystemCollector.IsReparseDirectory(FileAttributes.Directory)) throw new Exception("Profile reparse directory skip");
+            int warnings = 0;
+            if (UserProfileHelper.AcceptProfilePath("", p => true, w => warnings++) ||
+                UserProfileHelper.AcceptProfilePath(new string('x', 300), p => true, w => { warnings++; if (w.Length > 229) throw new Exception("Warning bound"); }) ||
+                warnings != 1) throw new Exception("Profile guard");
+            if (MemoryAnalysisCollector.AcceptAcquisitionPath(@"C:\outside\dump", @"C:\case", p => false, p => { throw new Exception("Outside probe"); }) ||
+                MemoryAnalysisCollector.AcceptAcquisitionPath(@"Z:\dump", @"C:\case", p => true, p => { throw new Exception("Remote probe"); })) throw new Exception("Memory guard");
+            foreach (string state in new[] { "Remote-NotRead", "Redirected-NotRead" })
+                if (!GuidedHuntPack.SecurityProductMismatch(@"Z:\Sophos.exe", "", state, "").Contains("image on a network or redirected path, not verified")) throw new Exception("Product lead");
             foreach (uint status in new uint[] { 0, 0xC0000022, 0xC0000034, 0xC000003A, 0xC0000001 })
                 if (SystemCollector.ModuleNeedsWalk(status)) throw new Exception("Unexpected component walk");
             if (!SystemCollector.ModuleNeedsWalk(0xC000050B)) throw new Exception("Missing reparse walk");
@@ -84,8 +147,8 @@ namespace IR_Collect.Tests
                 Array.Copy(BitConverter.GetBytes((ushort)text.Length), 0, b, 10, 2);
                 b[16] = 1; Array.Copy(text, 0, b, 20, text.Length);
                 bool screened = false;
-                string resolved = SystemCollector.ResolveModulePath(@"C:\dir\link", p => p == @"C:\dir\link" ? FileAttributes.ReparsePoint : FileAttributes.Normal, p => b, p => { if (p == name) screened = true; return p.StartsWith(@"\\"); });
-                if (!screened || resolved != (name == @"..\local.dll" ? @"C:\local.dll" : null)) throw new Exception("Relative reparse screening");
+                string resolved = SystemCollector.ResolveModulePath(@"C:\dir\link", p => p == @"C:\dir\link" ? FileAttributes.ReparsePoint : FileAttributes.Normal, p => b, p => { if (p == name) screened = true; if (p == name) throw new Exception("Raw relative target classified"); return !p.StartsWith(@"C:\"); });
+                if (screened || resolved != (name == @"..\local.dll" ? @"C:\local.dll" : null)) throw new Exception("Relative reparse screening");
             }
             if (SystemCollector.ModuleReadFailure(new UnauthorizedAccessException()) != "Unreadable" || SystemCollector.ModuleReadFailure(new IOException()) != "Unreadable" || SystemCollector.ModuleReadFailure(new FileNotFoundException()) != "Missing") throw new Exception("Read status");
             foreach (string redirect in new[] { @"C:\", @"C:\link", @"C:\link\x.dll" })
@@ -193,14 +256,60 @@ namespace IR_Collect.Tests
                 SystemCollector.ModulePriority(@"C:\Users\x\evil.dll", true) >= SystemCollector.ModulePriority(@"C:\Vendor\decoy.dll", true) ||
                 !SystemCollector.IsSystemModule(@"C:\Windows\Microsoft.NET\assembly\x.dll", @"C:\Windows") ||
                 !SystemCollector.IsSystemModule(@"C:\Windows\assembly\NativeImages_v4\x.dll", @"C:\Windows")) throw new Exception("Hash coverage bounds and priority");
+            using (var memory = new MemoryStream())
+            using (var writer = new StreamWriter(memory))
+            {
+                if (!IntegrityCollector.ScanDirectory(writer, "")) throw new Exception("Empty Startup");
+                writer.Flush();
+                if (memory.Length != 0) throw new Exception("Empty Startup emitted row");
+            }
+            using (var writer = new StringWriter())
+            {
+                IntegrityCollector.WriteIntegrityRow(writer, "a,b", "c,d", "", "Unsigned", "e,f", "Present");
+                if (!writer.ToString().StartsWith("\"a,b\",\"c,d\",,\"Unsigned\",\"e,f\",\"Present\""))
+                    throw new Exception("Integrity CSV escaping");
+            }
+
+            foreach (string segment in new[] { "CON .txt", "COM\u00B9", "COM\u00B2", "LPT\u00B3", "CON:", "conin$", "LPT0.log", "evil.", "evil ", "CON", "nul.txt", "AUX", "PRN", "COM1.log", "LPT9" })
+                if (!SystemCollector.UnsafeWin32Segment(segment)) throw new Exception("Unsafe Win32 segment accepted: " + segment);
+            if (SystemCollector.UnsafeWin32Segment("normal") || SystemCollector.UnsafeWin32Segment("..")) throw new Exception("Safe segment rejected");
+            // The canonicalizer contains string/list operations only: no filesystem API.
+            foreach (string lexical in new[] { @"C:\SHORT~1\a.dll", @"C:\x\a.txt:evil.dll", @"C:\" + new string('x', 310) + ".dll" })
+                if (SystemCollector.CanonicalizeBinaryPath(lexical) != lexical) throw new Exception("Lexical path preservation");
+            if (SystemCollector.CanonicalizeBinaryPath(@"C:\..\..\a.dll") != @"C:\a.dll") throw new Exception("Root clamp");
+            if (SystemCollector.CanonicalizeBinaryPath(@"C:\bin\..\usr\bash.exe") != @"C:\usr\bash.exe")
+                throw new Exception("Binary dot segments");
+            using (var memory = new MemoryStream())
+            using (var writer = new StreamWriter(memory))
+            {
+                IntegrityCollector.WriteFileHash(writer, "bad", "C:\\bad\0.exe");
+                IntegrityCollector.WriteFileHash(writer, "next", @"\\server\share\next");
+                writer.Flush();
+                string rows = System.Text.Encoding.UTF8.GetString(memory.ToArray());
+                if (!rows.Contains("Unreadable") || !rows.Contains("next")) throw new Exception("Integrity per file continuation");
+            }
+            bool opened = false;
+            var redirectedImage = SystemCollector.GetProcessBinaryMetadata(@"C:\link.exe", null, root => DriveType.Fixed,
+                file => true, file => SystemCollector.ReadProcessBinaryMetadata(file,
+                    delegate(string candidate, out string status) { opened = true; status = "Redirected-NotRead"; return null; }));
+            if (!opened || redirectedImage.Hash != "" || redirectedImage.SignatureStatus != "Redirected-NotRead")
+                throw new Exception("Process guarded handle redirect");
+            foreach (string remoteImage in new[] { @"\\server\share\x.exe", @"\\server@SSL\DavWWWRoot\x.exe", @"Z:\x.exe" })
+            {
+                var result = SystemCollector.GetProcessBinaryMetadata(remoteImage, null, root => DriveType.Network, root => @"\Device\LanmanRedirector\;Z:0000\server\share",
+                    file => { throw new Exception("Remote process existence probe"); },
+                    file => { throw new Exception("Remote process metadata read"); });
+                if (result.Hash != "" || result.Signer != "" || result.SignatureStatus != "Remote-NotRead")
+                    throw new Exception("Remote process metadata status");
+            }
             foreach (string remotePath in new[] { @"\\server\share\x.dll", @"\\?\UNC\server\share\x.dll", @"\\server@SSL\DavWWWRoot\x.dll" })
             {
                 if (!SystemCollector.IsRemoteModulePath(remotePath, root => { throw new Exception("Unexpected drive probe"); })) throw new Exception("Remote classification");
                 string signer;
                 if (SignatureHelper.GetModuleSignatureStatus(remotePath, null, out signer) != "Unreadable") throw new Exception("Remote signature guard");
             }
-            if (!SystemCollector.IsRemoteModulePath(@"Z:\x.dll", root => DriveType.Network) ||
-                SystemCollector.IsRemoteModulePath(@"C:\x.dll", root => DriveType.Fixed) ||
+            if (!SystemCollector.IsRemoteModulePath(@"Z:\x.dll", root => DriveType.Network, root => @"\Device\LanmanRedirector\;Z:0000\server\share") ||
+                SystemCollector.IsRemoteModulePath(@"C:\x.dll", root => DriveType.Fixed, root => @"\Device\HarddiskVolume3") ||
                 SignatureHelper.EvidenceSignatureFlags() != 0x1010)
                 throw new Exception("Remote drive or signature flags");
             foreach (string loopback in new[] { @"\\localhost\C$\Users\x\version.dll", @"\\127.0.0.1\C$\Users\x\version.dll", @"\\[::1]\C$\x.dll" })
@@ -324,6 +433,7 @@ namespace IR_Collect.Tests
                 modules = modules.Concat(new[] { @"\\.\C:\Users\x\version.dll", @"\\?\GLOBALROOT\Device\HarddiskVolume1\Users\x\version.dll", @"C:\Windows\Tasks:userenv.dll:$DATA", @"C:\Users\x\version.dll::$DATA" }).ToArray();
                 foreach (string root in new[] { @"\Device\HarddiskVolume1\", @"\\?\Volume{guid}\", @"\\.\Volume{guid}\", @"\\.\GLOBALROOT\Device\HarddiskVolume3\", @"\\.\HarddiskVolume3\", @"\\?\GLOBALROOT\GLOBAL??\C:\", @"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1\" })
                     modules = modules.Concat(new[] { root + @"Users\x\AppData\Local\Temp\version.dll", root + @"Windows\System32\Tasks\version.dll" }).ToArray();
+                modules = modules.Concat(new[] { @"C:\Users\x\AppData\Local\Temp\Redirected\userenv.dll" }).ToArray();
                 int remoteStart = modules.Length;
                 modules = modules.Concat(new[] { @"\\server\share\x.dll", @"Z:\x.dll" }).ToArray();
                 for (int i = 0; i < modules.Length; i++)

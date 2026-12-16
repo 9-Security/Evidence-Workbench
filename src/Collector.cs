@@ -655,6 +655,7 @@ namespace IR_Collect
             var missing = new System.Collections.Generic.List<string>();
             bool failed = ContainsFailedStep(failedSteps, "Integrity");
             AddFileCoverage(outputDir, ArtifactNames.FileIntegrityCsv, "file_integrity.csv", present, missing);
+            if (IR_Collect.Collectors.IntegrityCollector.IntegrityCoverageGap) missing.Add("Integrity hashes incomplete: missing, unreadable, remote, redirected or oversized files.");
             return CreateCoverageStep("Integrity", failed, present, missing, "integrity baseline CSV");
         }
 
@@ -860,6 +861,9 @@ namespace IR_Collect
 
         private static CollectionCoverageStep CreateCoverageStep(string stepName, bool failed, System.Collections.Generic.List<string> present, System.Collections.Generic.List<string> missing, string detail)
         {
+            int rejected;
+            if (FolderGaps.TryGetValue(stepName, out rejected) && rejected > 0)
+                missing.Add("Folders skipped as unsafe, redirected or unreadable: " + rejected + ".");
             var step = new CollectionCoverageStep();
             step.Step = stepName;
             step.Detail = detail ?? "";
@@ -1149,8 +1153,12 @@ namespace IR_Collect
         private static readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, double>> _stepTimings =
             new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, double>>();
 
+        private static readonly System.Collections.Generic.Dictionary<string, int> FolderGaps = new System.Collections.Generic.Dictionary<string, int>();
+
         private static void RunCollectorStep(string stepName, Action action, System.Collections.Generic.List<string> failedSteps)
         {
+            IR_Collect.Collectors.SystemCollector.FolderRejections = 0;
+            FolderGaps[stepName] = 0;
             var sw = Stopwatch.StartNew();
             try
             {
@@ -1164,6 +1172,7 @@ namespace IR_Collect
             }
             finally
             {
+                FolderGaps[stepName] = IR_Collect.Collectors.SystemCollector.FolderRejections;
                 sw.Stop();
                 double sec = sw.Elapsed.TotalSeconds;
                 // Per-step timing: shown on the console (CLI) and persisted to collection_timing.txt.

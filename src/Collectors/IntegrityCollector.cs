@@ -10,6 +10,7 @@ namespace IR_Collect.Collectors
     // Checks hash of critical system files
     public static class IntegrityCollector
     {
+        internal static bool IntegrityCoverageGap;
         private static readonly string[] CriticalFiles = new string[] 
         {
             "cmd.exe",
@@ -35,6 +36,7 @@ namespace IR_Collect.Collectors
             string outFile = Path.Combine(outputDir, ArtifactNames.FileIntegrityCsv);
             string sys32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
             bool hadHashErrors = false;
+            IntegrityCoverageGap = false;
 
             try
             {
@@ -46,11 +48,8 @@ namespace IR_Collect.Collectors
                     foreach (var file in CriticalFiles)
                     {
                         string path = Path.Combine(sys32, file);
-                        if (!File.Exists(path))
-                        {
-                            if (file == "powershell.exe")
-                                path = Path.Combine(sys32, @"WindowsPowerShell\v1.0\powershell.exe");
-                        }
+                        if (file == "powershell.exe")
+                            path = Path.Combine(sys32, @"WindowsPowerShell\v1.0\powershell.exe");
                         if (!WriteFileHash(sw, file, path)) hadHashErrors = true;
                     }
 
@@ -59,12 +58,13 @@ namespace IR_Collect.Collectors
                     if (!WriteFileHash(sw, "hosts", hostsPath)) hadHashErrors = true;
 
                     // 3. Startup Folders
-                    if (!ScanDirectory(sw, Environment.GetFolderPath(Environment.SpecialFolder.Startup))) hadHashErrors = true;
-                    if (!ScanDirectory(sw, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup))) hadHashErrors = true;
+                    if (!ScanDirectory(sw, Environment.GetFolderPath(Environment.SpecialFolder.Startup, Environment.SpecialFolderOption.DoNotVerify))) hadHashErrors = true;
+                    if (!ScanDirectory(sw, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup, Environment.SpecialFolderOption.DoNotVerify))) hadHashErrors = true;
                 }
                 Console.WriteLine("    + Integrity hashes collected (Binaries + Hosts + Startup).");
+                IntegrityCoverageGap = hadHashErrors;
                 if (hadHashErrors)
-                    throw new InvalidOperationException("One or more integrity hashes could not be computed.");
+                    Logger.Warning("One or more integrity files were unreadable, missing or redirected; collection continued.");
             }
             catch (Exception ex)
             {
@@ -74,8 +74,11 @@ namespace IR_Collect.Collectors
             }
         }
 
-        private static bool ScanDirectory(StreamWriter sw, string dir)
+        internal static bool ScanDirectory(StreamWriter sw, string dir)
         {
+            if (string.IsNullOrEmpty(dir)) return true;
+            string folderStatus;
+            if (!SystemCollector.ValidateLocalFolder(dir, out folderStatus)) { if (folderStatus == "Missing") return true; WriteIntegrityRow(sw, "Startup", dir, "", folderStatus, "", folderStatus); return false; }
             if (!Directory.Exists(dir)) return true;
             bool ok = true;
             try
@@ -89,52 +92,28 @@ namespace IR_Collect.Collectors
             return ok;
         }
 
-        private static bool WriteFileHash(StreamWriter sw, string name, string path)
+        internal static bool WriteFileHash(StreamWriter sw, string name, string path)
         {
-            if (File.Exists(path))
-            {
-                string hash = ComputeSha256(path);
-                string signer;
-                string sigStatus = IR_Collect.SignatureHelper.GetSignatureStatus(path, out signer);
-                string status = string.IsNullOrEmpty(hash) ? "HashError" : "Present";
-                sw.WriteLine(string.Format("{0},{1},{2},{3},{4},{5}", 
-                    name,
-                    path,
-                    hash,
-                    sigStatus,
-                    IR_Collect.Utils.CsvUtils.EscapeField(signer),
-                    status
-                ));
-                return !string.IsNullOrEmpty(hash);
-            }
-            sw.WriteLine(string.Format("{0},{1},{2},{3},{4},{5}", 
-                name,
-                "N/A",
-                "",
-                "",
-                "",
-                "Missing"
-            ));
-            return true;
+            SystemCollector.ProcessBinaryMetadata metadata;
+            try { metadata = SystemCollector.ModulePathReadStatus(path) != null
+                ? new SystemCollector.ProcessBinaryMetadata { Hash = "", Signer = "", SignatureStatus = SystemCollector.ModulePathReadStatus(path) }
+                : SystemCollector.ReadProcessBinaryMetadata(path); }
+            catch { metadata = new SystemCollector.ProcessBinaryMetadata { Hash = "", Signer = "", SignatureStatus = "Unreadable" }; }
+            string status = string.IsNullOrEmpty(metadata.Hash) ? metadata.SignatureStatus : "Present";
+            WriteIntegrityRow(sw, name, path, metadata.Hash, metadata.SignatureStatus, metadata.Signer, status);
+            if (status == "Redirected-NotRead" || status == "Missing") Logger.Warning("IntegrityCollector: " + status + ": " + path);
+            return !string.IsNullOrEmpty(metadata.Hash) && IntegrityStatusComplete(status);
         }
 
-        private static string ComputeSha256(string file)
+        internal static bool IntegrityStatusComplete(string status)
         {
-            try
-            {
-                using (var sha256 = SHA256.Create())
-                {
-                    using (var stream = File.OpenRead(file))
-                    {
-                        var hash = sha256.ComputeHash(stream);
-                        return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
-                    }
-                }
-            }
-            catch 
-            {
-                return "";
-            }
+            return status == "Present";
+        }
+
+        internal static void WriteIntegrityRow(TextWriter sw, params string[] fields)
+        {
+            for (int i = 0; i < fields.Length; i++) fields[i] = CsvUtils.EscapeField(fields[i]);
+            sw.WriteLine(string.Join(",", fields));
         }
     }
 }

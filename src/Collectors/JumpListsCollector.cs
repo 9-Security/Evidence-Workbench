@@ -101,7 +101,7 @@ namespace IR_Collect.Collectors
 
         private static void CollectFromPath(string dir, List<JumpListEntry> entries, string type, string userName, ref int errorCount)
         {
-            if (!Directory.Exists(dir)) return;
+            if (!SystemCollector.AcceptLocalFolder(dir) || !Directory.Exists(dir)) return;
             
             try
             {

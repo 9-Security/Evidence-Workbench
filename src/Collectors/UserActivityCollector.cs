@@ -27,11 +27,11 @@ namespace IR_Collect.Collectors
                     List<UserProfileInfo> profiles = UserProfileHelper.GetUserProfiles();
                     if (profiles.Count == 0)
                     {
-                        string currentUserRecent = Environment.GetFolderPath(Environment.SpecialFolder.Recent);
-                        string currentUserDesktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                        string currentUserRecent = Environment.GetFolderPath(Environment.SpecialFolder.Recent, Environment.SpecialFolderOption.DoNotVerify);
+                        string currentUserDesktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify);
                         Console.WriteLine("    > Scanning Current User: " + Environment.UserName);
-                        if (Directory.Exists(currentUserRecent)) ProcessDirectory(currentUserRecent, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: true);
-                        if (Directory.Exists(currentUserDesktop)) ProcessDirectory(currentUserDesktop, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: false);
+                        if ((SystemCollector.AcceptLocalFolder(currentUserRecent) && Directory.Exists(currentUserRecent))) ProcessDirectory(currentUserRecent, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: true);
+                        if ((SystemCollector.AcceptLocalFolder(currentUserDesktop) && Directory.Exists(currentUserDesktop))) ProcessDirectory(currentUserDesktop, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: false);
                     }
                     else
                     {
@@ -43,12 +43,12 @@ namespace IR_Collect.Collectors
                             Console.WriteLine("    > Scanning User: " + profile.UserName);
                             try
                             {
-                                if (Directory.Exists(recentPath)) ProcessDirectory(recentPath, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: true);
+                                if ((SystemCollector.AcceptLocalFolder(recentPath) && Directory.Exists(recentPath))) ProcessDirectory(recentPath, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: true);
                             }
                             catch (Exception ex) { skipAccessDenied++; if (skipAccessDenied <= 2) Logger.Warning("UserActivity recentPath: " + ex.Message); }
                             try
                             {
-                                if (Directory.Exists(desktopPath)) ProcessDirectory(desktopPath, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: false);
+                                if ((SystemCollector.AcceptLocalFolder(desktopPath) && Directory.Exists(desktopPath))) ProcessDirectory(desktopPath, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: false);
                             }
                             catch (Exception ex) { skipAccessDenied++; if (skipAccessDenied <= 2) Logger.Warning("UserActivity desktopPath: " + ex.Message); }
                         }
@@ -68,8 +68,14 @@ namespace IR_Collect.Collectors
 
         private static void ProcessDirectory(string dir, StreamWriter sw, string copyDest, ref int skipAccessDenied, ref int skipPathTooLong, bool recentFolderOnly = false)
         {
+            using (var warnings = new SystemCollector.FolderWarnings())
+                ProcessDirectory(dir, sw, copyDest, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly, warnings);
+        }
+        private static void ProcessDirectory(string dir, StreamWriter sw, string copyDest, ref int skipAccessDenied, ref int skipPathTooLong, bool recentFolderOnly, SystemCollector.FolderWarnings warnings)
+        {
             try
             {
+                if (!warnings.Accept(dir)) return;
                 foreach (string file in Directory.GetFiles(dir))
                 {
                     string fileName = Path.GetFileName(file);
@@ -112,14 +118,16 @@ namespace IR_Collect.Collectors
                     catch (Exception ex) { if (ex.Message != null && ex.Message.IndexOf("拒絕存取", StringComparison.OrdinalIgnoreCase) >= 0) skipAccessDenied++; else if (ex.Message != null && (ex.Message.IndexOf("太長", StringComparison.OrdinalIgnoreCase) >= 0 || ex.Message.IndexOf("260", StringComparison.OrdinalIgnoreCase) >= 0)) skipPathTooLong++; }
                 }
 
-                foreach (string subDir in Directory.GetDirectories(dir))
+                foreach (DirectoryInfo entry in new DirectoryInfo(dir).EnumerateDirectories())
                 {
-                    string subName = Path.GetFileName(subDir);
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    string subDir = entry.FullName;
+                    string subName = entry.Name;
                     // Jump List data (.automaticDestinations-ms, .customDestinations-ms) is collected and parsed in Jump Lists tab; skip here to reduce noise in Recent Files
                     if (subName.Equals("AutomaticDestinations", StringComparison.OrdinalIgnoreCase) ||
                         subName.Equals("CustomDestinations", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    ProcessDirectory(subDir, sw, copyDest, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly);
+                    ProcessDirectory(subDir, sw, copyDest, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly, warnings);
                 }
             }
             catch (UnauthorizedAccessException) { skipAccessDenied++; }
@@ -160,15 +168,15 @@ namespace IR_Collect.Collectors
                     if (string.IsNullOrEmpty(sysDrive)) sysDrive = "C:\\";
                     
                     string usersLink = Path.Combine(sysDrive, "Users");
-                    if (Directory.Exists(usersLink)) roots.Add(usersLink);
+                    if ((SystemCollector.AcceptLocalFolder(usersLink) && Directory.Exists(usersLink))) roots.Add(usersLink);
 
                     // 2. Windows Temp
                     string winTemp = Path.Combine(Environment.GetEnvironmentVariable("SystemRoot"), "Temp");
-                    if (Directory.Exists(winTemp)) roots.Add(winTemp);
+                    if ((SystemCollector.AcceptLocalFolder(winTemp) && Directory.Exists(winTemp))) roots.Add(winTemp);
 
                     // 3. ProgramData (Optional but useful for malware persistence)
                     string progData = Path.Combine(sysDrive, "ProgramData");
-                    if (Directory.Exists(progData)) roots.Add(progData);
+                    if ((SystemCollector.AcceptLocalFolder(progData) && Directory.Exists(progData))) roots.Add(progData);
 
                     int skipAccessDenied = 0, skipPathTooLong = 0;
                     foreach (var root in roots)
@@ -205,12 +213,23 @@ namespace IR_Collect.Collectors
             var toProcess = new Queue<string>();
             toProcess.Enqueue(rootDir);
 
+            int rejectedFolders = 0;
+            try
+            {
             while (toProcess.Count > 0 && scannedFilesCount <= 500000)
             {
                 if (DateTime.UtcNow >= deadline) { truncated = true; return; }
                 string dir = toProcess.Dequeue();
                 try
                 {
+                    string folderStatus;
+                    if (!SystemCollector.ValidateLocalFolder(dir, out folderStatus))
+                    {
+                        SystemCollector.RecordFolderRejection(folderStatus);
+                        if (folderStatus != "Missing" && ++rejectedFolders <= 20)
+                            Logger.Warning(folderStatus + ": skipped folder " + dir.Substring(0, Math.Min(dir.Length, 200)));
+                        continue;
+                    }
                     string[] files = Directory.GetFiles(dir);
                     scannedFilesCount += files.Length;
                     if (scannedFilesCount % 5000 == 0) Console.Write(".");
@@ -244,11 +263,11 @@ namespace IR_Collect.Collectors
                         }
                     }
 
-                    foreach (string d in Directory.GetDirectories(dir))
+                    foreach (DirectoryInfo di in new DirectoryInfo(dir).EnumerateDirectories())
                     {
                         try
                         {
-                            DirectoryInfo di = new DirectoryInfo(d);
+                            string d = di.FullName;
                             if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
                                 continue;
                             string name = di.Name;
@@ -286,6 +305,11 @@ namespace IR_Collect.Collectors
                     if (ex.Message != null && ex.Message.IndexOf("拒絕存取", StringComparison.OrdinalIgnoreCase) >= 0) skipAccessDenied++;
                     else if (ex.Message != null && (ex.Message.IndexOf("太長", StringComparison.OrdinalIgnoreCase) >= 0 || ex.Message.IndexOf("260", StringComparison.OrdinalIgnoreCase) >= 0)) skipPathTooLong++;
                 }
+            }
+            }
+            finally
+            {
+                if (rejectedFolders > 20) Logger.Warning("ScanRecursive: suppressed " + (rejectedFolders - 20) + " additional folder warnings.");
             }
             // Hit the global file-count backstop (not just the time budget) -> also a truncation.
             if (scannedFilesCount > 500000) truncated = true;
@@ -380,6 +404,14 @@ namespace IR_Collect.Collectors
             return ExtractUsersFolderName(fullPath);
         }
 
+        internal static bool AcceptProfilePath(string path, Func<string, bool> remote, Action<string> warn)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            if (!remote(path)) return true;
+            warn("Skipped remote profile path: " + path.Substring(0, Math.Min(path.Length, 200)));
+            return false;
+        }
+
         private static List<UserProfileInfo> LoadProfiles()
         {
             var list = new List<UserProfileInfo>();
@@ -387,6 +419,7 @@ namespace IR_Collect.Collectors
 
             try
             {
+                using (var warnings = new SystemCollector.FolderWarnings())
                 using (RegistryKey profileList = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"))
                 {
                     if (profileList != null)
@@ -399,7 +432,7 @@ namespace IR_Collect.Collectors
                                 string profilePath = profile.GetValue("ProfileImagePath") as string;
                                 if (string.IsNullOrEmpty(profilePath)) continue;
                                 profilePath = Environment.ExpandEnvironmentVariables(profilePath).Trim();
-                                if (!Directory.Exists(profilePath)) continue;
+                                if (!(warnings.Accept(profilePath) && Directory.Exists(profilePath))) continue;
                                 if (!seenPaths.Add(profilePath)) continue;
 
                                 string userName = Path.GetFileName(profilePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -415,8 +448,8 @@ namespace IR_Collect.Collectors
                 Logger.Warning("UserProfileHelper.LoadProfiles: " + ex.Message);
             }
 
-            string currentProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (!string.IsNullOrEmpty(currentProfile) && Directory.Exists(currentProfile) && seenPaths.Add(currentProfile))
+            string currentProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+            if (AcceptProfilePath(currentProfile, SystemCollector.IsRemoteModulePath, Logger.Warning) && (SystemCollector.AcceptLocalFolder(currentProfile) && Directory.Exists(currentProfile)) && seenPaths.Add(currentProfile))
             {
                 string currentUser = Path.GetFileName(currentProfile.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                 list.Add(new UserProfileInfo { Sid = "", UserName = currentUser, ProfilePath = currentProfile });
