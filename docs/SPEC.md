@@ -377,7 +377,6 @@
 - [x] **Phase B3 SQLite**: Fact Store 持久化（拆欄 Id/Time/Source/EntityKey + JSON 欄 Details；SchemaVersion 3）。**實作**：Settings「Write Fact Store to SQLite when building」勾選後，Build Fact Store 時寫入各 host 之 analysis workspace `fact_store.db`，不回寫 evidence root；Dashboard「Export full LOG JSON」匯出 `full_log_v3` facts-only envelope（host 摘要、analyst workflow、load warnings、parser notes、collection coverage / fact store freshness 摘要、完整 facts）；SQLite 以執行期載入 System.Data.SQLite.dll（DLL 未放置於 exe 同目錄時僅略過寫入）；`FactStorePersistence.LoadFromSqlite` 僅供受控內部／測試讀取，匯入 evidence root 內預置 DB 不會直接還原為本案 facts。**未來新增的 LOG**：凡納入 `FactStore.BuildFromCase` 即自動納入同一 JSON 輸出。Case Diff 另由兩案 Fact Store 產生 `diff_v1`，不新增 artifact-specific export；**Privacy redaction** 不實作。
 
 ### 5.1 已完成工程工作包與後續邊界
-> `v0.22.0` 的歷史拆分見 [V0_22_ENGINEERING_SPEC.md](V0_22_ENGINEERING_SPEC.md)；Case Diff、Fact Store 增量快取與 Forensic Strict 的現行規格／驗收狀態見 [V0_25_ENGINEERING_SPEC.md](V0_25_ENGINEERING_SPEC.md)。
 
 - [x] **Low Impact / Forensic Strict 模式**：完成輸出位置分類、系統碟強警示、明確風險確認與預設二次確認；Collector 未確認即 fail closed。預設略過 enabled memory acquisition / analysis handoff，阻擋 Deep Scan、ZIP 上傳及 AI Analyze，並將限制、略過與輸出分類完整寫入 coverage / Summary / HTML / JSON export。此模式明確不宣稱 zero-footprint。
 - [x] **Memory handoff 一等公民化**：已補齊外部工具 preset、輸出驗證、常見失敗診斷，並以 sidecar-normalized 方式把 acquisition / analysis 摘要回填至 Fact Store、Timeline 與匯出；仍不解析 dump 內容。

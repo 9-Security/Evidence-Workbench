@@ -40,7 +40,3 @@ When behavior changes, update the smallest relevant set of docs:
 - `docs/ARTIFACTS.md`
 
 Update additional maintenance or backlog docs only when the change actually requires it.
-
-## Existing Source Of Truth
-
-This file mirrors the repo-specific rules already stored in `.cursor/rules/evidence-workbench-agents.mdc` so tools that look for `AGENTS.md` can apply the same project guidance.
