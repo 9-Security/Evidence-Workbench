@@ -30,7 +30,7 @@ namespace IR_Collect
 
             if (string.IsNullOrEmpty(signer)) return "Unsigned";
 
-            WinVerifyTrustResult result = WinVerifyTrust(filePath, WTD_REVOKE_NONE, EvidenceSignatureFlags(false));
+            WinVerifyTrustResult result = WinVerifyTrust(filePath, WTD_REVOKE_NONE, EvidenceSignatureFlags());
             if (result == WinVerifyTrustResult.Success) return "Signed-Trusted";
 
             return "Signed-Untrusted(0x" + ((uint)result).ToString("X") + ")";
@@ -41,7 +41,7 @@ namespace IR_Collect
             signer = "";
             if (handle == null || handle.IsInvalid || handle.IsClosed) return "Unreadable";
             List<X509Certificate2> chain;
-            uint result = VerifyWithChain(path, handle, WTD_REVOKE_NONE, EvidenceSignatureFlags(true), out chain, true);
+            uint result = VerifyWithChain(path, handle, WTD_REVOKE_NONE, EvidenceSignatureFlags(), out chain, true);
             try { if (chain.Count > 0) signer = chain[0].Subject; }
             finally { foreach (var cert in chain) cert.Reset(); }
             return ModuleSignatureStatus(result);
@@ -52,7 +52,7 @@ namespace IR_Collect
             return result == 0 ? "Signed-Trusted" : (result == 0x800B0100 || result == 0x800B0003) ? "Unsigned" : "Signed-Untrusted(0x" + result.ToString("X") + ")";
         }
 
-        internal static uint EvidenceSignatureFlags(bool moduleOnly) { return WTD_REVOCATION_CHECK_NONE | (moduleOnly ? WTD_CACHE_ONLY_URL_RETRIEVAL : 0); }
+        internal static uint EvidenceSignatureFlags() { return WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL; }
 
         // WinVerifyTrust revocation settings used only when deciding whether to load code.
         private const uint WTD_REVOKE_NONE = 0;
@@ -277,7 +277,7 @@ namespace IR_Collect
 
         private static WinVerifyTrustResult WinVerifyTrust(string fileName)
         {
-            return WinVerifyTrust(fileName, WTD_REVOKE_NONE, WTD_REVOCATION_CHECK_NONE);
+            return WinVerifyTrust(fileName, WTD_REVOKE_NONE, EvidenceSignatureFlags());
         }
 
         private static WinVerifyTrustResult WinVerifyTrust(string fileName, uint revocationChecks, uint provFlags)

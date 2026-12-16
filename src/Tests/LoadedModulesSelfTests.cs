@@ -201,7 +201,7 @@ namespace IR_Collect.Tests
             }
             if (!SystemCollector.IsRemoteModulePath(@"Z:\x.dll", root => DriveType.Network) ||
                 SystemCollector.IsRemoteModulePath(@"C:\x.dll", root => DriveType.Fixed) ||
-                SignatureHelper.EvidenceSignatureFlags(true) != 0x1010 || SignatureHelper.EvidenceSignatureFlags(false) != 0x10)
+                (SignatureHelper.EvidenceSignatureFlags() & 0x1000) == 0 || SignatureHelper.EvidenceSignatureFlags() != 0x1010)
                 throw new Exception("Remote drive or signature flags");
             foreach (string loopback in new[] { @"\\localhost\C$\Users\x\version.dll", @"\\127.0.0.1\C$\Users\x\version.dll", @"\\[::1]\C$\x.dll" })
                 if (GuidedHuntPack.IsRemoteModulePath(loopback, "Remote-NotRead")) throw new Exception("Loopback UNC treated as remote: " + loopback);
