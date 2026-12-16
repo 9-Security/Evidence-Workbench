@@ -132,7 +132,7 @@ function Validate-Lnk {
     $stage = Join-Path $env:TEMP ("ezdiff_lnk_in_" + ([System.IO.Path]::GetRandomFileName().Replace('.', '')))
     New-Item -ItemType Directory -Force $stage | Out-Null
     # Key the join on the (unique, numeric-prefixed) leaf filename, not the full path: LECmd reports
-    # SourceFile using the TEMP dir's 8.3 short form (SHARLO~1) which won't match a long-path key.
+    # SourceFile using the TEMP dir's 8.3 short form (for example C:\Users\LONGNA~1) which won't match a long-path key.
     $map = @{}   # staged leaf filename (lower) -> original file
     $i = 0
     foreach ($f in $files) {
