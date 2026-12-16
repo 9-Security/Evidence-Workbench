@@ -279,7 +279,6 @@ namespace IR_Collect.Tests
             failed += RunOne("Journal_auth_text_row_medium_confidence", Journal_auth_text_row_medium_confidence, sb) ? 0 : 1;
             failed += RunOne("Journal_per_file_budget_keeps_genuine_system", Journal_per_file_budget_keeps_genuine_system, sb) ? 0 : 1;
             failed += RunOne("Journal_linear_discovery_broken_chain_newest", Journal_linear_discovery_broken_chain_newest, sb) ? 0 : 1;
-            failed += RunOne("Journal_real_validation_auth_and_events", Journal_real_validation_auth_and_events, sb) ? 0 : 1;
             failed += RunOne("Journal_auth_origin_verification_matrix", Journal_auth_origin_verification_matrix, sb) ? 0 : 1;
             failed += RunOne("Journal_auth_implausible_time_low_confidence", Journal_auth_implausible_time_low_confidence, sb) ? 0 : 1;
             failed += RunOne("Journal_shared_message_cache_across_entries", Journal_shared_message_cache_across_entries, sb) ? 0 : 1;
@@ -2494,59 +2493,6 @@ namespace IR_Collect.Tests
                 TryDeleteDir(dir);
             }
         }
-
-        private static bool Journal_real_validation_auth_and_events()
-        {
-            string realRoot = @"C:\Users\Sharlotlot\AppData\Local\Temp\claude\s\068077949860\scratchpad\jvalid\real";
-            if (!Directory.Exists(realRoot))
-                return true;
-            try
-            {
-                CaseData c = CaseManager.LoadCaseFromFolder(realRoot);
-                string authCsv = CaseManager.ResolveArtifactPath(c, ArtifactNames.UacAuthEventsCsv);
-                string eventsCsv = CaseManager.ResolveArtifactPath(c, ArtifactNames.UacJournalEventsCsv);
-                int authRows = CountCsvDataRows(authCsv);
-                int eventRows = CountCsvDataRows(eventsCsv);
-                if (eventRows != 332)
-                    throw new InvalidOperationException("UacJournalEvent=" + eventRows.ToString(CultureInfo.InvariantCulture));
-                DateTime probeTime = new DateTime(2022, 10, 24, 4, 0, 0, DateTimeKind.Utc);
-                UacArtifactCsvDeriver.UacAuthEventRow probeRow;
-                if (!UacJournalAuthMessageParser.TryParse(probeTime, "su",
-                    "pam_unix(su-l:session): session opened for user root(uid=0) by (uid=0)", out probeRow))
-                    throw new InvalidOperationException("pam session parser probe failed");
-                if (authRows != 15)
-                {
-                    string journalGlob = Path.Combine(realRoot, "[root]", "var", "log", "journal",
-                        "0123456789abcdef0123456789abcdef", "system.journal");
-                    int parsed = 0;
-                    UacJournalReader.Read(journalGlob, delegate(JournalParsedEntry entry)
-                    {
-                        string identifier;
-                        entry.Fields.TryGetValue("SYSLOG_IDENTIFIER", out identifier);
-                        if (string.IsNullOrEmpty(identifier))
-                            entry.Fields.TryGetValue("_COMM", out identifier);
-                        string message;
-                        if (!entry.Fields.TryGetValue("MESSAGE", out message))
-                            return false;
-                        DateTime parsedTime;
-                        if (!DateTime.TryParse(entry.TimeUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out parsedTime))
-                            parsedTime = probeTime;
-                        UacArtifactCsvDeriver.UacAuthEventRow row;
-                        if (UacJournalAuthMessageParser.TryParse(parsedTime, identifier, message, out row))
-                            parsed++;
-                        return false;
-                    }, int.MaxValue);
-                    throw new InvalidOperationException("UacAuth=" + authRows.ToString(CultureInfo.InvariantCulture) +
-                        " parsed_on_system=" + parsed.ToString(CultureInfo.InvariantCulture) +
-                        " csv=" + (File.Exists(authCsv) ? File.ReadAllText(authCsv).Substring(0, Math.Min(400, File.ReadAllText(authCsv).Length)) : ""));
-                }
-                return true;
-            }
-            finally
-            {
-            }
-        }
-
 
         private static string Round3Journal(string dir, List<string> warnings)
         {

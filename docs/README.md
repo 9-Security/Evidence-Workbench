@@ -35,10 +35,6 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 | 文件 | 說明 |
 |------|------|
 | **SPEC.md** | 開發規格、版本歷程、產出格式、功能規格、開發 Roadmap |
-| **V0_22_ENGINEERING_SPEC.md** | `v0.22.0` 歷史工程拆分與實作基線；現況以 SPEC 與 v0.25 文件為準 |
-| **V0_25_ENGINEERING_SPEC.md** | `v0.25.0` 工程規格與實作狀態：Case Diff、Fact Store 增量快取與 Forensic Strict |
-| **REASONABLE_ENDPOINT_PLAN.md** | 現行合理終點、已完成工作包、defer 與維運邊界 |
-| **CURSOR_ENGINEERING_PLAN.md** | 早期 Fact Store／Investigation Workspace 分期規劃（歷史文件） |
 | **README.md** | 本文件：使用說明、DFIR 注意、版本摘要 |
 | **FIELD_SOP.md** / **FIELD_SOP.zh-TW.md** | 現場短版 SOP（英文／繁中）：收集、初步判讀、多機關聯、交接與快速排錯 |
 | **USER_MANUAL.md** / **USER_MANUAL.zh-TW.md** | 正式使用手冊（英文／繁中）：GUI / CLI / 匯入 / 調查流程 / 匯出 / 排錯 |
@@ -51,7 +47,7 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 | **SBOM.md** | 建置輸入、runtime dependencies、簽章與相依治理 |
 | **DEMO.md** / **DEMO.zh-TW.md** | 合成雙主機案卷的離線分析導覽 |
 
-**Agent 規則**以專案根目錄 `AGENTS.md` 為跨工具入口，並與 `.cursor/rules/evidence-workbench-agents.mdc` 保持同義。
+**Agent 規則**以專案根目錄 `AGENTS.md` 為跨工具入口。
 
 ### 2. 執行 (Usage)
 
