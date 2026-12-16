@@ -8,6 +8,7 @@ namespace IR_Collect
     /// </summary>
     public static class ArtifactNames
     {
+        public const string LoadedModulesCsv = "loaded_modules.csv";
         public const string ProcessListCsv = "process_list.csv";
         public const string LogonSessionsCsv = "logon_sessions.csv";
         public const string NetworkResourcesCsv = "network_resources.csv";

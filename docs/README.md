@@ -209,3 +209,8 @@ Unix Guided Hunt round 5: periodic scan limits without a persistence match produ
 Unix Guided Hunt round 7: command-position fetch checks and ordered bounded shell parsing reduce false positives; PERSIST-003 is now Low. Anchored launchd/SSH and restored systemd paths, bounded summaries, and candidate-evidence handling are specified in [SPEC.md](SPEC.md#unix-guided-hunt-round-7-parsing-and-intake).
 
 Unix Guided Hunt round 8: interpreter pipes require stdin program execution; inspection modes and command-local assignments no longer create download-exec leads. SSH key intake includes validated homes from `/etc/passwd`; see [known limitations](SPEC.md#unix-guided-hunt-known-limitations).
+
+### Loaded modules
+
+Live collection records `loaded_modules.csv` with the hash and signature of modules outside system folders. `GH-MODULE-SIDELOAD-001` reports unsigned modules loaded by signed programs from user-writable or drop locations: High for system DLL names, Medium for other names, Low only for modules on a remote path. It is an investigation lead, not a verdict: confirm whether the vendor ships the module and check the program's module search path.
+

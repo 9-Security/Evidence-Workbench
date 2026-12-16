@@ -52,6 +52,7 @@ namespace IR_Collect.Analysis.Correlation
             store.Facts = new List<Fact>(estimatedFacts);
             CorrelationCsvHelper.ResetDiagnostics();
 
+            store.Facts.AddRange(Normalizers.LoadedModuleNormalizer.ToFacts(ResolvePath(c, basePath, ArtifactNames.LoadedModulesCsv)));
             string processPath = ResolvePath(c, basePath, ArtifactNames.ProcessListCsv);
             if (!string.IsNullOrEmpty(processPath))
             {

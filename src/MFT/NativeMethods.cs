@@ -8,6 +8,44 @@ namespace IR_Collect.MFT
 {
     public static class NativeMethods
     {
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ModuleUnicode { internal ushort Length, MaximumLength; internal IntPtr Buffer; }
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ModuleAttributes { internal int Length; internal IntPtr Root, Name; internal uint Flags; internal IntPtr Security, Quality; }
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ModuleIo { internal IntPtr Status, Information; }
+        [DllImport("ntdll.dll")]
+        internal static extern uint NtCreateFile(out SafeFileHandle handle, uint access, ref ModuleAttributes attributes, out ModuleIo io, IntPtr allocation, uint fileAttributes, uint share, uint disposition, uint options, IntPtr ea, uint eaLength);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        internal static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, System.Text.StringBuilder path, uint length, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool GetFileSizeEx(SafeFileHandle handle, out long size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        internal static extern uint GetLongPathNameW(string path, System.Text.StringBuilder buffer, uint capacity);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        internal struct ModuleEntry
+        {
+            internal uint Size, ModuleId, ProcessId, GlobalUsage, ProcessUsage;
+            internal IntPtr BaseAddress;
+            internal uint BaseSize;
+            internal IntPtr ModuleHandle;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] internal string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] internal string Path;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern SafeFileHandle CreateToolhelp32Snapshot(uint flags, uint pid);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        internal static extern bool Module32FirstW(SafeFileHandle snapshot, ref ModuleEntry entry);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        internal static extern bool Module32NextW(SafeFileHandle snapshot, ref ModuleEntry entry);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool IsWow64Process(IntPtr process, out bool wow64);
+
+        [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
+        internal static extern bool ModuleDeviceIoControl(SafeFileHandle handle, uint code, IntPtr input, uint inputSize, byte[] output, uint outputSize, out uint returned, IntPtr overlapped);
         public const uint GENERIC_READ = 0x80000000;
         public const uint FILE_SHARE_READ = 0x00000001;
         public const uint FILE_SHARE_WRITE = 0x00000002;
@@ -58,7 +96,7 @@ namespace IR_Collect.MFT
         private static extern IntPtr GetCurrentProcess();
 
         [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(IntPtr hObject);
+        internal static extern bool CloseHandle(IntPtr hObject);
 
         private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
         private const uint TOKEN_QUERY = 0x0008;

@@ -30,11 +30,29 @@ namespace IR_Collect
 
             if (string.IsNullOrEmpty(signer)) return "Unsigned";
 
-            WinVerifyTrustResult result = WinVerifyTrust(filePath);
+            WinVerifyTrustResult result = WinVerifyTrust(filePath, WTD_REVOKE_NONE, EvidenceSignatureFlags(false));
             if (result == WinVerifyTrustResult.Success) return "Signed-Trusted";
 
             return "Signed-Untrusted(0x" + ((uint)result).ToString("X") + ")";
         }
+
+        internal static string GetModuleSignatureStatus(string path, SafeFileHandle handle, out string signer)
+        {
+            signer = "";
+            if (handle == null || handle.IsInvalid || handle.IsClosed) return "Unreadable";
+            List<X509Certificate2> chain;
+            uint result = VerifyWithChain(path, handle, WTD_REVOKE_NONE, EvidenceSignatureFlags(true), out chain, true);
+            try { if (chain.Count > 0) signer = chain[0].Subject; }
+            finally { foreach (var cert in chain) cert.Reset(); }
+            return ModuleSignatureStatus(result);
+        }
+
+        internal static string ModuleSignatureStatus(uint result)
+        {
+            return result == 0 ? "Signed-Trusted" : (result == 0x800B0100 || result == 0x800B0003) ? "Unsigned" : "Signed-Untrusted(0x" + result.ToString("X") + ")";
+        }
+
+        internal static uint EvidenceSignatureFlags(bool moduleOnly) { return WTD_REVOCATION_CHECK_NONE | (moduleOnly ? WTD_CACHE_ONLY_URL_RETRIEVAL : 0); }
 
         // WinVerifyTrust revocation settings used only when deciding whether to load code.
         private const uint WTD_REVOKE_NONE = 0;
@@ -122,7 +140,7 @@ namespace IR_Collect
 
         /// <summary>Runs WinVerifyTrust and, on success, copies the signer chain out of the provider state.</summary>
         private static uint VerifyWithChain(string filePath, SafeFileHandle heldHandle, uint revocationChecks, uint provFlags,
-            out List<X509Certificate2> chain)
+            out List<X509Certificate2> chain, bool includeUntrusted = false)
         {
             chain = new List<X509Certificate2>();
             bool handleRefAdded = false;
@@ -131,7 +149,7 @@ namespace IR_Collect
                 if (heldHandle != null && !heldHandle.IsInvalid && !heldHandle.IsClosed)
                     heldHandle.DangerousAddRef(ref handleRefAdded);
                 return VerifyWithChainCore(filePath, handleRefAdded ? heldHandle.DangerousGetHandle() : IntPtr.Zero,
-                    revocationChecks, provFlags, out chain);
+                    revocationChecks, provFlags, out chain, includeUntrusted);
             }
             finally
             {
@@ -140,7 +158,7 @@ namespace IR_Collect
         }
 
         private static uint VerifyWithChainCore(string filePath, IntPtr hFile, uint revocationChecks, uint provFlags,
-            out List<X509Certificate2> chain)
+            out List<X509Certificate2> chain, bool includeUntrusted = false)
         {
             chain = new List<X509Certificate2>();
             var fileInfo = new WINTRUST_FILE_INFO_NATIVE
@@ -170,7 +188,7 @@ namespace IR_Collect
                 uint result = WinVerifyTrustNative(IntPtr.Zero, ref action, ref data);
                 try
                 {
-                    if (result == 0)
+                    if (result == 0 || includeUntrusted)
                         chain = ReadSignerChain(data.hWVTStateData);
                 }
                 finally

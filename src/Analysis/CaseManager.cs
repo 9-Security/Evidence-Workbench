@@ -968,6 +968,7 @@ namespace IR_Collect.Analysis
             {
                 ArtifactNames.SystemInfoTxt,
                 ArtifactNames.ProcessListCsv,
+                ArtifactNames.LoadedModulesCsv,
                 ArtifactNames.NetworkConnectionsTxt,
                 ArtifactNames.ActivityTimelineCsv,
                 ArtifactNames.UacAuthEventsCsv,
@@ -1217,6 +1218,7 @@ namespace IR_Collect.Analysis
             foreach (string path in new string[]
             {
                 ResolveArtifactPath(c, ArtifactNames.ProcessListCsv),
+                ResolveArtifactPath(c, ArtifactNames.LoadedModulesCsv),
                 ResolveArtifactPath(c, ArtifactNames.UacAuthEventsCsv),
                 ResolveArtifactPath(c, ArtifactNames.UacNetworkConnectionsCsv),
                 ResolveArtifactPath(c, ArtifactNames.UacEvidenceIndexCsv),

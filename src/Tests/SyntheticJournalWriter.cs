@@ -458,16 +458,29 @@ namespace IR_Collect.Tests
 
         private static void WriteBlobs(Stream ms, List<byte[]> blobs)
         {
+            List<long> offsets;
+            if (BlobOffsets.TryGetValue(blobs, out offsets))
+            {
+            for (int i = 1; i < offsets.Count; i++)
+            {
+                if (offsets[i] - offsets[i - 1] != blobs[i - 1].Length)
+                    throw new InvalidOperationException("A cached earlier blob changed length.");
+            }
+            }
             for (int i = 0; i < blobs.Count; i++)
                 ms.Write(blobs[i], 0, blobs[i].Length);
         }
 
+        // Builders append blobs; the only replacement is the current last blob, whose
+        // length is not cached until a later blob needs its end offset.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<byte[]>, List<long>>
+            BlobOffsets = new System.Runtime.CompilerServices.ConditionalWeakTable<List<byte[]>, List<long>>();
         private static long BlobOffset(List<byte[]> blobs, int index)
         {
-            long offset = HeaderSize;
-            for (int i = 0; i < index; i++)
-                offset += blobs[i].Length;
-            return offset;
+            List<long> offsets = BlobOffsets.GetValue(blobs, delegate(List<byte[]> key) { return new List<long> { HeaderSize }; });
+            while (offsets.Count <= index)
+                offsets.Add(offsets[offsets.Count - 1] + blobs[offsets.Count - 1].Length);
+            return offsets[index];
         }
 
         private static long WriteData(List<byte[]> blobs, string name, string value, bool compact, bool compressed)
