@@ -30,7 +30,7 @@ namespace IR_Collect
 
             if (string.IsNullOrEmpty(signer)) return "Unsigned";
 
-            WinVerifyTrustResult result = WinVerifyTrust(filePath, WTD_REVOKE_NONE, EvidenceSignatureFlags());
+            WinVerifyTrustResult result = VerifyEvidenceFile(filePath);
             if (result == WinVerifyTrustResult.Success) return "Signed-Trusted";
 
             return "Signed-Untrusted(0x" + ((uint)result).ToString("X") + ")";
@@ -275,18 +275,14 @@ namespace IR_Collect
                 || result == CERT_E_REVOCATION_FAILURE;
         }
 
-        private static WinVerifyTrustResult WinVerifyTrust(string fileName)
-        {
-            return WinVerifyTrust(fileName, WTD_REVOKE_NONE, EvidenceSignatureFlags());
-        }
-
-        private static WinVerifyTrustResult WinVerifyTrust(string fileName, uint revocationChecks, uint provFlags)
+        // Path-based verification is used only for evidence, so it takes no flags: it never fetches certificate URLs.
+        private static WinVerifyTrustResult VerifyEvidenceFile(string fileName)
         {
             Guid action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
             WINTRUST_FILE_INFO fileInfo = new WINTRUST_FILE_INFO(fileName);
             WINTRUST_DATA data = new WINTRUST_DATA(fileInfo);
-            data.fdwRevocationChecks = revocationChecks;
-            data.dwProvFlags = provFlags;
+            data.fdwRevocationChecks = WTD_REVOKE_NONE;
+            data.dwProvFlags = EvidenceSignatureFlags();
 
             WinVerifyTrustResult result = WinVerifyTrust(IntPtr.Zero, action, data);
             data.Dispose();
