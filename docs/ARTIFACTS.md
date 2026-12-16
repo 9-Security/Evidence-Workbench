@@ -122,3 +122,20 @@ Unix persistence intake: `authorized_keys` and `authorized_keys2` are accepted i
 
 `loaded_modules.csv` lists the modules loaded by each running process: PID, ProcessName, ProcessPath, ModulePath, ModuleName, SHA256, SignatureStatus, Signer, FileVersion, CompanyName. FileVersion and CompanyName are empty for modules. System-folder modules are listed without hash or signature. See SPEC "Loaded modules" for limits, status values and coverage notes. The Loaded Modules tab and LoadedModule facts keep the source row; facts have no PID entity or invented timestamp.
 
+**Process images on network paths.** `process_list.csv` preserves remote paths but leaves SHA256 and Signer empty with SignatureStatus `Remote-NotRead`. UNC, WebDAV, mapped network drives are classified before file access or cache lookup. Redirected remote Startup folders and integrity files are likewise recorded as `Remote-NotRead` without enumeration or hashing.
+
+Process image and integrity hashes/signatures use the guarded local module handle path. Remote and unsafe redirected targets are not read; failures retain Missing/Unreadable status. Files over 256 MiB have empty hashes but still receive held-handle signature verification; their signature status is retained. Startup folder lookup does not verify redirected locations; empty folders emit no row.
+
+Profile and fallback paths are classified before access; special folders use DoNotVerify. Remote profiles produce bounded warnings. Memory acquisition paths require classification and containment before existence checks. QueryDosDevice precedes DriveType; local disk/CD targets are accepted, local subst mappings are resolved, and Ramdisk or unresolved devices are Redirected-NotRead. GH-SECPRODUCT-001 retains unverified remote/redirected images. Known limit: browser, Jump List and Recent file collection under a local profile still follow file symlinks to a share.
+
+Process image statuses, drive eligibility and process/integrity size behavior: see [SPEC](SPEC.md#process-image-read-status).
+
+Folder validation preserves Missing and Unreadable failures during the reparse walk; classifier rejection is Remote-NotRead and ambiguous Win32 segments or rejected reparse/final devices are Redirected-NotRead. Recursive activity scans emit at most 20 folder rejection warnings per root scan, followed by one suppressed-count summary (also on timeout). Missing folders remain silent.
+
+Drive classification resolves subst mappings textually for at most eight hops. Drive targets are cached per letter for the process lifetime under a lock. Mup, LanmanRedirector, WebDav and UNC targets are Remote-NotRead; unresolved, cyclic, Ramdisk and other device targets are Redirected-NotRead. Local disk/CD targets also require an accepted DriveType. Redirected module leads retain their GuidedHunt tier and are not verified.
+
+Memory acquisition keeps metadata path classification and containment checks. File symlinks planted inside the operator-chosen output folder are out of scope; dump and JSON files there receive no file-level validation.
+
+Integrity coverage is incomplete for Unreadable files and Missing or Redirected-NotRead critical System32 files. Missing Startup folders remain silent. Browser profile and activity directory walks skip reparse directories; file symlinks remain a known limitation.
+
+Files on non-standard local volumes (VeraCrypt, ImDisk, RAM disks) are not read (`Redirected-NotRead`). Skipped unsafe or unreadable folders are counted in collection coverage.

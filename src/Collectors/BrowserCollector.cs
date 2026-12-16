@@ -9,6 +9,7 @@ namespace IR_Collect.Collectors
         public static void CollectBrowserHistory(string outputDir)
         {
             var failures = new List<string>();
+            using (var warnings = new SystemCollector.FolderWarnings())
             try
             {
                 Console.WriteLine("[*] Collecting Browser History...");
@@ -39,10 +40,11 @@ namespace IR_Collect.Collectors
                         Path.Combine(browserDir, string.Format("OperaGX_{0}_History", SanitizeFilePart(username))), failures);
 
                     string firefoxProfiles = Path.Combine(userDir, "AppData\\Roaming\\Mozilla\\Firefox\\Profiles");
-                    if (Directory.Exists(firefoxProfiles))
+                    if (SystemCollector.AcceptLocalFolder(firefoxProfiles) && Directory.Exists(firefoxProfiles))
                     {
                         foreach (string firefoxProfileDir in Directory.GetDirectories(firefoxProfiles))
                         {
+                            if (!warnings.Accept(firefoxProfileDir) || SystemCollector.IsReparseDirectory(File.GetAttributes(firefoxProfileDir))) continue;
                             string placesPath = Path.Combine(firefoxProfileDir, "places.sqlite");
                             if (File.Exists(placesPath))
                             {
@@ -67,12 +69,14 @@ namespace IR_Collect.Collectors
         internal static List<string> EnumerateChromiumHistoryFiles(string userDataDir)
         {
             var files = new List<string>();
-            if (string.IsNullOrEmpty(userDataDir) || !Directory.Exists(userDataDir)) return files;
+            if (string.IsNullOrEmpty(userDataDir) || !SystemCollector.AcceptLocalFolder(userDataDir) || !Directory.Exists(userDataDir)) return files;
 
+            using (var warnings = new SystemCollector.FolderWarnings())
             try
             {
                 foreach (string profileDir in Directory.GetDirectories(userDataDir))
                 {
+                    if (!warnings.Accept(profileDir) || SystemCollector.IsReparseDirectory(File.GetAttributes(profileDir))) continue;
                     string historyPath = Path.Combine(profileDir, "History");
                     if (File.Exists(historyPath))
                         files.Add(historyPath);
@@ -100,7 +104,7 @@ namespace IR_Collect.Collectors
 
         private static void CollectSingleHistory(string source, string dest, List<string> failures)
         {
-            if (File.Exists(source))
+            if (SystemCollector.AcceptLocalFolder(Path.GetDirectoryName(source)) && File.Exists(source))
                 CopyBrowserDatabase(source, dest, failures);
         }
 
@@ -182,3 +186,4 @@ namespace IR_Collect.Collectors
         }
     }
 }
+

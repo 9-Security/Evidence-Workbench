@@ -63,7 +63,6 @@ namespace IR_Collect.Analysis
             string file = (path ?? "").Trim().Trim('"').Replace('/', '\\');
             file = file.Substring(file.LastIndexOf('\\') + 1);
             if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return "";
-            if ((hash ?? "").Trim().Length != 64) return "";
             string name = file.Substring(0, file.Length - 4).Replace(" ", "");
             SecurityProduct product = SecurityProducts.FirstOrDefault(p =>
                 p.Prefixes.Any(x => name.StartsWith(x, StringComparison.OrdinalIgnoreCase)) ||
@@ -71,6 +70,10 @@ namespace IR_Collect.Analysis
             if (product == null) return "";
 
             status = (status ?? "").Trim();
+            if (status.Equals("Remote-NotRead", StringComparison.OrdinalIgnoreCase) ||
+                status.Equals("Redirected-NotRead", StringComparison.OrdinalIgnoreCase))
+                return product.Name + ": image on a network or redirected path, not verified";
+            if ((hash ?? "").Trim().Length != 64) return "";
             signer = signer ?? "";
             if (status.Equals("Unsigned", StringComparison.OrdinalIgnoreCase)) return product.Name + ": " + UnsignedText;
             if (!status.StartsWith("Signed", StringComparison.OrdinalIgnoreCase)) return "";
