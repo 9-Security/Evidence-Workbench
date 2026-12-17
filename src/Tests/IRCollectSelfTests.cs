@@ -177,6 +177,7 @@ namespace IR_Collect.Tests
             failed += RunOne("MftFixup_restores_bytes_at_sector_boundaries", MftFixup_restores_bytes_at_sector_boundaries, sb) ? 0 : 1;
             failed += RunOne("MftParser_prefers_win32_long_name_over_dos_short_name", MftParser_prefers_win32_long_name_over_dos_short_name, sb) ? 0 : 1;
             failed += RunOne("MftParser_follows_resident_attribute_list_file_name_extension", MftParser_follows_resident_attribute_list_file_name_extension, sb) ? 0 : 1;
+            failed += RunOne("ShimCache_legacy_layouts_and_bounds", ShimCache_legacy_layouts_and_bounds, sb) ? 0 : 1;
             failed += RunOne("ShimCache_structured_win10_entry_recovers_path_and_filetime", ShimCache_structured_win10_entry_recovers_path_and_filetime, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_ingests_artifacts_and_builds_summary", AnalyzeFolder_ingests_artifacts_and_builds_summary, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_readonly_workspace_rejects_forged_canonical_and_stabilizes_digest", AnalyzeFolder_readonly_workspace_rejects_forged_canonical_and_stabilizes_digest, sb) ? 0 : 1;
@@ -1115,6 +1116,98 @@ namespace IR_Collect.Tests
             BitConverter.GetBytes(lastModifiedUtc.ToFileTimeUtc()).CopyTo(v, p);
             // trailing dataSize DWORD stays 0
             return v;
+        }
+
+
+        private static byte[] BuildLegacyShimValue(bool win7, bool x64)
+        {
+            int header = win7 ? 128 : 8, stride = win7 ? (x64 ? 48 : 32) : (x64 ? 32 : 24);
+            string[] paths = { @"\??\C:\Windows\a.exe", @"C:\Windows\b.exe", @"\??\UNC\server\share\c.exe" };
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write(win7 ? 0xBADC0FEEu : 0xBADC0FFEu);
+                writer.Write(3);
+                stream.SetLength(header + stride * 3);
+                for (int i = 0; i < 3; i++)
+                {
+                    byte[] path = Encoding.Unicode.GetBytes(paths[i]);
+                    long offset = stream.Length;
+                    stream.Position = offset; writer.Write(path);
+                    stream.Position = header + i * stride;
+                    writer.Write((ushort)path.Length); writer.Write((ushort)path.Length);
+                    if (x64) { writer.Write(0); writer.Write((ulong)offset); }
+                    else writer.Write((uint)offset);
+                    writer.Write(i == 1 ? 0L : new DateTime(2025, 3, 14, 9, 30, 0, DateTimeKind.Utc).ToFileTimeUtc());
+                    writer.Write(i == 0 ? 2u : 0u);
+                }
+                return stream.ToArray();
+            }
+        }
+
+        private static bool ShimCache_legacy_layouts_and_bounds()
+        {
+            foreach (bool win7 in new[] { true, false })
+            foreach (bool x64 in new[] { true, false })
+            {
+                byte[] value = BuildLegacyShimValue(win7, x64);
+                var r = ShimCacheParser.ParseValueBytesForTest("AppCompatCache", value);
+                if (r.FallbackUsed || r.Entries.Count != 3) return false;
+                for (int i = 0; i < 3; i++)
+                    if (r.Entries[i].EntryIndex != i + 1 || r.Entries[i].DataHashPrefix.Length != 16) return false;
+                if (r.Entries[0].Path != @"C:\Windows\a.exe" || r.Entries[0].FileName != "a.exe" ||
+                    r.Entries[0].LastModifiedTime != "2025-03-14T09:30:00.0000000Z" ||
+                    r.Entries[1].LastModifiedTime != "" || r.Entries[2].Path != @"\\server\share\c.exe" ||
+                    r.Entries[0].ParserNote.Contains("Executed flag set") != win7 ||
+                    r.Entries[1].ParserNote.Contains("Executed flag set")) return false;
+                int header = win7 ? 128 : 8;
+                for (int mode = 0; mode < 6; mode++)
+                {
+                    byte[] bad = (byte[])value.Clone();
+                    if (mode == 0) Array.Copy(BitConverter.GetBytes(4096u), 0, bad, 4, 4);
+                    if (mode == 1) Array.Copy(BitConverter.GetBytes(uint.MaxValue), 0, bad, header + (x64 ? 8 : 4), 4);
+                    if (mode == 2) bad[header] |= 1;
+                    if (mode == 3) { bad[header + 2] = 0; bad[header + 3] = 0; }
+                    if (mode == 4) Array.Copy(BitConverter.GetBytes(uint.MaxValue), 0, bad, 4, 4);
+                    if (mode == 5) Array.Resize(ref bad, 7);
+                    var malformed = ShimCacheParser.ParseValueBytesForTest("AppCompatCache", bad);
+                    // A malformed table is never read as structured; the byte scan still returns its rows or placeholder.
+                    if (malformed.Entries.Count == 0) return false;
+                    if (mode != 5 && !malformed.Entries.Any(e => e.Path.StartsWith(@"C:\Windows\a.exe", StringComparison.Ordinal))) return false;
+                    if (mode == 5 && !malformed.Entries.Any(e => e.ParserNote.Contains("did not find reliable"))) return false;
+                    if (malformed.Entries.Any(e => e.ParserNote.StartsWith("Structured "))) return false;
+                }
+            }
+            byte[] crafted = new byte[210];
+            BitConverter.GetBytes(0xBADC0FEEu).CopyTo(crafted, 0);
+            BitConverter.GetBytes(1u).CopyTo(crafted, 4);
+            BitConverter.GetBytes((ushort)16).CopyTo(crafted, 128);
+            BitConverter.GetBytes((ushort)18).CopyTo(crafted, 130);
+            BitConverter.GetBytes(160u).CopyTo(crafted, 132);
+            BitConverter.GetBytes(192L).CopyTo(crafted, 136);
+            Encoding.Unicode.GetBytes(@"C:\a.exe").CopyTo(crafted, 160);
+            Encoding.Unicode.GetBytes(@"C:\b.exe").CopyTo(crafted, 192);
+            var collision = ShimCacheParser.ParseValueBytesForTest("AppCompatCache", crafted);
+            if (collision.FallbackUsed || collision.Entries.Count != 1 ||
+                collision.Entries[0].Path != @"C:\a.exe") return false;
+            BitConverter.GetBytes(0u).CopyTo(crafted, 4);
+            var empty = ShimCacheParser.ParseValueBytesForTest("AppCompatCache", crafted);
+            if (!empty.ParserNotes.Contains("legacy ShimCache header with no entries") ||
+                !empty.Entries.Any(e => e.Path == @"C:\a.exe")) return false;
+            BitConverter.GetBytes(1u).CopyTo(crafted, 4);
+            Encoding.Unicode.GetBytes("        ").CopyTo(crafted, 160);
+            var blank = ShimCacheParser.ParseValueBytesForTest("AppCompatCache", crafted);
+            if (blank.Entries.Any(e => e.ParserNote.StartsWith("Structured ")) ||
+                !blank.Entries.Any(e => e.Path == @"C:\b.exe" && e.LastModifiedTime == "")) return false;
+            byte[] mixed = BuildLegacyShimValue(true, false);
+            int firstOffset = (int)BitConverter.ToUInt32(mixed, 132);
+            int firstLength = BitConverter.ToUInt16(mixed, 128);
+            Array.Clear(mixed, firstOffset, firstLength);
+            var skipped = ShimCacheParser.ParseValueBytesForTest("AppCompatCache", mixed);
+            if (skipped.FallbackUsed || skipped.Entries.Count != 2 || skipped.Entries[0].EntryIndex != 2) return false;
+            var heuristic = ShimCacheParser.ParseValueBytesForTest("AppCompatCache",
+                Encoding.Unicode.GetBytes(@"\??\C:\Windows\x.exe" + "\0"));
+            return heuristic.Entries.Any(e => e.Path == @"C:\Windows\x.exe");
         }
 
         private static bool ShimCache_structured_win10_entry_recovers_path_and_filetime()

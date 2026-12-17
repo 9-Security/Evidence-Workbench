@@ -162,7 +162,7 @@ namespace IR_Collect.Utils
         /// <summary>
         /// Parse one AppCompatCache binary value. Prefers a structured Win8/Win10 walk (recovers each
         /// entry's LastModified FILETIME); falls back to the byte-scan heuristic for formats we do not
-        /// structurally decode (Win7/XP/unknown). Exposed for unit tests via ParseValueBytesForTest.
+        /// structurally decode (XP/unknown). Exposed for unit tests via ParseValueBytesForTest.
         /// </summary>
         private static void ParseSingleValue(string valueName, byte[] data, string regPathLabel, ShimCacheParseResult result)
         {
@@ -179,6 +179,8 @@ namespace IR_Collect.Utils
 
                 // Preferred: structured Win8/Win10 ("00ts"/"10ts") entries, which carry a real per-entry
                 // LastModified FILETIME the heuristic cannot recover.
+                if (TryParseLegacyEntries(data, valueName, regPathLabel, hashPrefix, result))
+                    return;
                 if (TryParseWin10Entries(data, valueName, regPathLabel, hashPrefix, result))
                     return;
 
@@ -230,6 +232,82 @@ namespace IR_Collect.Utils
             var result = new ShimCacheParseResult();
             ParseSingleValue(valueName, data, "TEST", result);
             return result;
+        }
+
+
+        private static string StripNativePrefix(string path)
+        {
+            if (path.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase))
+                return @"\\" + path.Substring(8);
+            return path.StartsWith(@"\??\", StringComparison.Ordinal) ? path.Substring(4) : path;
+        }
+
+        private static bool TryParseLegacyEntries(byte[] data, string valueName, string regPathLabel,
+            string hashPrefix, ShimCacheParseResult result)
+        {
+            if (data.Length < 8) return false;
+            uint signature = BitConverter.ToUInt32(data, 0);
+            bool win7 = signature == 0xBADC0FEE;
+            if (!win7 && signature != 0xBADC0FFE) return false;
+            int header = win7 ? 0x80 : 8;
+            uint count = BitConverter.ToUInt32(data, 4);
+            if (data.Length < header || count > 4096) return false;
+            if (count == 0)
+            {
+                result.ParserNotes.Add("legacy ShimCache header with no entries");
+                return false;
+            }
+            // Validate both complete layouts before emitting rows.
+            var layouts = new List<bool>();
+            foreach (bool x64 in new[] { true, false })
+            {
+                int stride = win7 ? (x64 ? 48 : 32) : (x64 ? 32 : 24);
+                long tableEnd = checked((long)header + (long)count * stride);
+                if (tableEnd > data.Length) continue;
+                bool valid = true;
+                for (int i = 0; i < (int)count; i++)
+                {
+                    int entry = checked(header + i * stride);
+                    int length = BitConverter.ToUInt16(data, entry);
+                    int maximum = BitConverter.ToUInt16(data, entry + 2);
+                    ulong offset = x64 ? BitConverter.ToUInt64(data, entry + 8) : BitConverter.ToUInt32(data, entry + 4);
+                    if ((x64 && BitConverter.ToUInt32(data, entry + 4) != 0) || length == 0 || (length & 1) != 0 || length > maximum || length > 4096 ||
+                        offset < (ulong)tableEnd || offset > (ulong)data.Length ||
+                        (ulong)length > (ulong)data.Length - offset)
+                    { valid = false; break; }
+                }
+                if (valid) layouts.Add(x64);
+            }
+            if (layouts.Count > 1)
+            {
+                result.ParserNotes.Add("ambiguous legacy ShimCache layout");
+                return false;
+            }
+            int initialCount = result.Entries.Count;
+            foreach (bool x64 in layouts)
+            {
+                int stride = win7 ? (x64 ? 48 : 32) : (x64 ? 32 : 24);
+                for (int i = 0; i < (int)count; i++)
+                {
+                    int entry = checked(header + i * stride);
+                    int length = BitConverter.ToUInt16(data, entry);
+                    ulong offset = x64 ? BitConverter.ToUInt64(data, entry + 8) : BitConverter.ToUInt32(data, entry + 4);
+                    int timeOffset = entry + (x64 ? 16 : 8);
+                    string path = StripNativePrefix(Encoding.Unicode.GetString(data, (int)offset, length).Trim('\0').Trim());
+                    if (string.IsNullOrWhiteSpace(path)) continue;
+                    string note = "Structured " + (win7 ? "Win7/Server 2008 R2" : "Vista/Server 2008") +
+                        " AppCompatCache entry; LastModified is the file's mtime recorded at cache insertion (UTC).";
+                    if (win7 && (BitConverter.ToUInt32(data, timeOffset + 8) & 2) != 0)
+                        note += " Executed flag set.";
+                    result.Entries.Add(new ShimCacheEntryRecord {
+                        RegistryPath = regPathLabel, ValueName = valueName, EntryIndex = i + 1,
+                        Path = path, FileName = SafeFileName(path),
+                        LastModifiedTime = FileTimeToIso(BitConverter.ToInt64(data, timeOffset)),
+                        DataHashPrefix = hashPrefix, ParserNote = note
+                    });
+                }
+            }
+            return result.Entries.Count > initialCount;
         }
 
         // ---- Structured Win8/Win10 AppCompatCache (the "00ts"/"10ts" entry format) ----------------
@@ -415,7 +493,7 @@ namespace IR_Collect.Utils
         {
             if (string.IsNullOrWhiteSpace(token))
                 return "";
-            string v = token.Trim().Trim('"');
+            string v = StripNativePrefix(token.Trim().Trim('"'));
             if (v.Length < 5)
                 return "";
             if (v.IndexOf(':') != 1 && !v.StartsWith(@"\\", StringComparison.OrdinalIgnoreCase))
