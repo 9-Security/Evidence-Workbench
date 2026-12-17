@@ -110,11 +110,6 @@ namespace IR_Collect
             dlg.ShowDialog(this);
         }
 
-        private static string EscapeJson(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "";
-            return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
-        }
 
         private void ShowSettingsDialog()
         {

@@ -608,11 +608,11 @@ namespace IR_Collect
                                 sb.Append(string.Format(
                                     "  {{\"timestamp\":\"{0}\",\"time_type\":\"{1}\",\"time_confidence\":\"{2}\",\"source\":\"{3}\",\"type\":\"{4}\",\"description\":\"{5}\"}}",
                                     e.Time.ToString("yyyy-MM-dd HH:mm:ss"),
-                                    EscapeJson(FormatTimelineTimeKind(e)),
-                                    EscapeJson(e.TimeConfidence),
-                                    EscapeJson(e.Source),
-                                    EscapeJson(e.Type),
-                                    EscapeJson(e.Description)));
+                                    IR_Collect.Utils.JsonText.EscapeString(FormatTimelineTimeKind(e)),
+                                    IR_Collect.Utils.JsonText.EscapeString(e.TimeConfidence),
+                                    IR_Collect.Utils.JsonText.EscapeString(e.Source),
+                                    IR_Collect.Utils.JsonText.EscapeString(e.Type),
+                                    IR_Collect.Utils.JsonText.EscapeString(e.Description)));
                                 sb.Append(i < displayEvents.Count - 1 ? ",\r\n" : "\r\n");
                             }
                             sb.Append("]");
