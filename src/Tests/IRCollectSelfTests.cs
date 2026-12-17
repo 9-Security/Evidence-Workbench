@@ -234,6 +234,10 @@ namespace IR_Collect.Tests
             failed += RunOne("GuidedHunt_flags_prefetch_dll_sideload", GuidedHunt_flags_prefetch_dll_sideload, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_execution_from_suspicious_path", GuidedHunt_flags_execution_from_suspicious_path, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_event_log_cleared", GuidedHunt_flags_event_log_cleared, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_boundaries", TempCleanup_boundaries, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_junction", TempCleanup_junction, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_analysis", TempCleanup_analysis, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_locked_workspace", TempCleanup_locked_workspace, sb) ? 0 : 1;
             failed += RunOne("EventLog_limit_keeps_newest_and_key_events", EventLog_limit_keeps_newest_and_key_events, sb) ? 0 : 1;
             failed += RunOne("EventLog_limit_note_is_bounded", EventLog_limit_note_is_bounded, sb) ? 0 : 1;
             failed += RunOne("EventLog_id_needs_its_source", EventLog_id_needs_its_source, sb) ? 0 : 1;

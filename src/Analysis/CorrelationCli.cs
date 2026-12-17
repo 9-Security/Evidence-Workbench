@@ -22,6 +22,13 @@ namespace IR_Collect.Analysis
 
         public static int Run(IList<string> folders, string outFile, SharedEntityPivotOptions options, TextWriter console)
         {
+            var loaded = new System.Collections.Generic.List<CaseData>();
+            try { return RunCore(folders, outFile, options, console, loaded); }
+            finally { foreach (CaseData c in loaded) CaseManager.CleanupHeadless(c, false, console); }
+        }
+
+        private static int RunCore(IList<string> folders, string outFile, SharedEntityPivotOptions options, TextWriter console, System.Collections.Generic.List<CaseData> loaded)
+        {
             if (folders == null || folders.Count < 2)
             {
                 console.WriteLine("[!] -correlate needs at least two artifact folders.");
@@ -33,7 +40,7 @@ namespace IR_Collect.Analysis
             {
                 try
                 {
-                    CaseData c = CaseManager.LoadCaseFromPath(folder);
+                    CaseData c = CaseManager.LoadHeadless(folder, loaded);
                     FactStoreBuildResult build = FactStoreBuildCoordinator.BuildConfigured(c);
                     c.FactStore = build.Store;
                     cases.Add(c);

@@ -8,6 +8,13 @@ namespace IR_Collect.Analysis
     {
         public static int Run(string baselinePath, string targetPath, string outFile, TextWriter console)
         {
+            var loaded = new System.Collections.Generic.List<CaseData>();
+            try { return RunCore(baselinePath, targetPath, outFile, console, loaded); }
+            finally { foreach (CaseData c in loaded) CaseManager.CleanupHeadless(c, false, console); }
+        }
+
+        private static int RunCore(string baselinePath, string targetPath, string outFile, TextWriter console, System.Collections.Generic.List<CaseData> loaded)
+        {
             if (string.IsNullOrWhiteSpace(baselinePath) || string.IsNullOrWhiteSpace(targetPath))
             {
                 console.WriteLine("[!] -diff needs a baseline and target evidence folder/archive.");
@@ -18,7 +25,7 @@ namespace IR_Collect.Analysis
             CaseData target;
             try
             {
-                baseline = CaseManager.LoadCaseFromPath(baselinePath);
+                baseline = CaseManager.LoadHeadless(baselinePath, loaded);
                 FactStoreBuildResult build = FactStoreBuildCoordinator.BuildConfigured(baseline);
                 baseline.FactStore = build.Store;
                 console.WriteLine("[+] Baseline " + DisplayName(baseline, baselinePath) + ": " + baseline.FactStore.Count +
@@ -32,7 +39,7 @@ namespace IR_Collect.Analysis
 
             try
             {
-                target = CaseManager.LoadCaseFromPath(targetPath);
+                target = CaseManager.LoadHeadless(targetPath, loaded);
                 FactStoreBuildResult build = FactStoreBuildCoordinator.BuildConfigured(target);
                 target.FactStore = build.Store;
                 console.WriteLine("[+] Target " + DisplayName(target, targetPath) + ": " + target.FactStore.Count +

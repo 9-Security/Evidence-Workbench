@@ -340,6 +340,9 @@ alias。`-analyze -` 由 stdin 讀取證據路徑。`-graph` 的 `maxDepth` 只�
 
 省略 `out.json` 時，`-analyze` 會把 `ir_analysis.json` 寫入該案卷的獨立 analysis workspace；`-diff`、`-correlate`、`-graph` 則在目前目錄寫出 `ir_diff.json`、`ir_correlation.json`、`ir_graph.json`。
 
+Headless modes delete their temporary extraction and analysis workspace when they finish, including failures, except when `-analyze` omits `out.json` (the workspace and default `ir_analysis.json` report are kept and the path is printed), or `EVIDW_KEEP_WORKSPACE=1` (temporary folders are kept and their paths printed).
+
+
 Exit code：
 
 | 命令 | Code | 意義 |
