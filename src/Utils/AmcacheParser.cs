@@ -54,7 +54,7 @@ namespace IR_Collect.Utils
         public static AmcacheParseResult ParseHive(string hivePath)
         {
             var result = new AmcacheParseResult();
-            if (string.IsNullOrWhiteSpace(hivePath) || !File.Exists(hivePath))
+            if (string.IsNullOrWhiteSpace(hivePath))
             {
                 result.FallbackUsed = true;
                 result.ParserNotes.Add("Amcache hive not found; wrote header-only CSV.");
@@ -62,11 +62,14 @@ namespace IR_Collect.Utils
             }
 
             string mountKey = "HKU\\IRCOL_AMCACHE_" + Guid.NewGuid().ToString("N");
+            OfflineHiveCopy copy = null;
             bool mounted = false;
             try
             {
+                copy = OfflineHiveCopy.Create(hivePath, result.ParserNotes);
+                if (copy == null) { result.FallbackUsed = true; return result; }
                 string loadErr;
-                if (!RunRegCommand("load \"" + mountKey + "\" \"" + hivePath + "\"", out loadErr))
+                if (!RunRegCommand("load \"" + mountKey + "\" \"" + copy.HivePath + "\"", out loadErr))
                 {
                     result.FallbackUsed = true;
                     result.ParserNotes.Add("reg load failed for Amcache hive: " + Shorten(loadErr, 220));
@@ -101,12 +104,16 @@ namespace IR_Collect.Utils
             }
             finally
             {
-                if (mounted)
+                try
                 {
-                    string unloadErr;
-                    if (!RunRegCommand("unload \"" + mountKey + "\"", out unloadErr))
-                        Logger.Warning("AmcacheParser.reg unload: " + unloadErr);
+                    if (mounted)
+                    {
+                        string unloadErr;
+                        mounted = !RunRegCommand("unload \"" + mountKey + "\"", out unloadErr);
+                        if (mounted) copy.RecordUnloadFailure(mountKey, unloadErr, result.ParserNotes);
+                    }
                 }
+                finally { if (copy != null) copy.Cleanup(mounted, result.ParserNotes); }
             }
 
             return result;

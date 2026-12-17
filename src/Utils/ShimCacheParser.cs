@@ -68,7 +68,7 @@ namespace IR_Collect.Utils
         public static ShimCacheParseResult ParseFromHiveFile(string systemHivePath)
         {
             var result = new ShimCacheParseResult();
-            if (string.IsNullOrWhiteSpace(systemHivePath) || !File.Exists(systemHivePath))
+            if (string.IsNullOrWhiteSpace(systemHivePath))
             {
                 result.FallbackUsed = true;
                 result.ParserNotes.Add("SYSTEM hive not found.");
@@ -77,11 +77,14 @@ namespace IR_Collect.Utils
 
             string mount = "IRCOL_SHIM_" + Guid.NewGuid().ToString("N");
             string mountFull = "HKU\\" + mount;
+            OfflineHiveCopy copy = null;
             bool loaded = false;
             try
             {
+                copy = OfflineHiveCopy.Create(systemHivePath, result.ParserNotes);
+                if (copy == null) { result.FallbackUsed = true; return result; }
                 string loadErr;
-                if (!RunReg("load \"" + mountFull + "\" \"" + systemHivePath + "\"", out loadErr))
+                if (!RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr))
                 {
                     result.FallbackUsed = true;
                     result.ParserNotes.Add("reg load failed for SYSTEM hive (admin?): " + Shorten(loadErr, 200));
@@ -120,11 +123,16 @@ namespace IR_Collect.Utils
             }
             finally
             {
-                if (loaded)
+                try
                 {
-                    string unloadErr;
-                    RunReg("unload \"" + mountFull + "\"", out unloadErr);
+                    if (loaded)
+                    {
+                        string unloadErr;
+                        loaded = !RunReg("unload \"" + mountFull + "\"", out unloadErr);
+                        if (loaded) copy.RecordUnloadFailure(mountFull, unloadErr, result.ParserNotes);
+                    }
                 }
+                finally { if (copy != null) copy.Cleanup(loaded, result.ParserNotes); }
             }
 
             if (result.Entries.Count == 0 && !result.FallbackUsed)

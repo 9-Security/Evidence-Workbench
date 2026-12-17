@@ -26,6 +26,7 @@ namespace IR_Collect.Tests
         {
             var sb = new StringBuilder();
             int failed = 0;
+            failed += RunOne("OfflineHiveCopy", TestOfflineHiveCopy, sb) ? 0 : 1;
             failed += RunOne("WindowsGaps_prefetch_priority", WindowsGaps_prefetch_priority, sb) ? 0 : 1;
             failed += RunOne("WindowsGaps_autorun_commands", WindowsGaps_autorun_commands, sb) ? 0 : 1;
             failed += RunOne("WindowsGaps_security_product_names", WindowsGaps_security_product_names, sb) ? 0 : 1;
@@ -424,6 +425,56 @@ namespace IR_Collect.Tests
 
             Console.Write(sb.ToString());
             return failed > 0 ? 1 : 0;
+        }
+
+        private static bool TestOfflineHiveCopy()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "hive_copy_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var notes = new List<string>();
+            IR_Collect.Utils.OfflineHiveCopy copy = null;
+            try
+            {
+                string source = Path.Combine(dir, "SYSTEM");
+                string[] suffixes = { "", ".log", ".log1", ".LOG2", ".regtrans-ms", ".blf", ".idx" };
+                foreach (string suffix in suffixes) File.WriteAllBytes(source + suffix, new byte[] { 1, 2, 3 });
+                DateTime stamp = File.GetLastWriteTimeUtc(source);
+                DateTime created = File.GetCreationTimeUtc(source);
+                copy = IR_Collect.Utils.OfflineHiveCopy.Create(source, notes);
+                if (copy == null || Directory.GetFiles(copy.DirectoryPath).Length != 4 || notes.Count != 1) return false;
+                foreach (string suffix in new[] { "", ".LOG", ".LOG1", ".LOG2" })
+                    if (!File.ReadAllBytes(copy.HivePath + suffix).SequenceEqual(new byte[] { 1, 2, 3 })) return false;
+                foreach (string suffix in suffixes)
+                    if (!File.ReadAllBytes(source + suffix).SequenceEqual(new byte[] { 1, 2, 3 })) return false;
+                if (File.GetLastWriteTimeUtc(source) != stamp || File.GetCreationTimeUtc(source) != created) return false;
+                string temp = copy.DirectoryPath;
+                copy.Cleanup(false, notes);
+                copy = null;
+                if (Directory.Exists(temp)) return false;
+                if (IR_Collect.Utils.OfflineHiveCopy.Create(source + ".", notes) != null || !notes.Contains("Hive not read: unsafe name")) return false;
+                if (IR_Collect.Utils.OfflineHiveCopy.Create(source + " ", notes) != null) return false;
+                if (IR_Collect.Collectors.SystemCollector.ClassifyModulePath(@"C:\linked\SYSTEM", r => DriveType.Fixed, r => @"\Device\Mup\server\share") != IR_Collect.Collectors.SystemCollector.ModulePathClass.Remote) return false;
+                if (IR_Collect.Collectors.SystemCollector.ModuleOpenStatus(0xC000050B) != "Redirected-NotRead") return false;
+                string diagnostic = IR_Collect.Utils.OfflineHiveCopy.UnloadFailureNote("test-mount", "test-folder", "test-error");
+                if (!diagnostic.Contains("test-mount") || !diagnostic.Contains("test-folder") || !diagnostic.Contains("test-error")) return false;
+                foreach (string suffix in suffixes) if (suffix != "") File.Delete(source + suffix);
+                copy = IR_Collect.Utils.OfflineHiveCopy.Create(source, notes);
+                if (copy == null) return false;
+                copy.Cleanup(false, notes); copy = null;
+                File.WriteAllBytes(source + ".LOG1", new byte[] { 4, 5, 6 });
+                // An over-budget log is skipped with a note; the hive is still copied, without a partial log.
+                copy = IR_Collect.Utils.OfflineHiveCopy.Create(source, notes, 5);
+                if (copy == null || File.Exists(copy.HivePath + ".LOG1") || !notes.Contains("Hive log skipped: over copy size limit SYSTEM.LOG1")) return false;
+                copy.Cleanup(false, notes); copy = null;
+                // An over-budget hive is refused; a missing hive is reported as Missing, not Unreadable.
+                if (IR_Collect.Utils.OfflineHiveCopy.Create(source, notes, 2) != null || !notes.Any(n => n.Contains("total copy size limit"))) return false;
+                return IR_Collect.Utils.OfflineHiveCopy.Create(Path.Combine(dir, "Amcache.hve"), notes) == null && notes.Contains("Hive not read: Missing Amcache.hve");
+            }
+            finally
+            {
+                if (copy != null) copy.Cleanup(false, notes);
+                try { Directory.Delete(dir, true); } catch { }
+            }
         }
 
         private static bool RunOne(string name, Func<bool> test, StringBuilder sb)
@@ -1376,7 +1427,7 @@ namespace IR_Collect.Tests
             }
             finally
             {
-                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                try { if (Directory.Exists(dir)) try { Directory.Delete(dir, true); } catch { } } catch { }
             }
         }
 
@@ -1450,7 +1501,7 @@ namespace IR_Collect.Tests
             }
             finally
             {
-                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                try { if (Directory.Exists(dir)) try { Directory.Delete(dir, true); } catch { } } catch { }
             }
         }
 
@@ -1479,7 +1530,7 @@ namespace IR_Collect.Tests
             }
             finally
             {
-                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                try { if (Directory.Exists(dir)) try { Directory.Delete(dir, true); } catch { } } catch { }
             }
         }
 
@@ -1519,7 +1570,7 @@ namespace IR_Collect.Tests
             }
             finally
             {
-                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                try { if (Directory.Exists(dir)) try { Directory.Delete(dir, true); } catch { } } catch { }
             }
         }
 
@@ -1593,7 +1644,7 @@ namespace IR_Collect.Tests
             }
             finally
             {
-                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                try { if (Directory.Exists(dir)) try { Directory.Delete(dir, true); } catch { } } catch { }
             }
         }
 
@@ -1639,7 +1690,7 @@ namespace IR_Collect.Tests
             }
             finally
             {
-                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                try { if (Directory.Exists(dir)) try { Directory.Delete(dir, true); } catch { } } catch { }
             }
         }
 
@@ -1686,7 +1737,7 @@ namespace IR_Collect.Tests
             }
             finally
             {
-                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                try { if (Directory.Exists(dir)) try { Directory.Delete(dir, true); } catch { } } catch { }
             }
         }
 
