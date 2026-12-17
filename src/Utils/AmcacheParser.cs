@@ -40,6 +40,9 @@ namespace IR_Collect.Utils
         public List<AmcacheFileRecord> Files { get; private set; }
         public List<string> ParserNotes { get; private set; }
         public bool FallbackUsed { get; set; }
+        public bool Incomplete { get; set; }
+        public bool LogsSkipped { get; set; }
+        public bool Failed { get { return FallbackUsed || Incomplete || LogsSkipped; } }
 
         public AmcacheParseResult()
         {
@@ -68,6 +71,7 @@ namespace IR_Collect.Utils
             {
                 copy = OfflineHiveCopy.Create(hivePath, result.ParserNotes);
                 if (copy == null) { result.FallbackUsed = true; return result; }
+                result.LogsSkipped = copy.LogsSkipped;
                 string loadErr;
                 if (!RunRegCommand("load \"" + mountKey + "\" \"" + copy.HivePath + "\"", out loadErr))
                 {
@@ -100,6 +104,7 @@ namespace IR_Collect.Utils
             catch (Exception ex)
             {
                 result.FallbackUsed = true;
+                result.Incomplete = true;
                 result.ParserNotes.Add("Amcache parser exception: " + Shorten(ex.Message, 220));
             }
             finally

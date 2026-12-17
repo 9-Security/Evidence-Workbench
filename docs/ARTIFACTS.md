@@ -141,3 +141,9 @@ Integrity coverage is incomplete for Unreadable files and Missing or Redirected-
 Files on non-standard local volumes (VeraCrypt, ImDisk, RAM disks) are not read (`Redirected-NotRead`). Skipped unsafe or unreadable folders are counted in collection coverage.
 
 Archive intake moves a file aside only when Windows cannot hold its staging path. A hive whose transaction logs have longer names can, in rare cases at that limit, be placed apart from them; the hive is then read without its logs.
+
+Amcache transaction sidecars `Amcache.hve.LOG1` and `Amcache.hve.LOG2` are retained beside the hive when present and included in imported case artifact lists. No `.blf` or `.regtrans-ms` files are collected by this acquisition path.
+
+Amcache raw NTFS copying supports fragmented unnamed DATA through resident or non-resident `$ATTRIBUTE_LIST`, including incremental MFT extent resolution. Lists are capped at 256 KiB / 4,096 entries, extension records at 512, and merged runs at 65,536. Invalid references, duplicate entries, VCN gaps/overlaps, split or uninitialized lists, compressed/encrypted data, and MFT extension records unreachable through already resolved runs are refused. It reflects on-disk state; the hive and transaction logs are copied at slightly different moments, not as an atomic snapshot.
+
+Amcache structured export keeps the rows it parsed and prints every parser note, but reports the step as failed when the hive could not be loaded, the parse stopped on an exception, or a transaction log was skipped.

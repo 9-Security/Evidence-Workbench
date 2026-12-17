@@ -285,11 +285,12 @@ namespace IR_Collect.Collectors
         }
         private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status)
         { return OpenModuleFile(path, out status, false); }
-        internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status, bool refuseLinks)
+        internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status, bool refuseLinks, bool throwOnSharingViolation = false)
         {
             path = CanonicalizeBinaryPath(path);
             uint result;
             var handle = OpenModuleHandle(path, false, out status, out result);
+            if (throwOnSharingViolation && result == 0xC0000043) throw new System.IO.IOException("Sharing violation", unchecked((int)0x80070020));
             if (handle != null || !ModuleNeedsWalk(result)) return handle;
             if (refuseLinks) { status = "Redirected-NotRead"; return null; }
             string resolved = ResolveModulePath(path);
@@ -317,7 +318,12 @@ namespace IR_Collect.Collectors
             if (path.Length >= 7 && (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)) && char.IsLetter(path[4]) && path[5] == ':' && path[6] == '\\' && !HasWin32Rewrite(path.Substring(7))) return path.Substring(4);
             return path;
         }
-        private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleHandle(string path, bool component, out string status, out uint result)
+        internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleMetadata(string path, out string status)
+        {
+            uint result;
+            return OpenModuleHandle(CanonicalizeBinaryPath(path), false, out status, out result, true);
+        }
+        private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleHandle(string path, bool component, out string status, out uint result, bool metadataOnly = false)
         {
             result = 0xC0000001;
             status = "Unreadable";
@@ -333,7 +339,7 @@ namespace IR_Collect.Collectors
                 var a = new IR_Collect.MFT.NativeMethods.ModuleAttributes { Length = System.Runtime.InteropServices.Marshal.SizeOf(typeof(IR_Collect.MFT.NativeMethods.ModuleAttributes)), Name = name, Flags = 0x1040 };
                 IR_Collect.MFT.NativeMethods.ModuleIo io;
                 Microsoft.Win32.SafeHandles.SafeFileHandle h;
-                result = IR_Collect.MFT.NativeMethods.NtCreateFile(out h, component ? 0x100080u : 0x80100000u, ref a, out io, IntPtr.Zero, 0, component ? 7u : 1u, 1, component ? 0x204020u : 0x60u, IntPtr.Zero, 0);
+                result = IR_Collect.MFT.NativeMethods.NtCreateFile(out h, (component || metadataOnly) ? 0x100080u : 0x80100000u, ref a, out io, IntPtr.Zero, 0, (component || metadataOnly) ? 7u : 1u, 1, component ? 0x204020u : 0x60u, IntPtr.Zero, 0);
                 if (result != 0) { if (h != null) h.Dispose(); status = ModuleOpenStatus(result); return null; }
                 try { if (h.IsInvalid || !ValidModuleFinalPath(ModuleFinalPath(h) + (component ? @"\" : "")) || (!component && ModuleNameSurrogate(ModuleTag(h).Tag))) { status = "Redirected-NotRead"; h.Dispose(); return null; } }
                 catch { h.Dispose(); throw; }

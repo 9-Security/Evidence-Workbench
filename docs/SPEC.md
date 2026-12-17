@@ -509,3 +509,13 @@ Memory acquisition keeps metadata path classification and containment checks. Fi
 Integrity coverage is incomplete for Unreadable files and Missing or Redirected-NotRead critical System32 files. Missing Startup folders remain silent. Browser profile and activity directory walks skip reparse directories; file symlinks remain a known limitation. Reparse subdirectories found while walking a validated folder are skipped without a coverage note, because Windows profiles contain many compatibility junctions by design (for example `Application Data`); only folders rejected by validation are counted.
 
 Known limitation: drive classification is cached per letter for the collection run, while opens still use that drive letter. An administrator remapping a letter mid-run can invalidate the cached classification. Integrity coverage is incomplete when a critical file or Startup item cannot be hashed, including files above the 256 MiB limit.
+
+### Locked Amcache acquisition
+
+Amcache.hve and available Amcache.hve.LOG1 / LOG2 files are copied together. Elevated collection falls back to raw NTFS reads only on sharing or lock violations, recording the copy method. This is a live read, not an atomic snapshot. The reader limits each file to 1 GiB and each run list to 65,536 entries, rejects compressed/encrypted data, and refuses network, subst, non-fixed/non-NTFS and reparse paths. Acquisition failures remain collection failures; a missing collected hive skips structured CSV export.
+
+Amcache raw NTFS copying supports fragmented unnamed DATA through resident or non-resident `$ATTRIBUTE_LIST`, including incremental MFT extent resolution. Lists are capped at 256 KiB / 4,096 entries, extension records at 512, and merged runs at 65,536. Invalid references, duplicate entries, VCN gaps/overlaps, split or uninitialized lists, compressed/encrypted data, and MFT extension records unreachable through already resolved runs are refused. It reflects on-disk state; the hive and transaction logs are copied at slightly different moments, not as an atomic snapshot.
+
+Amcache acquisition attempts the hive and both transaction logs independently and reports all copy failures together. Missing optional logs remain notes. Failed normal or raw copies remove partial destinations; cleanup errors are logged without replacing the copy error.
+
+Amcache structured export retains all parsed rows and parser-note CSV rows, prints every parser note as a console warning, and fails when the hive could not be copied or loaded (`reg load` refuses a dirty hive whose logs are missing), on a parser exception, or when a transaction log was skipped, even with partial rows. A genuinely empty hive or no recognized Amcache branch also fails.

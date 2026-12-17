@@ -194,6 +194,8 @@ namespace IR_Collect.Tests
             failed += RunOne("AnalyzeFolder_uac_native_journal_parses_events_and_auth", AnalyzeFolder_uac_native_journal_parses_events_and_auth, sb) ? 0 : 1;
             failed += RunOne("UacJournalReader_synthetic_edge_cases", UacJournalReader_synthetic_edge_cases, sb) ? 0 : 1;
             failed += JournalSelfTests.RunAll(sb);
+            failed += RunOne("Amcache_copy_failures", AmcacheCopyFailures, sb) ? 0 : 1;
+            failed += RunOne("RawNtfs_synthetic", RawNtfsSelfTests.Run, sb) ? 0 : 1;
             failed += RunOne("LoadedModules_path_and_normalizer", LoadedModulesSelfTests.Run, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc", AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources", AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources, sb) ? 0 : 1;
@@ -462,6 +464,15 @@ namespace IR_Collect.Tests
                 if (copy == null) return false;
                 copy.Cleanup(false, notes); copy = null;
                 File.WriteAllBytes(source + ".LOG1", new byte[] { 4, 5, 6 });
+                // A sharing-denied sidecar must not suppress the readable hive.
+                notes.Clear();
+                using (var lockedLog = new FileStream(source + ".LOG1", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    copy = IR_Collect.Utils.OfflineHiveCopy.Create(source, notes);
+                    if (copy == null || !File.ReadAllBytes(copy.HivePath).SequenceEqual(new byte[] { 1, 2, 3 }) ||
+                        File.Exists(copy.HivePath + ".LOG1") || !notes.Contains("Hive log skipped: Unreadable SYSTEM.LOG1")) return false;
+                    copy.Cleanup(false, notes); copy = null;
+                }
                 // An over-budget log is skipped with a note; the hive is still copied, without a partial log.
                 copy = IR_Collect.Utils.OfflineHiveCopy.Create(source, notes, 5);
                 if (copy == null || File.Exists(copy.HivePath + ".LOG1") || !notes.Contains("Hive log skipped: over copy size limit SYSTEM.LOG1")) return false;
@@ -1353,6 +1364,38 @@ namespace IR_Collect.Tests
             {
                 return false;
             }
+        }
+
+        private static bool AmcacheCopyFailures()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "amcache-copy-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var original = new IOException("synthetic copy failure");
+                try
+                {
+                    IR_Collect.Collectors.ExecutionArtifactCollector.CopyAmcacheWithCleanup(path, delegate
+                    {
+                        File.WriteAllText(path, "partial");
+                        throw original;
+                    });
+                    return false;
+                }
+                catch (IOException ex) { if (!object.ReferenceEquals(ex, original) || File.Exists(path)) return false; }
+                int attempts = 0;
+                try
+                {
+                    IR_Collect.Collectors.ExecutionArtifactCollector.CopyAmcacheSet("Amcache.hve", path, delegate(string src, string dst, bool optional)
+                    {
+                        attempts++;
+                        if (optional != (src.EndsWith("LOG1") || src.EndsWith("LOG2"))) throw new Exception("optional mismatch");
+                        if (!src.EndsWith("LOG2")) throw new IOException(src + " failed");
+                    });
+                    return false;
+                }
+                catch (IOException ex) { return attempts == 3 && ex.Message.Contains("Amcache.hve failed") && ex.Message.Contains("LOG1 failed") && !ex.Message.Contains("optional mismatch"); }
+            }
+            finally { if (File.Exists(path)) File.Delete(path); }
         }
 
         // Guided Hunt: execution evidence (Amcache/ShimCache/BAM/Process) for an executable in a

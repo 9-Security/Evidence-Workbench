@@ -196,6 +196,19 @@ namespace IR_Collect.MFT
             }
         }
 
+        internal long GetLength()
+        {
+            const uint IoctlDiskGetLengthInfo = 0x0007405C;
+            byte[] length = new byte[8];
+            uint returned;
+            if (!NativeMethods.ModuleDeviceIoControl(_handle, IoctlDiskGetLengthInfo,
+                IntPtr.Zero, 0, length, (uint)length.Length, out returned, IntPtr.Zero) || returned < 8)
+                throw new System.IO.IOException("Cannot query raw volume length.");
+            long value = BitConverter.ToInt64(length, 0);
+            if (value <= 0) throw new System.IO.IOException("Invalid raw volume length.");
+            return value;
+        }
+
         public void Seek(long offset)
         {
             long newPtr;

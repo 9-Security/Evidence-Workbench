@@ -295,7 +295,7 @@ namespace IR_Collect.Analysis
 
                   string ext = Path.GetExtension(f).ToLowerInvariant();
                   bool isUacEvidence = newCase.UacEvidence != null && newCase.UacEvidence.IsUac;
-                  if (isUacEvidence || ext == ".csv" || ext == ".txt" || ext == ".evtx" || ext == ".xml" || ext == ".sqlite" || ext == ".hve" || ext == ".log" || ext == ".jrs" || name.Contains("History") ||
+                  if (string.Equals(name, "Amcache.hve.LOG1", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "Amcache.hve.LOG2", StringComparison.OrdinalIgnoreCase) || isUacEvidence || ext == ".csv" || ext == ".txt" || ext == ".evtx" || ext == ".xml" || ext == ".sqlite" || ext == ".hve" || ext == ".log" || ext == ".jrs" || name.Contains("History") ||
                       ext == ".automaticdestinations-ms" || ext == ".customdestinations-ms" ||
                        ext == ".hiv" || ext == ".dat" || ext == ".reg" || name.StartsWith("NTUSER") || name.StartsWith("UsrClass") ||
                        ext == ".raw" || ext == ".dmp" ||
@@ -582,7 +582,7 @@ namespace IR_Collect.Analysis
 
                 string ext = Path.GetExtension(f).ToLowerInvariant();
                 bool isUacEvidence = newCase.UacEvidence != null && newCase.UacEvidence.IsUac;
-                if (isUacEvidence || ext == ".csv" || ext == ".txt" || ext == ".evtx" || ext == ".xml" || ext == ".sqlite" || ext == ".hve" || ext == ".log" || ext == ".jrs" || name.Contains("History") ||
+                if (string.Equals(name, "Amcache.hve.LOG1", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "Amcache.hve.LOG2", StringComparison.OrdinalIgnoreCase) || isUacEvidence || ext == ".csv" || ext == ".txt" || ext == ".evtx" || ext == ".xml" || ext == ".sqlite" || ext == ".hve" || ext == ".log" || ext == ".jrs" || name.Contains("History") ||
                     ext == ".automaticdestinations-ms" || ext == ".customdestinations-ms" ||
                     ext == ".hiv" || ext == ".dat" || ext == ".reg" || name.StartsWith("NTUSER") || name.StartsWith("UsrClass") ||
                     ext == ".raw" || ext == ".dmp" ||
