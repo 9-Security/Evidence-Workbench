@@ -164,6 +164,8 @@ src\Utils\ConfigSecretProtection.cs
 src\Utils\RegistrySidHelper.cs
 src\Utils\X500NameReader.cs
 src\Utils\CsvUtils.cs
+src\Utils\JsonText.cs
+src\Tests\JsonTextSelfTests.cs
 src\Utils\AmcacheParser.cs
 src\Utils\ShimCacheParser.cs
 src\Utils\PrefetchParser.cs

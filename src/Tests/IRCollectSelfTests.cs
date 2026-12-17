@@ -234,6 +234,8 @@ namespace IR_Collect.Tests
             failed += RunOne("GuidedHunt_flags_prefetch_dll_sideload", GuidedHunt_flags_prefetch_dll_sideload, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_execution_from_suspicious_path", GuidedHunt_flags_execution_from_suspicious_path, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_event_log_cleared", GuidedHunt_flags_event_log_cleared, sb) ? 0 : 1;
+            failed += RunOne("JsonText_roundtrip", JsonText_roundtrip, sb) ? 0 : 1;
+            failed += RunOne("JsonText_contract", JsonText_contract, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_boundaries", TempCleanup_boundaries, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_junction", TempCleanup_junction, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_analysis", TempCleanup_analysis, sb) ? 0 : 1;

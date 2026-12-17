@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- The Timeline JSON export wrote tabs and other control characters raw, so files of real timelines were not valid JSON; these characters, Unicode line/paragraph separators and unpaired surrogates (which UTF-8 would turn into U+FFFD) are now escaped.
+
 - The command-line modes (`-analyze`, `-correlate`, `-diff`, `-graph`) left a copy of every extracted evidence archive and its analysis workspace in %TEMP%, so extracted evidence piled up there (gigabytes over many runs). They now delete these folders when they finish, also after a failure. `-analyze` without an output path keeps its workspace, which holds the report, and prints the path; set `EVIDW_KEEP_WORKSPACE=1` to keep the folders for debugging. Folders left by earlier versions are not removed.
 - ShimCache from Windows 7, Vista and Server 2008/2008 R2 was not read: these versions store paths as `\??\C:\...`, which the parser dropped, so analysis showed one placeholder row instead of the cache. Their layout is now parsed entry by entry, with the file time and the executed flag of each entry; Windows XP is still read only by the byte scan.
 - Velociraptor ZIPs lost event logs: extraction and analysis used long temporary folder names, so about half of the files were moved aside and logs with long names (TerminalServices, Windows Firewall and others) gave no events. Temporary folders now have short names, a file is moved aside only when Windows cannot hold its path, and a percent sign in a file name survives the round trip. A dirty SRUM database now says why it was not read.

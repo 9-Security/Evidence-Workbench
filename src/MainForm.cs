@@ -4351,13 +4351,6 @@ namespace IR_Collect
             catch (Exception ex) { Logger.Warning("TryLoadUsnJournalData: " + (ex.Message ?? "")); return false; }
         }
 
-        private static string EscapeCsvForExport(string s)
-        {
-            if (s == null) return "";
-            if (s.IndexOf('"') >= 0 || s.IndexOf(',') >= 0 || s.IndexOf('\n') >= 0)
-                return "\"" + s.Replace("\"", "\"\"") + "\"";
-            return s;
-        }
 
         private TabPage CreateFileCheckTab(IR_Collect.Analysis.CaseData c, string title, string fileName)
         {
