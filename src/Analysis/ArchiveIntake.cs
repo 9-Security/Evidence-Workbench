@@ -558,7 +558,7 @@ namespace IR_Collect.Analysis
         private static string PlaceDirectory(string destination, string relative, string original,
             ArchiveExtractionResult result, ref bool renamed)
         {
-            string path = ResolveDestination(destination, relative, ref renamed);
+            string path = ResolveDestination(destination, relative, ref renamed, original, true);
             try
             {
                 Directory.CreateDirectory(path);
@@ -581,7 +581,7 @@ namespace IR_Collect.Analysis
         private static string PlaceFile(string destination, string relative, string original,
             ArchiveExtractionResult result, ref bool renamed)
         {
-            string wanted = ResolveDestination(destination, relative, ref renamed);
+            string wanted = ResolveDestination(destination, relative, ref renamed, original);
             string path = MakeUniqueDestination(wanted, destination, original, result, ref renamed);
             bool conflict = !string.Equals(path, wanted, StringComparison.Ordinal);
             try
@@ -669,7 +669,9 @@ namespace IR_Collect.Analysis
 
             relative = string.Join(Path.DirectorySeparatorChar.ToString(), safeParts.ToArray());
             string candidate = Path.Combine(destination, relative);
-            if (candidate.Length > 240)
+            // Framework path limits apply to the full staging path, not the archive name.
+            if (candidate.Length > (isDirectory ? 247 : MaxWindowsPath) ||
+                (!isDirectory && Path.GetDirectoryName(candidate).Length > 247))
             {
                 relative = RelocatedPath(destination, original, safeParts[safeParts.Count - 1], isDirectory);
                 renamed = true;
@@ -715,10 +717,17 @@ namespace IR_Collect.Analysis
             return safe;
         }
 
-        private static string ResolveDestination(string destination, string relative, ref bool renamed)
+        private static string ResolveDestination(string destination, string relative, ref bool renamed, string original = null, bool isDirectory = false)
         {
             string root = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar, '/', '\\') + Path.DirectorySeparatorChar;
-            string full = Path.GetFullPath(Path.Combine(destination, relative));
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(destination, relative)); }
+            catch (PathTooLongException)
+            {
+                renamed = true;
+                full = Path.GetFullPath(Path.Combine(destination,
+                    RelocatedPath(destination, original ?? relative.Replace(Path.DirectorySeparatorChar, '/').Replace("%0025", "%"), Path.GetFileName(relative), isDirectory)));
+            }
             if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Archive entry escaped the extraction root.");
             return full;
@@ -741,7 +750,16 @@ namespace IR_Collect.Analysis
             do
             {
                 string tail = suffix + (counter == 0 ? "" : "-" + counter.ToString(CultureInfo.InvariantCulture)) + ext;
-                int room = Math.Max(1, MaxWindowsPath - dir.Length - 1 - tail.Length);
+                int room = MaxWindowsPath - dir.Length - 1 - tail.Length;
+                if (room < 1)
+                {
+                    // Already moved aside once: a second move would not get shorter and would never end.
+                    if (string.Equals(Path.GetFileName(Path.GetDirectoryName(dir)), LongPathFolder, StringComparison.Ordinal))
+                        throw new PathTooLongException("Archive entry name does not fit even after it was moved aside.");
+                    renamed = true;
+                    string moved = Path.Combine(root, RelocatedPath(root, original, Path.GetFileName(destinationPath), false));
+                    return MakeUniqueDestination(moved, root, original, result, ref renamed);
+                }
                 candidate = Path.Combine(dir, (name.Length > room ? name.Substring(0, room) : name) + tail);
                 counter++;
             } while (File.Exists(candidate) || Directory.Exists(candidate));

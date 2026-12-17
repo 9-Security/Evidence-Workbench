@@ -7,6 +7,7 @@
 
 ## [Unreleased]
 
+- Velociraptor ZIPs lost event logs: extraction and analysis used long temporary folder names, so about half of the files were moved aside and logs with long names (TerminalServices, Windows Firewall and others) gave no events. Temporary folders now have short names, a file is moved aside only when Windows cannot hold its path, and a percent sign in a file name survives the round trip. A dirty SRUM database now says why it was not read.
 - Elevated analysis no longer writes to evidence hives: Amcache and ShimCache are read from a temporary copy of the hive and its transaction logs, so the analysis of a CyLR or Velociraptor collection no longer stops with "Evidence source changed" and an analyzed folder is left unchanged. Hives behind links or on network paths are not read, a hive that another program holds open for writing is reported as unreadable, and an unreadable transaction log is skipped with a note.
 - Collection no longer reaches network locations chosen by evidence: process images, file integrity, Startup, profile, browser, Jump List and memory-analysis paths on UNC, WebDAV, network or subst drives, or behind links to a share, are not opened and are listed as `Remote-NotRead` or `Redirected-NotRead`. Process images and integrity files are read through one non-reparsing local handle, and skipped items are noted in collection coverage. File symlinks inside a local folder remain a known limit.
 - Evidence signature checks now use cached certificates only and do not fetch certificate URLs.

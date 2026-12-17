@@ -64,7 +64,8 @@ namespace IR_Collect.Utils
 
         private static void Check(int err, string where)
         {
-            if (err < 0) throw new InvalidOperationException("ESE " + where + " failed: JET_err " + err);
+            if (err < 0) throw new InvalidOperationException("ESE " + where + " failed: JET_err " + err +
+                (err == -550 ? " (database is dirty; consistent transaction-log recovery on a private copy is required; evidence was not repaired)" : ""));
         }
 
         private void Open()
