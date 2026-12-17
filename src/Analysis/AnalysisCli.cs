@@ -21,6 +21,13 @@ namespace IR_Collect.Analysis
         /// <param name="outFile">Optional output JSON path.</param>
         public static int Run(string folderArg, string outFile, TextWriter console)
         {
+            var loaded = new System.Collections.Generic.List<CaseData>();
+            try { return RunCore(folderArg, outFile, console, loaded); }
+            finally { foreach (CaseData c in loaded) CaseManager.CleanupHeadless(c, string.IsNullOrEmpty(outFile), console); }
+        }
+
+        private static int RunCore(string folderArg, string outFile, TextWriter console, System.Collections.Generic.List<CaseData> loaded)
+        {
             string folder = folderArg;
             if (folder == "-")
             {
@@ -34,7 +41,7 @@ namespace IR_Collect.Analysis
             }
 
             CaseData c;
-            try { c = CaseManager.LoadCaseFromPath(folder); }
+            try { c = CaseManager.LoadHeadless(folder, loaded); }
             catch (Exception ex)
             {
                 console.WriteLine("[!] Could not load evidence: " + ex.Message);

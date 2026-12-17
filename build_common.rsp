@@ -223,3 +223,5 @@ src\Utils\OfflineHiveCopy.cs
 src\MFT\RawNtfsFileReader.cs
 
 src\Tests\RawNtfsSelfTests.cs
+
+src\Tests\TempCleanupSelfTests.cs

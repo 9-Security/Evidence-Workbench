@@ -34,6 +34,9 @@ when collection coverage differs.
 
 Folder and archive intake keep the evidence root read-only. Canonical CSVs, rebuilt Event Log CSVs,
 ShellBags output, Fact Store caches, and the default `-analyze` report (`ir_analysis.json`) are
+
+Headless modes delete their temporary extraction and analysis workspace when they finish, including failures, except when `-analyze` omits `out.json` (the workspace and default `ir_analysis.json` report are kept and the path is printed), or `EVIDW_KEEP_WORKSPACE=1` (temporary folders are kept and their paths printed).
+
 written to a separate analysis workspace (`-diff` / `-correlate` / `-graph` default to `ir_*.json`
 in the current directory); `analysis_workspace_v1.json` binds each generated file to its SHA-256 and the source
 evidence digest. Pre-existing 9SEC canonical names inside UAC evidence remain indexed as raw input

@@ -95,6 +95,13 @@ namespace IR_Collect.Analysis
 
         public static int Run(string seedType, string seedValue, int maxDepth, string outFile, IList<string> folders, TextWriter console)
         {
+            var loaded = new System.Collections.Generic.List<CaseData>();
+            try { return RunCore(seedType, seedValue, maxDepth, outFile, folders, console, loaded); }
+            finally { foreach (CaseData c in loaded) CaseManager.CleanupHeadless(c, false, console); }
+        }
+
+        private static int RunCore(string seedType, string seedValue, int maxDepth, string outFile, IList<string> folders, TextWriter console, System.Collections.Generic.List<CaseData> loaded)
+        {
             if (string.IsNullOrWhiteSpace(seedType) || string.IsNullOrWhiteSpace(seedValue))
             {
                 console.WriteLine("[!] -graph needs <seedType> <seedValue>.");
@@ -112,7 +119,7 @@ namespace IR_Collect.Analysis
             {
                 try
                 {
-                    CaseData c = CaseManager.LoadCaseFromPath(folder);
+                    CaseData c = CaseManager.LoadHeadless(folder, loaded);
                     FactStoreBuildResult build = FactStoreBuildCoordinator.BuildConfigured(c);
                     c.FactStore = build.Store;
                     cases.Add(c);

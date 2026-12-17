@@ -312,6 +312,9 @@ integer `maxDepth`; any other value is a usage error (exit code `2`).
 
 If `out.json` is omitted, `-analyze` writes `ir_analysis.json` into the case's separate analysis workspace; `-diff`, `-correlate`, and `-graph` write `ir_diff.json`, `ir_correlation.json`, and `ir_graph.json` in the current directory.
 
+Headless modes delete their temporary extraction and analysis workspace when they finish, including failures, except when `-analyze` omits `out.json` (the workspace and default `ir_analysis.json` report are kept and the path is printed), or `EVIDW_KEEP_WORKSPACE=1` (temporary folders are kept and their paths printed).
+
+
 Exit codes:
 
 | Command | Code | Meaning |

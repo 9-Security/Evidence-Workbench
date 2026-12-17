@@ -181,6 +181,9 @@
     - 使用 `System.IO.Compression.ZipFile.CreateFromDirectory` 將輸出目錄先打包至同目錄 temporary file，再原子發布為 `.zip`（無需 PowerShell）；若 `IR_Output_<ID>`、最終 ZIP 或 SHA sidecar 已存在，收集器會在寫入前拒絕執行，不覆寫或混入前次證據。
     - 案卷匯入由 `ArchiveIntake` 安全處理 ZIP、TAR、TAR.GZ/TGZ；拒絕 path traversal，限制 entry 數、單檔/總展開量、展開壓縮比與最低剩餘空間。預設 hard cap 為 200,000 entries、單檔 300 GiB、總展開 750 GiB；展開量達 1 GiB 後壓縮比上限 1000:1，最低保留 1 GiB 可用空間。ZIP 先做 central-directory preflight；TAR.GZ 依串流 header 逐 entry 守門。解壓只寫同磁碟 staging，成功才發布，失敗/取消/截斷/超限不留下半成品，並輸出 archive entry 映射。原生 collector 仍以 ZIP 產出。
     - Folder/archive 的原始 evidence root 只讀；載入必須完成逐檔 SHA-256 manifest，拒絕 reparse-point file/directory，Fact Store build 前重新計算整體 digest，來源改變或 manifest 不完整即停止並要求重新匯入。所有 canonical derivatives、離線重建 Event Log CSV、ShellBags、Fact Store cache 與 CLI 預設報告寫入獨立 `%TEMP%` analysis workspace，並採同目錄 temporary file + atomic replace/move 發布。Writer 失敗時保留既有完整輸出且清理 partial file。來源中預置的 canonical 同名檔與 `fact_store.db` 列為 raw evidence，不直接信任。`analysis_workspace_v1.json` 記錄 source digest、tool identity 與每個衍生檔的 SHA-256。Analyst workflow 依來源 digest 保存在目前使用者 Local Application Data。
+
+Headless modes delete their temporary extraction and analysis workspace when they finish, including failures, except when `-analyze` omits `out.json` (the workspace and default `ir_analysis.json` report are kept and the path is printed), or `EVIDW_KEEP_WORKSPACE=1` (temporary folders are kept and their paths printed). Cleanup stops and warns when it finds a link (reparse point) inside a temporary case folder or at its root.
+
     - CLI `-c` 支援手動傳入證物編號作為 ZIP 檔名；若未提供則自動產生 `AA-YYYYMMDDHHmm` 形式。Exit code `0/1/2/3/4` 分別表示完整成功、執行或輸出失敗、收集步驟失敗／命令參數錯誤、操作員取消、完成但有 coverage gap；分析 CLI 寫檔失敗回傳 `1`。
     - GUI Local Collect 會提示輸入證物編號，收集完成後可自動上傳並顯示結果。
     - 產出 ZIP 後會建立對應 `*.sha256` 檔案。
