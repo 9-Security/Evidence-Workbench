@@ -164,7 +164,10 @@ namespace IR_Collect.Analysis
                 string[] parts = item.Key.Split('/');
                 string name = parts[parts.Length - 1].Replace("%0025", "%");
                 string folder = parts.Length == 3 ? folders.FirstOrDefault(f => ArchiveIntake.RelocationKey(f.Replace("%0025", "%") + name) == parts[1]) : null;
-                if (folder != null) result.Add(new KeyValuePair<string, EvidenceFile>(folder + name, item.Value));
+                // ReadRelocatedPaths returns DiskPath(original), retaining extraction encoding.
+                // Keep that encoding here too. Decoding here and again
+                // in GetLogLabel would consume a literal percent escape in the original name.
+                if (folder != null) result.Add(new KeyValuePair<string, EvidenceFile>(folder + parts[parts.Length - 1], item.Value));
                 else if (name.EndsWith(".evtx", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".pf", StringComparison.OrdinalIgnoreCase)) lost++;
             }
             if (lost > 0)

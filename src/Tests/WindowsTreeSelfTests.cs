@@ -46,6 +46,7 @@ namespace IR_Collect.Tests
         // Extraction moves files with long paths. The index, or else the hash of the path, brings them back.
         private static bool WindowsTree_finds_relocated_files()
         {
+            if (!WindowsTree_zip_percent_roundtrip() || !WindowsTree_path_boundaries()) return false;
             const string remote = "Microsoft-Windows-TerminalServices-RemoteConnectionManager%4Operational.evtx";
             const string top = "long-folder/uploads/auto/C%3A/", disk = "long-folder/uploads/auto/C%00253A/";
             string log = "__longpath__/" + ArchiveIntake.RelocationKey(top + TreeLogs + remote) + "/" + remote.Replace("%", "%0025");
@@ -53,6 +54,12 @@ namespace IR_Collect.Tests
             string foreign = "__longpath__/" + new string('0', 24) + "/Security.evtx";
             var warnings = new List<string>();
             WindowsTree byHash = InspectTree(warnings, disk + TreeLogs + "System.evtx", log, prefetch, foreign);
+            string literal = "literal%2525.evtx";
+            string literalMoved = "__longpath__/" + ArchiveIntake.RelocationKey(top + TreeLogs + literal) + "/" + literal.Replace("%", "%0025");
+            var restore = typeof(WindowsTreeIntake).GetMethod("RestoreOriginalPaths", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var restored = (List<KeyValuePair<string, EvidenceFile>>)restore.Invoke(null, new object[] {
+                new List<EvidenceFile> { new EvidenceFile { RelPath = disk + TreeLogs + "System.evtx" }, new EvidenceFile { RelPath = literalMoved } }, null, new List<string>() });
+            if (WindowsTreeIntake.GetLogLabel(restored.Single(p => p.Value.RelPath == literalMoved).Key) != "literal%25") return false;
             bool found = TreeLabels(byHash) == "System|TerminalServices-RemoteConnectionManager_Operational" && byHash.PrefetchFiles.Count == 1 &&
                 byHash.EventLogs[1].Value == @"C:\evidence\" + log.Replace('/', '\\') && warnings.Count == 1 &&
                 warnings[0].StartsWith("1 event log or Prefetch file(s)", StringComparison.Ordinal);
@@ -61,6 +68,96 @@ namespace IR_Collect.Tests
             var index = new Dictionary<string, string> { { foreign, disk + TreeLogs + "Security.evtx" } };
             WindowsTree byIndex = WindowsTreeIntake.Inspect(@"C:\evidence", new List<EvidenceFile> { new EvidenceFile { RelPath = foreign } }, warnings, index);
             return found && TreeLabels(byIndex) == "Security" && warnings.Count == 0;
+        }
+
+        private static bool WindowsTree_path_boundaries()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "boundary-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var method = typeof(ArchiveIntake).GetMethod("TryMapArchivePath", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                foreach (int length in new[] { 247, 248, 259, 260 })
+                {
+                    bool directory = length < 250;
+                    int count = length - root.Length - 1;
+                    string relative = new string('a', 80) + "/" + new string('b', count - 81);
+                    object[] args = { relative, directory, root, null, false };
+                    method.Invoke(null, args);
+                    bool moved = ((string)args[3]).StartsWith(ArchiveIntake.LongPathFolder);
+                    if (moved != (length == 248 || length == 260)) return false;
+                }
+                string output = Path.Combine(root, "out");
+                int padding = 247 - output.Length - 1;
+                string parent = new string('a', 80) + "/" + new string('b', padding - 81);
+                string zip = Path.Combine(root, "input.zip");
+                using (var stream = File.Create(zip))
+                using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                    foreach (string entry in new[] { parent + "/a.evtx", parent + "/a.evtx", parent + "/A.evtx",
+                        parent + "c/x", "C/Windows/System32/config/SYSTEM", "C/Windows/System32/config/SYSTEM.LOG1",
+                        "C/Windows/System32/sru/SRUDB.dat", "C/Windows/System32/sru/SRU00001.jrs" })
+                        using (var writer = new StreamWriter(archive.CreateEntry(entry).Open())) writer.Write("synthetic");
+                ArchiveIntake.ExtractSafely(zip, output);
+                if (!DuplicatesUnderLongDestinationEnd(root)) return false;
+                string[] files = Directory.GetFiles(output, "*", SearchOption.AllDirectories);
+                return files.Count(f => f.EndsWith(".evtx", StringComparison.OrdinalIgnoreCase)) == 3 &&
+                    Path.GetDirectoryName(files.Single(f => Path.GetFileName(f) == "SYSTEM")) == Path.GetDirectoryName(files.Single(f => Path.GetFileName(f) == "SYSTEM.LOG1")) &&
+                    Path.GetDirectoryName(files.Single(f => Path.GetFileName(f) == "SRUDB.dat")) == Path.GetDirectoryName(files.Single(f => Path.GetFileName(f) == "SRU00001.jrs"));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        // Duplicates that do not fit even after they were moved aside must fail the archive, not recurse without end.
+        // The third copy of a name lands on the moved-aside path of the second; the lengths sweep the range where the
+        // moved-aside folder still exists but has no room for a duplicate suffix.
+        private static bool DuplicatesUnderLongDestinationEnd(string root)
+        {
+            string zip = Path.Combine(root, "dups.zip");
+            string parent = new string('p', 40);
+            using (var stream = File.Create(zip))
+            using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                for (int i = 0; i < 3; i++)
+                    using (var writer = new StreamWriter(archive.CreateEntry(parent + "/a.evtx").Open())) writer.Write("synthetic");
+            for (int length = 145; length <= 175; length++)
+            {
+                string destination = Path.Combine(root, "dup" + length.ToString(System.Globalization.CultureInfo.InvariantCulture), "");
+                destination = Path.Combine(destination.TrimEnd('\\'), new string('d', Math.Max(1, length - destination.Length)));
+                try { ArchiveIntake.ExtractSafely(zip, destination); }
+                catch (PathTooLongException) { }
+                catch (InvalidDataException) { }
+                catch (IOException) { }
+            }
+            return true;
+        }
+
+        private static bool WindowsTree_zip_percent_roundtrip()
+        {
+            // The ZIP and extraction contain synthetic bytes only.
+            string root = Path.Combine(Path.GetTempPath(), "tree-zip-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string zip = Path.Combine(root, "input.zip"), output = Path.Combine(root, "out");
+                string folder = new string('x', 100) + "/uploads/auto/C%3A/" + TreeLogs;
+                string name = "Microsoft-Windows-TerminalServices-LocalSessionManager%254Operational.evtx";
+                using (var stream = File.Create(zip))
+                using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    foreach (string entry in new[] { folder + "System.evtx", folder + name, folder + "literal%2525.evtx" })
+                        using (var writer = new StreamWriter(archive.CreateEntry(entry).Open())) writer.Write("synthetic");
+                }
+                ArchiveIntake.ExtractSafely(zip, output);
+                var files = Directory.GetFiles(output, "*", SearchOption.AllDirectories)
+                    .Select(p => new EvidenceFile { RelPath = p.Substring(output.Length + 1).Replace('\\', '/'), SizeBytes = new FileInfo(p).Length }).ToList();
+                var map = ArchiveIntake.ReadRelocatedPaths(output);
+                var warnings = new List<string>();
+                WindowsTree tree = WindowsTreeIntake.Inspect(output, files, warnings, map);
+                return map.Count >= 3 && tree != null && TreeLabels(tree) == "System|TerminalServices-LocalSessionManager_Operational" &&
+                    tree.EventLogs.All(p => File.Exists(p.Value)) &&
+                    WindowsTreeIntake.GetLogLabel("literal%00252525.evtx") == "literal%25" &&
+                    WindowsTreeIntake.GetLogLabel("literal%2525.evtx") == "literal%25";
+            }
+            finally { Directory.Delete(root, true); }
         }
 
         // Facts of two hosts or of a shadow copy must not mix.

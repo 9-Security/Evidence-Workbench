@@ -139,3 +139,5 @@ Memory acquisition keeps metadata path classification and containment checks. Fi
 Integrity coverage is incomplete for Unreadable files and Missing or Redirected-NotRead critical System32 files. Missing Startup folders remain silent. Browser profile and activity directory walks skip reparse directories; file symlinks remain a known limitation.
 
 Files on non-standard local volumes (VeraCrypt, ImDisk, RAM disks) are not read (`Redirected-NotRead`). Skipped unsafe or unreadable folders are counted in collection coverage.
+
+Archive intake moves a file aside only when Windows cannot hold its staging path. A hive whose transaction logs have longer names can, in rare cases at that limit, be placed apart from them; the hive is then read without its logs.

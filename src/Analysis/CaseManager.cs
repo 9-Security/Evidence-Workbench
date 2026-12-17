@@ -196,7 +196,8 @@ namespace IR_Collect.Analysis
 
              // 1. Unpack
              string caseId = "Case_" + Path.GetFileNameWithoutExtension(zipPath) + "_" + DateTime.Now.Ticks;
-             string cacheDir = Path.Combine(Path.GetTempPath(), caseId);
+             // The archive name is unbounded; a short folder name leaves room for the paths inside it.
+             string cacheDir = Path.Combine(Path.GetTempPath(), "Case_" + Guid.NewGuid().ToString("N"));
              
              if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, true);
 
@@ -239,7 +240,7 @@ namespace IR_Collect.Analysis
                  throw;
              }
 
-             newCase.AnalysisPath = CreateAnalysisWorkspace(caseId);
+             newCase.AnalysisPath = CreateAnalysisWorkspace();
              newCase.UacEvidence = UacEvidenceIntake.Inspect(newCase.EvidencePath, sourceFormat, newCase.EvidenceFiles);
              WarnForUntrustedUacCanonicalSources(newCase);
              InspectWindowsTree(newCase);
@@ -535,7 +536,7 @@ namespace IR_Collect.Analysis
             // report can be cryptographically tied to exactly the evidence it consumed.
             CaptureEvidenceManifest(newCase, newCase.ExtractPath);
 
-            newCase.AnalysisPath = CreateAnalysisWorkspace(newCase.CaseID);
+            newCase.AnalysisPath = CreateAnalysisWorkspace();
             newCase.CachePath = newCase.AnalysisPath;
             newCase.UacEvidence = UacEvidenceIntake.Inspect(newCase.EvidencePath, "folder", newCase.EvidenceFiles);
             WarnForUntrustedUacCanonicalSources(newCase);
@@ -1014,12 +1015,10 @@ namespace IR_Collect.Analysis
                     " pre-existing analysis artifact(s) in the UAC source were retained as raw evidence but not trusted; canonical outputs were regenerated in the analysis workspace.");
         }
 
-        private static string CreateAnalysisWorkspace(string caseId)
+        private static string CreateAnalysisWorkspace()
         {
-            string safe = string.IsNullOrWhiteSpace(caseId) ? "Case" : caseId;
-            foreach (char invalid in Path.GetInvalidFileNameChars())
-                safe = safe.Replace(invalid, '_');
-            string path = Path.Combine(Path.GetTempPath(), safe + "_Analysis_" + Guid.NewGuid().ToString("N"));
+            // Evidence names are unbounded; derivative names still need room for log labels.
+            string path = Path.Combine(Path.GetTempPath(), "Analysis_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(path);
             return path;
         }
