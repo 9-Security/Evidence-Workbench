@@ -2511,6 +2511,8 @@ namespace IR_Collect.Tests
             string dir = Path.Combine(Path.GetTempPath(), "ircol_uac_native_journal_" + Guid.NewGuid().ToString("N"));
             string compactOnlyCleanup = null;
             string dualDirCleanup = null;
+            string deriveOut = null;
+            CaseData c = null, compactCase = null, dual = null;
             try
             {
                 string journalDir = Path.Combine(dir, "[root]", "var", "log", "journal", "deadbeef");
@@ -2533,10 +2535,10 @@ namespace IR_Collect.Tests
                         " invalid=" + probe.InvalidItems.ToString(CultureInfo.InvariantCulture) +
                         " rej=" + (probe.RejectionReason ?? "") + " discovered=" + probe.DiscoveredEntries.ToString(CultureInfo.InvariantCulture));
 
-                string deriveOut = Path.Combine(Path.GetTempPath(), "ircol_native_derive_" + Guid.NewGuid().ToString("N"));
+                deriveOut = Path.Combine(Path.GetTempPath(), "ircol_native_derive_" + Guid.NewGuid().ToString("N"));
                 var deriveWarnings = new List<string>();
                 UacArtifactCsvDeriver.DeriveInto(dir, deriveOut, deriveWarnings);
-                CaseData c = CaseManager.LoadCaseFromFolder(dir);
+                c = CaseManager.LoadCaseFromFolder(dir);
                 if (c == null || c.UacEvidence == null || !c.UacEvidence.IsUac)
                     throw new InvalidOperationException("UAC case not detected");
 
@@ -2591,7 +2593,7 @@ namespace IR_Collect.Tests
                 Directory.CreateDirectory(compactOnly);
                 File.Copy(Path.Combine(dir, "uac.log"), Path.Combine(compactOnly, "uac.log"));
                 CopyDirectory(Path.Combine(dir, "compact_collection"), compactOnly);
-                CaseData compactCase = CaseManager.LoadCaseFromFolder(compactOnly);
+                compactCase = CaseManager.LoadCaseFromFolder(compactOnly);
                 string compactEvents = CaseManager.ResolveArtifactPath(compactCase, ArtifactNames.UacJournalEventsCsv);
                 if (!File.Exists(compactEvents) || CountCsvDataRows(compactEvents) < 6)
                     throw new InvalidOperationException("compact journal events missing or short");
@@ -2604,7 +2606,7 @@ namespace IR_Collect.Tests
                 File.WriteAllText(Path.Combine(dualDir, "[root]", "var", "log", "auth.log"),
                     "Jun  1 10:00:00 host sshd[9]: Accepted password for alice from 203.0.113.5 port 5000 ssh2\r\n",
                     new UTF8Encoding(false));
-                CaseData dual = CaseManager.LoadCaseFromFolder(dualDir);
+                dual = CaseManager.LoadCaseFromFolder(dualDir);
                 string dualAuth = CaseManager.ResolveArtifactPath(dual, ArtifactNames.UacAuthEventsCsv);
                 string dualEvents = CaseManager.ResolveArtifactPath(dual, ArtifactNames.UacJournalEventsCsv);
                 if (!File.Exists(dualEvents) || !File.Exists(dualAuth))
@@ -2627,6 +2629,10 @@ namespace IR_Collect.Tests
             }
             finally
             {
+                try { if (c != null) CaseManager.RemoveCase(c); } catch { }
+                try { if (compactCase != null) CaseManager.RemoveCase(compactCase); } catch { }
+                try { if (dual != null) CaseManager.RemoveCase(dual); } catch { }
+                if (!string.IsNullOrEmpty(deriveOut)) TryDeleteDir(deriveOut);
                 TryDeleteDir(dir);
                 if (!string.IsNullOrEmpty(compactOnlyCleanup)) TryDeleteDir(compactOnlyCleanup);
                 if (!string.IsNullOrEmpty(dualDirCleanup)) TryDeleteDir(dualDirCleanup);
@@ -2656,10 +2662,11 @@ namespace IR_Collect.Tests
 
         private static bool UacJournalReader_synthetic_edge_cases()
         {
+            string tempFile = null, compressedPath = null, badFlagPath = null, arenaPath = null, onlinePath = null, cyclePath = null;
             try
             {
                 List<SyntheticJournalWriter.EntrySpec> entries = BuildJournalEntryFixture();
-                string tempFile = Path.Combine(Path.GetTempPath(), "jn_" + Guid.NewGuid().ToString("N") + ".journal");
+                tempFile = Path.Combine(Path.GetTempPath(), "jn_" + Guid.NewGuid().ToString("N") + ".journal");
                 File.WriteAllBytes(tempFile, SyntheticJournalWriter.BuildRegular(entries, entries[entries.Count - 1].RealtimeUsec));
 
                 byte[] compressedBytes = SyntheticJournalWriter.BuildRegular(
@@ -2668,7 +2675,7 @@ namespace IR_Collect.Tests
                         MakeEntry(1, JournalUsec(2026, 1, 1, 0, 0, 0), "sshd", "1", "test")
                     }, JournalUsec(2026, 1, 1, 0, 0, 0));
                 compressedBytes[272 + 1] = 4;
-                string compressedPath = Path.Combine(Path.GetTempPath(), "jn_comp_" + Guid.NewGuid().ToString("N") + ".journal");
+                compressedPath = Path.Combine(Path.GetTempPath(), "jn_comp_" + Guid.NewGuid().ToString("N") + ".journal");
                 File.WriteAllBytes(compressedPath, compressedBytes);
                 JournalReadResult probeAll = UacJournalReader.Read(tempFile, null, 50);
                 if (probeAll.Entries.Count < 7)
@@ -2689,7 +2696,7 @@ namespace IR_Collect.Tests
                     throw new InvalidOperationException("compressed count=" + compressed.CompressedFieldCount.ToString(CultureInfo.InvariantCulture));
 
                 byte[] badFlag = SyntheticJournalWriter.BuildCorruptUnknownFlag(entries);
-                string badFlagPath = Path.Combine(Path.GetTempPath(), "jn_flag_" + Guid.NewGuid().ToString("N") + ".journal");
+                badFlagPath = Path.Combine(Path.GetTempPath(), "jn_flag_" + Guid.NewGuid().ToString("N") + ".journal");
                 File.WriteAllBytes(badFlagPath, badFlag);
                 JournalReadResult flagResult = UacJournalReader.Read(badFlagPath, null, 10);
                 if (string.IsNullOrEmpty(flagResult.RejectionReason))
@@ -2700,7 +2707,7 @@ namespace IR_Collect.Tests
                     h.Entries.Add(MakeEntry(1, JournalUsec(2026, 1, 1, 0, 0, 0), "sshd", "1", "ok"));
                     h.ArenaSizeOverride = 1024L * 1024L;
                 }, false);
-                string arenaPath = Path.Combine(Path.GetTempPath(), "jn_arena_" + Guid.NewGuid().ToString("N") + ".journal");
+                arenaPath = Path.Combine(Path.GetTempPath(), "jn_arena_" + Guid.NewGuid().ToString("N") + ".journal");
                 File.WriteAllBytes(arenaPath, arenaBad);
                 JournalReadResult arenaResult = UacJournalReader.Read(arenaPath, null, 5);
                 if (arenaResult.Entries.Count < 1)
@@ -2708,7 +2715,7 @@ namespace IR_Collect.Tests
 
                 ulong tailRealtime = entries[entries.Count - 1].RealtimeUsec;
                 byte[] onlineBytes = SyntheticJournalWriter.BuildWithZeroChainSlot(entries, tailRealtime, 0);
-                string onlinePath = Path.Combine(Path.GetTempPath(), "jn_online_" + Guid.NewGuid().ToString("N") + ".journal");
+                onlinePath = Path.Combine(Path.GetTempPath(), "jn_online_" + Guid.NewGuid().ToString("N") + ".journal");
                 File.WriteAllBytes(onlinePath, onlineBytes);
                 JournalReadResult onlineResult = UacJournalReader.Read(onlinePath, null, 50);
                 if (onlineResult.Entries.Count < entries.Count - 1)
@@ -2721,13 +2728,11 @@ namespace IR_Collect.Tests
                     h.TailRealtimeUsec = tailRealtime;
                     h.EntryArrayPointsToSelf = true;
                 }, false);
-                string cyclePath = Path.Combine(Path.GetTempPath(), "jn_cycle_" + Guid.NewGuid().ToString("N") + ".journal");
+                cyclePath = Path.Combine(Path.GetTempPath(), "jn_cycle_" + Guid.NewGuid().ToString("N") + ".journal");
                 File.WriteAllBytes(cyclePath, cycleBytes);
                 JournalReadResult cycleResult = UacJournalReader.Read(cyclePath, null, 50);
                 if (cycleResult.Entries.Count < 7)
                     throw new InvalidOperationException("entry-array cycle entries=" + cycleResult.Entries.Count.ToString(CultureInfo.InvariantCulture));
-                TryDeleteFile(onlinePath);
-                TryDeleteFile(cyclePath);
 
                 var filterFixture = new List<SyntheticJournalWriter.EntrySpec>();
                 ulong sshdBase = JournalUsec(2026, 3, 1, 10, 0, 0);
@@ -2822,9 +2827,11 @@ namespace IR_Collect.Tests
                 TryDeleteFile(stablePath);
 
                 UacJournalEventDeriver.TestMaxJournalEventRowsOverride = 3;
+                CaseData budgetCase = null;
+                string budgetDir = null;
                 try
                 {
-                    string budgetDir = Path.Combine(Path.GetTempPath(), "jn_budget_" + Guid.NewGuid().ToString("N"));
+                    budgetDir = Path.Combine(Path.GetTempPath(), "jn_budget_" + Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(Path.Combine(budgetDir, "[root]", "var", "log", "journal", "ab"));
                     File.WriteAllText(Path.Combine(budgetDir, "uac.log"),
                         "2026-06-01 00:00:00 +0000 INF Unix-like Artifacts Collector\r\n" +
@@ -2836,27 +2843,34 @@ namespace IR_Collect.Tests
                             "Accepted password for u" + i.ToString(CultureInfo.InvariantCulture) + " from 203.0.113.1 port 22 ssh2"));
                     File.WriteAllBytes(Path.Combine(budgetDir, "[root]", "var", "log", "journal", "ab", "system.journal"),
                         SyntheticJournalWriter.BuildRegular(five, five[4].RealtimeUsec));
-                    CaseData budgetCase = CaseManager.LoadCaseFromFolder(budgetDir);
+                    budgetCase = CaseManager.LoadCaseFromFolder(budgetDir);
                     string budgetCsv = CaseManager.ResolveArtifactPath(budgetCase, ArtifactNames.UacJournalEventsCsv);
                     if (CountCsvDataRows(budgetCsv) != 3)
                         return false;
                     if (budgetCase.LoadWarnings == null || !budgetCase.LoadWarnings.Any(w => w.IndexOf("capped", StringComparison.OrdinalIgnoreCase) >= 0))
                         throw new InvalidOperationException("budget cap warning missing");
-                    TryDeleteDir(budgetDir);
                 }
                 finally
                 {
+                    try { if (budgetCase != null) CaseManager.RemoveCase(budgetCase); } catch { }
+                    if (!string.IsNullOrEmpty(budgetDir)) TryDeleteDir(budgetDir);
                     UacJournalEventDeriver.TestMaxJournalEventRowsOverride = null;
                 }
 
-                TryDeleteFile(tempFile);
-                TryDeleteFile(compressedPath);
-                TryDeleteFile(badFlagPath);
                 return true;
             }
             catch (Exception ex)
             {
                 throw new InvalidOperationException("journal edge cases: " + (ex.Message ?? ""), ex);
+            }
+            finally
+            {
+                TryDeleteFile(tempFile);
+                TryDeleteFile(compressedPath);
+                TryDeleteFile(badFlagPath);
+                TryDeleteFile(arenaPath);
+                TryDeleteFile(onlinePath);
+                TryDeleteFile(cyclePath);
             }
         }
 
