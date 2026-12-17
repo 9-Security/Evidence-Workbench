@@ -311,11 +311,8 @@ namespace IR_Collect.Collectors
             string dest = Path.Combine(executionDir, Path.GetFileName(ArtifactNames.AmcacheHive));
             try
             {
-                if (!File.Exists(src))
-                    throw new FileNotFoundException("Amcache.hve not found.", src);
-
-                File.Copy(src, dest, true);
-                Console.WriteLine("    + Amcache hive copied.");
+                CopyAmcacheSet(src, dest, CopyAmcacheFile);
+                Console.WriteLine("    + Amcache hive and available transaction logs copied.");
                 return true;
             }
             catch (Exception ex)
@@ -325,16 +322,108 @@ namespace IR_Collect.Collectors
                 return false;
             }
         }
+        internal static void CopyAmcacheSet(string source, string destination, Action<string, string, bool> copy)
+        {
+            var failures = new List<string>();
+            foreach (string suffix in new[] { "", ".LOG1", ".LOG2" })
+            {
+                try
+                {
+                    copy(source + suffix, destination + suffix, suffix.Length != 0);
+                }
+                catch (Exception ex)
+                {
+                    failures.Add(Path.GetFileName(source + suffix) + ": " + ex.Message);
+                }
+            }
+            if (failures.Count != 0) throw new IOException(string.Join("; ", failures.ToArray()));
+        }
+
+        internal static void CopyAmcacheWithCleanup(string destination, Action copy)
+        {
+            try { copy(); }
+            catch
+            {
+                try { File.Delete(destination); }
+                catch (Exception cleanup) { Logger.Warning("Amcache partial copy cleanup failed: " + cleanup.Message); }
+                throw;
+            }
+        }
+
+        private static void CopyAmcacheFile(string source, string destination, bool optional = false)
+        {
+            CopyAmcacheWithCleanup(destination, delegate
+            {
+                string method = "normal file copy";
+                try
+                {
+                    string status;
+                    using (var handle = SystemCollector.OpenModuleFile(source, out status, true, true))
+                    {
+                        if (handle == null)
+                        {
+                            if (optional && status == "Missing")
+                            {
+                                Console.WriteLine("    + " + Path.GetFileName(source) + " not present");
+                                return;
+                            }
+                            throw new IOException("Amcache source refused: " + status);
+                        }
+                        using (var input = new FileStream(handle, FileAccess.Read))
+                        {
+                            if (input.Length > 1073741824L) throw new IOException("Amcache size cap exceeded");
+                            using (var output = new FileStream(destination, FileMode.Create, FileAccess.Write))
+                            {
+                                byte[] buffer = new byte[65536];
+                                long total = 0;
+                                int count;
+                                while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
+                                {
+                                    total += count;
+                                    if (total > 1073741824L) throw new IOException("Amcache size cap exceeded");
+                                    output.Write(buffer, 0, count);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (IOException ex)
+                {
+                    int code = System.Runtime.InteropServices.Marshal.GetHRForException(ex);
+                    if ((code != unchecked((int)0x80070020) && code != unchecked((int)0x80070021)) ||
+                    !new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)) throw;
+                    // A normal read can hit a lock violation after a partial write; raw copy recreates the file.
+                    IR_Collect.MFT.RawNtfsFileReader.Copy(source, destination);
+                    method = "raw NTFS read";
+                }
+                string message = Path.GetFileName(source) + " copied through " + method;
+                Console.WriteLine("    + " + message);
+                Logger.Info(message);
+            });
+        }
 
         private static bool CollectAmcacheStructured(string executionDir, string outputDir)
         {
             string hivePath = Path.Combine(executionDir, Path.GetFileName(ArtifactNames.AmcacheHive));
+            if (!File.Exists(hivePath))
+            {
+                Console.WriteLine("    ! Amcache structured CSV skipped: collected hive is missing.");
+                Logger.Warning("Amcache structured CSV skipped: collected hive is missing.");
+                return true; // CollectAmcache already records the acquisition failure.
+            }
             string programsCsv = Path.Combine(outputDir, ArtifactNames.AmcacheProgramsCsv);
             string filesCsv = Path.Combine(outputDir, ArtifactNames.AmcacheFilesCsv);
             try
             {
                 AmcacheParseResult parsed = AmcacheParser.ParseHive(hivePath);
                 ExecutionArtifactCsvWriter.WriteAmcacheCsvs(parsed, programsCsv, filesCsv);
+                bool incomplete = parsed.Failed;
+                foreach (string note in parsed.ParserNotes)
+                {
+                    Console.WriteLine("    ! Amcache structured CSV: " + note);
+                    Logger.Warning("Amcache structured CSV: " + note);
+                }
+                if (incomplete) return false;
                 Console.WriteLine("    + Amcache structured CSV exported.");
                 return true;
             }

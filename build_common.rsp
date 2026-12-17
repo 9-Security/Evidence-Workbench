@@ -219,3 +219,7 @@ src\Analysis\GuidedHunt.WindowsModules.cs
 src\Tests\LoadedModulesSelfTests.cs
 
 src\Utils\OfflineHiveCopy.cs
+
+src\MFT\RawNtfsFileReader.cs
+
+src\Tests\RawNtfsSelfTests.cs

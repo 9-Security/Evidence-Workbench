@@ -6,6 +6,7 @@ namespace IR_Collect.Utils
 {
     internal sealed class OfflineHiveCopy
     {
+        internal bool LogsSkipped { get; private set; }
         internal string HivePath { get; private set; }
         internal string DirectoryPath { get; private set; }
         /// <summary>A refusal decided by the evidence screen or the copy budget, as opposed to a temp-side failure.</summary>
@@ -29,7 +30,7 @@ namespace IR_Collect.Utils
                 long remaining = limit;
                 Probe(source, copy.HivePath, false, ref remaining);
                 foreach (string suffix in new[] { ".LOG", ".LOG1", ".LOG2", ".idx" })
-                    CopySidecar(source, copy.HivePath, suffix, notes, ref remaining);
+                    copy.CopySidecar(source, copy.HivePath, suffix, notes, ref remaining);
                 return copy;
             }
             catch (HiveReadException ex)
@@ -49,7 +50,7 @@ namespace IR_Collect.Utils
 
         // Transaction logs and the Velociraptor index are optional: a refused or unreadable one is skipped
         // with a note so that one planted sidecar cannot suppress the whole hive.
-        private static void CopySidecar(string source, string hiveCopy, string suffix, IList<string> notes, ref long remaining)
+        private void CopySidecar(string source, string hiveCopy, string suffix, IList<string> notes, ref long remaining)
         {
             string destination = suffix == ".idx" ? null : hiveCopy + suffix;
             string current = source + suffix;
@@ -65,6 +66,7 @@ namespace IR_Collect.Utils
             }
             catch (HiveReadException ex)
             {
+                LogsSkipped = true;
                 notes.Add("Hive log skipped: " + (ex.Status == "copy size limit" ? "over copy size limit" : ex.Status) + " " + Path.GetFileName(current));
             }
         }
