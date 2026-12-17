@@ -80,16 +80,14 @@ namespace IR_Collect.Tests
                 foreach (int length in new[] { 247, 248, 259, 260 })
                 {
                     bool directory = length < 250;
-                    int count = length - root.Length - 1;
-                    string relative = new string('a', 80) + "/" + new string('b', count - 81);
+                    string relative = PathOfLength(length - root.Length - 1, directory ? 0 : 20);
                     object[] args = { relative, directory, root, null, false };
                     method.Invoke(null, args);
                     bool moved = ((string)args[3]).StartsWith(ArchiveIntake.LongPathFolder);
                     if (moved != (length == 248 || length == 260)) return false;
                 }
                 string output = Path.Combine(root, "out");
-                int padding = 247 - output.Length - 1;
-                string parent = new string('a', 80) + "/" + new string('b', padding - 81);
+                string parent = PathOfLength(247 - output.Length - 1);
                 string zip = Path.Combine(root, "input.zip");
                 using (var stream = File.Create(zip))
                 using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
@@ -130,6 +128,23 @@ namespace IR_Collect.Tests
             return true;
         }
 
+        // A relative path of exactly this many characters, in folders of at most 40 characters, so the test reaches a
+        // length limit through the folder depth, not through one long name (long names are shortened, not moved).
+        // With a name length, the path ends in a name of that length, so its folder stays under the folder limit.
+        private static string PathOfLength(int length, int nameLength = 0)
+        {
+            var parts = new List<string>();
+            int left = nameLength > 0 ? length - nameLength - 1 : length;
+            while (left > 41)
+            {
+                parts.Add(new string((char)('a' + parts.Count % 26), 40));
+                left -= 41;
+            }
+            parts.Add(new string('y', Math.Max(1, left)));
+            if (nameLength > 0) parts.Add(new string('z', nameLength));
+            return string.Join("/", parts.ToArray());
+        }
+
         private static bool WindowsTree_zip_percent_roundtrip()
         {
             // The ZIP and extraction contain synthetic bytes only.
@@ -138,7 +153,7 @@ namespace IR_Collect.Tests
             try
             {
                 string zip = Path.Combine(root, "input.zip"), output = Path.Combine(root, "out");
-                string folder = new string('x', 100) + "/uploads/auto/C%3A/" + TreeLogs;
+                string folder = PathOfLength(Math.Max(100, 260 - output.Length)) + "/uploads/auto/C%3A/" + TreeLogs;
                 string name = "Microsoft-Windows-TerminalServices-LocalSessionManager%254Operational.evtx";
                 using (var stream = File.Create(zip))
                 using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
