@@ -217,3 +217,5 @@ src\Analysis\Correlation\Normalizers\LoadedModuleNormalizer.cs
 
 src\Analysis\GuidedHunt.WindowsModules.cs
 src\Tests\LoadedModulesSelfTests.cs
+
+src\Utils\OfflineHiveCopy.cs

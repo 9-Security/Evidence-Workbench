@@ -284,11 +284,14 @@ namespace IR_Collect.Collectors
             return false;
         }
         private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status)
+        { return OpenModuleFile(path, out status, false); }
+        internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status, bool refuseLinks)
         {
             path = CanonicalizeBinaryPath(path);
             uint result;
             var handle = OpenModuleHandle(path, false, out status, out result);
             if (handle != null || !ModuleNeedsWalk(result)) return handle;
+            if (refuseLinks) { status = "Redirected-NotRead"; return null; }
             string resolved = ResolveModulePath(path);
             if (resolved == null) { status = "Redirected-NotRead"; return null; }
             return OpenModuleHandle(resolved, false, out status);

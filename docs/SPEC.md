@@ -238,9 +238,9 @@
 | **bits_jobs.csv** | CSV | `DisplayName`, `OwnerAccount`, `JobState`, `Priority`, `CreationTime`, `ModificationTime`, `TransferType`, `RemoteName`, `LocalName`, `Description` | PowerShell `Get-BitsTransfer -AllUsers` |
 | **wmi_persistence.csv** | CSV | `Class`, `Name`, `Filter`, `Consumer`, `Query`, `Path`, `Details` | WMI `root\subscription` |
 | **shimcache.csv** | CSV | `RegistryPath`, `ValueName`, `ValueType`, `DataLength`, `Sha256Prefix`, `Details` | Registry `AppCompatCache` metadata export |
-| **shimcache_entries.csv** | CSV | `RegistryPath`, `ValueName`, `EntryIndex`, `Path`, `FileName`, `LastModifiedTime`, `DataHashPrefix`, `ParserNote` | ShimCache entry-level reconstruction |
-| **amcache_programs.csv** | CSV | `RegistryKey`, `ProgramName`, `Publisher`, `Version`, `ProductName`, `InstallDate`, `UninstallString`, `ProgramId`, `ParserNote` | Offline Amcache hive parser (`reg load/query`) |
-| **amcache_files.csv** | CSV | `RegistryKey`, `Path`, `FileName`, `Hash`, `ProductName`, `Publisher`, `ProgramId`, `FirstObservedTime`, `ExecutedTime`, `ParserNote` | Offline Amcache hive parser (`reg load/query`) |
+| **shimcache_entries.csv** | CSV | `RegistryPath`, `ValueName`, `EntryIndex`, `Path`, `FileName`, `LastModifiedTime`, `DataHashPrefix`, `ParserNote` | ShimCache entry-level reconstruction; raw SYSTEM hives are loaded from a temporary copy; hives behind links or on network paths are not read |
+| **amcache_programs.csv** | CSV | `RegistryKey`, `ProgramName`, `Publisher`, `Version`, `ProductName`, `InstallDate`, `UninstallString`, `ProgramId`, `ParserNote` | Offline Amcache hive parser (`reg load/query` on a temporary copy) |
+| **amcache_files.csv** | CSV | `RegistryKey`, `Path`, `FileName`, `Hash`, `ProductName`, `Publisher`, `ProgramId`, `FirstObservedTime`, `ExecutedTime`, `ParserNote` | Offline Amcache hive parser (`reg load/query` on a temporary copy) |
 | **srum_network_usage.csv** | CSV | `Timestamp`, `AppId`, `Path`, `User`, `RemoteIP`, `Interface`, `BytesSent`, `BytesReceived`, `ParserNote` | SRUM exporter（核心 network usage table + IdMap） |
 | **srum_app_usage.csv** | CSV | `Timestamp`, `AppId`, `Path`, `User`, `ForegroundCycleTime`, `BackgroundCycleTime`, `ParserNote` | SRUM exporter（核心 app usage table + IdMap） |
 | **services.csv** | CSV | `Node`, `DisplayName`, `Name`, `PathName`, `StartMode`, `State` | WMI `Win32_Service` |
