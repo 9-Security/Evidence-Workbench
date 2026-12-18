@@ -35,6 +35,8 @@ ShellBags、Fact Store cache 與 `-analyze` 預設報告（`ir_analysis.json`）
 canonical 同名檔仍會列入 raw evidence index，但不會取代本次 parser 重新產生的結果。
 分析師 workflow notes 則保存於目前使用者的 Local Application Data，不寫回證據根目錄。
 
+命令列模式（`-analyze`、`-correlate`、`-diff`、`-graph`）結束時會刪除暫存的解壓與分析工作區，執行失敗時也一樣。有兩個例外：`-analyze` 省略 `out.json` 時，會保留工作區與預設報告 `ir_analysis.json` 並印出路徑；設定環境變數 `EVIDW_KEEP_WORKSPACE=1` 時，會保留暫存資料夾並印出路徑。
+
 正規化 Fact Store 的持久化快取為選用功能，且**預設關閉**。可在
 **Advanced → Settings** 啟用，快取會寫入目前使用者的 Local Application Data。所有輸入
 SHA-256 完全相符時標示 `Reused`；只有 filtered Event Log CSV 變更時標示 `Incremental`
