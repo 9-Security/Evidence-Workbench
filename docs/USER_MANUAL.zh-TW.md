@@ -340,8 +340,7 @@ alias。`-analyze -` 由 stdin 讀取證據路徑。`-graph` 的 `maxDepth` 只�
 
 省略 `out.json` 時，`-analyze` 會把 `ir_analysis.json` 寫入該案卷的獨立 analysis workspace；`-diff`、`-correlate`、`-graph` 則在目前目錄寫出 `ir_diff.json`、`ir_correlation.json`、`ir_graph.json`。
 
-Headless modes delete their temporary extraction and analysis workspace when they finish, including failures, except when `-analyze` omits `out.json` (the workspace and default `ir_analysis.json` report are kept and the path is printed), or `EVIDW_KEEP_WORKSPACE=1` (temporary folders are kept and their paths printed).
-
+命令列模式（`-analyze`、`-correlate`、`-diff`、`-graph`）結束時會刪除暫存的解壓與分析工作區，執行失敗時也一樣。有兩個例外：`-analyze` 省略 `out.json` 時，會保留工作區與預設報告 `ir_analysis.json` 並印出路徑；設定環境變數 `EVIDW_KEEP_WORKSPACE=1` 時，會保留暫存資料夾並印出路徑。
 
 Exit code：
 
@@ -399,6 +398,8 @@ Exit code：
 
 - `system_info_full.txt`
 - `process_list.csv`
+- `loaded_modules.csv`（各程序載入的模組，另有 `Loaded Modules` 分頁）
+- `network_connections.txt`
 - `services.csv`
 - `autoruns_registry.csv`
 - `scheduled_tasks.xml`

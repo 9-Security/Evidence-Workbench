@@ -314,7 +314,6 @@ If `out.json` is omitted, `-analyze` writes `ir_analysis.json` into the case's s
 
 Headless modes delete their temporary extraction and analysis workspace when they finish, including failures, except when `-analyze` omits `out.json` (the workspace and default `ir_analysis.json` report are kept and the path is printed), or `EVIDW_KEEP_WORKSPACE=1` (temporary folders are kept and their paths printed).
 
-
 Exit codes:
 
 | Command | Code | Meaning |
@@ -372,6 +371,7 @@ Partial failures:
 ### 6.2 Common artifact filenames
 
 - `system_info_full.txt`, `process_list.csv`, `services.csv`
+- `loaded_modules.csv` (modules loaded by each process; also in the `Loaded Modules` tab), `network_connections.txt`
 - `autoruns_registry.csv`, `scheduled_tasks.xml`
 - `EventLogs\*.evtx`, `EventLogs\*_filtered.csv`
 - `MFT_Dump.bin`, `mft_preview.csv`, `usn_journal.csv`
