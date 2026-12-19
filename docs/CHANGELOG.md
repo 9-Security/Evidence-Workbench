@@ -7,27 +7,47 @@
 
 ## [Unreleased]
 
-- The Timeline JSON export wrote tabs and other control characters raw, so files of real timelines were not valid JSON; these characters, Unicode line/paragraph separators and unpaired surrogates (which UTF-8 would turn into U+FFFD) are now escaped.
-- The command-line modes (`-analyze`, `-correlate`, `-diff`, `-graph`) left a copy of every extracted evidence archive and its analysis workspace in %TEMP%, so extracted evidence piled up there (gigabytes over many runs). They now delete these folders when they finish, also after a failure. `-analyze` without an output path keeps its workspace, which holds the report, and prints the path; set `EVIDW_KEEP_WORKSPACE=1` to keep the folders for debugging. Folders left by earlier versions are not removed.
-- ShimCache from Windows 7, Vista and Server 2008/2008 R2 was not read: these versions store paths as `\??\C:\...`, which the parser dropped, so analysis showed one placeholder row instead of the cache. Their layout is now parsed entry by entry, with the file time and the executed flag of each entry; Windows XP is still read only by the byte scan.
-- Velociraptor ZIPs lost event logs: extraction and analysis used long temporary folder names, so about half of the files were moved aside and logs with long names (TerminalServices, Windows Firewall and others) gave no events. Temporary folders now have short names, a file is moved aside only when Windows cannot hold its path, and a percent sign in a file name survives the round trip. A dirty SRUM database now says why it was not read.
-- Live collection now copies the Amcache hive that Windows keeps locked: when a normal copy is refused, an elevated collection reads it, with its LOG1/LOG2 transaction logs, directly from the NTFS volume, including files that are fragmented. Before, collection on current Windows always failed this step and exited with code 2. The Amcache CSV step now reports a failure when the hive could not be parsed completely (for example a hive loaded without its logs), and says it was skipped when no hive was collected; before, it reported an export in both cases.
-- Elevated analysis no longer writes to evidence hives: Amcache and ShimCache are read from a temporary copy of the hive and its transaction logs, so the analysis of a CyLR or Velociraptor collection no longer stops with "Evidence source changed" and an analyzed folder is left unchanged. Hives behind links or on network paths are not read, a hive that another program holds open for writing is reported as unreadable, and an unreadable transaction log is skipped with a note.
-- Collection no longer reaches network locations chosen by evidence: process images, file integrity, Startup, profile, browser, Jump List and memory-analysis paths on UNC, WebDAV, network or subst drives, or behind links to a share, are not opened and are listed as `Remote-NotRead` or `Redirected-NotRead`. Process images and integrity files are read through one non-reparsing local handle, and skipped items are noted in collection coverage. File symlinks inside a local folder remain a known limit.
-- Evidence signature checks now use cached certificates only and do not fetch certificate URLs.
-- Collect the modules loaded by each process (`loaded_modules.csv`) with hash and signature, read through one non-reparsing local handle, and add GH-MODULE-SIDELOAD-001 for unsigned modules that signed programs load from user-writable or drop locations.
-- Add missing key events from EVTX on case load, preserving collected CSVs and export selection; report older coverage and failed checks once per case.
-- Add GH-AUTORUN-002 for hidden Run targets, with stronger signals first and each command shown once.
-- Add GH-SECPRODUCT-001 for running programs that have the name of a third-party security product but not the signature of its vendor.
-- Show the suspicious services first in the evidence of GH-SVC-001; newer harmless services could hide them.
-- Do not add a path from the event text that ends at a space when the event has the full path; it made the service of Microsoft Defender look suspicious.
-- Prioritize suspicious system DLL names in Prefetch evidence and correct volume-root path checks.
-- Read one filtered CSV per event log in the timeline and the event views; a copy in the analysis folder no longer shows events twice.
-- Normalize `network_connections.txt` (`netstat -ano`) into `NetworkConnection` facts for non-UAC Windows cases across localized output, reading as UTF-8 (replacing malformed bytes rather than rejecting them, and skipping UTF-16 BOM files with a diagnostic) with 5 MiB and 50,000-connection limits plus truncation diagnostics and parser notes; carry PID in the validated `NetworkConnection_<lineNumber>_pid<PID>` fact ID and `Details` (`pid=<n>`) without emitting a host-unscoped `PID` entity, and ignore attacker-planted `network_connections.txt` inside UAC packages.
-- Add GH-NET-PRIVPORT-001 for TCP connections to private addresses (including IPv4-mapped IPv6) on uncommon registered ports, reading PID strictly from the anchored `NetworkConnection_<lineNumber>_pid<PID>` ID and correlating process paths and signers directly from `process_list.csv` rows (ignoring empty/non-digit PIDs, marking ambiguous paths and signer conflicts, noting ownership is correlated across two snapshots rather than proven, and attaching matching `Process` fact IDs via `RawRef` without altering `Process` facts), deduplicating evidence by `(program, remote endpoint)` with a single High tier (all `sideload=path` and `sideload=name` High lines ranked equally) ahead of Medium then numeric `RawRef` line order, and escalating to High only for programs matching strong GH-PF-SIDELOAD-001 Prefetch evidence by full drive-letter executable path (`X:\...`, trimming quotes and optional `\\?\`, case-insensitive, `/` to `\`, collapsing `.`/`..`; NT volume, UNC, and root-relative paths are not full paths) when both sides have one, or by executable file name otherwise (comparing `Name + ".exe"` case-insensitively when a pathless process row's `Name` has no extension, or as is when it has an extension; marked `sideload=path` or `sideload=name` on High evidence lines, with honest summary wording and bounded supporting Prefetch fact IDs).
-- Harden `BoundedWindowsEvidence` across Windows Guided Hunt rules to neutralize `|` field separators, C0/C1 controls, Unicode line/paragraph separators, bidi/format controls, and lone surrogates, and to truncate without splitting surrogate pairs.
-- Remove internal planning documents (`CURSOR_ENGINEERING_PLAN.md`, `REASONABLE_ENDPOINT_PLAN.md`, `V0_22_ENGINEERING_SPEC.md`, `V0_25_ENGINEERING_SPEC.md`) and the Cursor rule file that only repeated `AGENTS.md`; `SPEC.md` describes the current behaviour.
-- Remove a self-test that read a folder that exists on one developer machine only; it passed everywhere else without checking anything.
+## [0.31.0] — 2026-12-19
+
+> 本版主題：**不改動證據，並找出更多 Windows 線索**。v0.23.0 到 v0.30.0 以系統管理員分析資料夾時，Windows 可能寫入證據中的登錄檔，建議升級。既有 CSV 欄位與 JSON schema 不變；新增收集檔 `loaded_modules.csv`。
+
+### Security / Hardening
+- **以系統管理員分析不再寫入證據**：Amcache 與 ShimCache 改由登錄檔及其交易記錄的暫存複本讀取。分析 CyLR 或 Velociraptor 的資料不再因 "Evidence source changed" 中止，被分析的資料夾維持不變。位於連結後方或網路路徑的登錄檔不讀取；其他程式正開啟寫入的登錄檔回報為無法讀取；無法讀取的交易記錄會略過並註明。
+- **收集時不連線到證據指定的網路位置**：程序映像、檔案完整性、Startup、使用者設定檔、瀏覽器、Jump List 與記憶體分析的路徑若位於 UNC、WebDAV、網路磁碟或 subst 磁碟，或經由連結指向共用資料夾，均不開啟，列為 `Remote-NotRead` 或 `Redirected-NotRead`，並記入收集涵蓋範圍。程序映像與完整性檔案由同一個不跟隨連結的本機 handle 讀取。
+- **簽章檢查只用快取憑證**：檢查證據的簽章時不再下載憑證中的網址。
+- **Windows 規則的證據文字**：`BoundedWindowsEvidence` 現在替換 `|` 分隔符號、C0/C1 控制字元、Unicode 行與段落分隔、雙向文字與格式控制字元及單獨的 surrogate，截斷時不拆開 surrogate pair。
+
+### Added
+- **各程序載入的模組**：收集 `loaded_modules.csv`，含雜湊與簽章。新規則 `GH-MODULE-SIDELOAD-001` 找出有簽章的程式由使用者可寫或投放位置載入的未簽章模組。
+- **網路連線 facts**：非 UAC 的 Windows 案件將 `network_connections.txt`（`netstat -ano`，含各語系輸出）轉為 `NetworkConnection` facts，PID 保留於 fact ID 與 `Details`。上限 5 MiB 與 50,000 筆連線，超過時顯示診斷；UAC 封裝內的同名檔案不採用。
+- **`GH-NET-PRIVPORT-001`**：程式以不常見的已註冊連接埠連線到私有位址（含 IPv4-mapped IPv6）。程式同時符合 `GH-PF-SIDELOAD-001` 的強證據時為 High，並標示依完整路徑（`sideload=path`）或檔名（`sideload=name`）比對。連線與程序取自兩次快照，所屬關係是對照結果而非證明。
+- **`GH-AUTORUN-002`**：隱藏的 Run 項目目標；較強的訊號優先，每個指令只列一次。
+- **`GH-SECPRODUCT-001`**：執行中的程式使用第三方資安產品的名稱，但沒有該廠商的簽章。
+- **載入時補回重要事件**：由 EVTX 補入收集 CSV 缺少的重要事件，不修改收集的 CSV 與匯出選取；較舊的涵蓋範圍與失敗的檢查每個案件只回報一次。
+- **收集鎖定中的 Amcache**：一般複製被拒時，以系統管理員執行的收集直接由 NTFS 磁碟區讀取 Amcache 與 LOG1/LOG2，包含分散儲存的檔案。先前在目前的 Windows 上此步驟一律失敗，並以代碼 2 結束。
+
+### Changed
+- `GH-SVC-001` 的證據先列可疑服務；先前較新的正常服務可能將其擠出。
+- Prefetch 證據優先列出可疑的系統 DLL 名稱，並修正磁碟根目錄路徑的判斷。
+- Amcache CSV 步驟在登錄檔無法完整解析時回報失敗，沒有收集到登錄檔時回報略過；先前兩者都顯示已匯出。
+
+### Fixed
+- **Velociraptor ZIP 遺漏事件記錄**：暫存資料夾名稱過長，約一半的檔案被移到他處，名稱較長的記錄（TerminalServices、Windows Firewall 等）沒有事件。暫存資料夾改用短名稱，僅在 Windows 無法容納路徑時才移動檔案；檔名中的百分比符號可正確還原。未正常關閉的 SRUM 資料庫現在會說明無法讀取的原因。
+- **Windows 7、Vista 與 Server 2008／2008 R2 的 ShimCache**：先前只顯示一列佔位資料；現在逐筆解析，含檔案時間與執行旗標。Windows XP 仍只以位元組掃描讀取。
+- **Timeline JSON 匯出**：控制字元、Unicode 行與段落分隔及不成對的 surrogate 現在會跳脫；先前實際案件的匯出檔可能不是有效的 JSON。
+- **暫存資料夾殘留**：`-analyze`、`-correlate`、`-diff`、`-graph` 結束或失敗後會刪除 %TEMP% 中解壓縮的證據與分析工作區。`-analyze` 未指定輸出路徑時保留含報告的工作區並顯示路徑；設定 `EVIDW_KEEP_WORKSPACE=1` 可保留資料夾供除錯。舊版留下的資料夾不會刪除。
+- **Microsoft Defender 服務誤報**：事件已有完整路徑時，不再加入事件文字中於空白處截斷的路徑。
+- **事件重複顯示**：時間軸與事件檢視每個記錄只讀一份 filtered CSV；分析資料夾中的複本不再使事件出現兩次。
+
+### Removed
+- 移除內部規劃文件與重複 `AGENTS.md` 的 Cursor 規則檔；目前行為以 `SPEC.md` 為準。
+- 移除只在單一開發電腦上有效的自我測試；它在其他電腦上不檢查任何內容也會通過。
+
+### Known Limitations
+- **登錄檔**：Amcache 與 ShimCache 仍需以系統管理員執行；服務、Run 機碼與 `System32\Tasks` 尚未由原始檔案解析。
+- **其他工具的資料夾**：其中的 LNK、Jump List 與 USN Journal 尚未轉為 facts；Velociraptor 以 `.idx` 記錄的稀疏檔案不會重建。
+- **收集**：本機資料夾內的檔案符號連結仍可能被跟隨。
+- **偵測涵蓋**：沒有線索不代表沒有異常。
 
 ## [0.30.0] — 2026-12-14
 
