@@ -23,6 +23,8 @@ namespace IR_Collect.Collectors
         public bool IsComplete { get; set; }
         public List<OleCompoundStream> Streams { get; private set; }
         public List<string> Warnings { get; private set; }
+        /// <summary>All problems found; Warnings keeps only the first ones.</summary>
+        public int WarningCount { get; set; }
     }
 
     /// <summary>
@@ -72,7 +74,10 @@ namespace IR_Collect.Collectors
         private static void AddWarning(OleCompoundFileResult result, string warning)
         {
             const int MaxWarnings = 16;
-            if (result == null || result.Warnings.Count >= MaxWarnings)
+            if (result == null)
+                return;
+            result.WarningCount++;
+            if (result.Warnings.Count >= MaxWarnings)
                 return;
             result.Warnings.Add(string.IsNullOrWhiteSpace(warning) ? "CFB parser reported incomplete input." : warning);
         }

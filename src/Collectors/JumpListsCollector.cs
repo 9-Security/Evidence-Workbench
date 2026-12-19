@@ -19,8 +19,10 @@ namespace IR_Collect.Collectors
         public List<string> Paths { get; private set; }
         public string ParserMode { get; set; }
         public bool FallbackUsed { get; set; }
+        public bool LimitReached { get; internal set; }
         public List<string> Warnings { get; private set; }
         internal int TextPositions;
+        internal bool TextLimitReached;
     }
 
     public static class JumpListsCollector
@@ -403,8 +405,9 @@ namespace IR_Collect.Collectors
 
             ExtractPathsFromText(Encoding.Unicode.GetString(data), paths, seen, extraction);
             ExtractPathsFromText(Encoding.ASCII.GetString(data), paths, seen, extraction);
-            if (extraction.TextPositions > MaxTextPositions)
+            if (extraction.TextLimitReached)
             {
+                extraction.LimitReached = true;
                 extraction.FallbackUsed = true;
                 AddExtractionWarning(extraction, "Jump List text scan stopped at the supported 65536-position limit.");
             }
@@ -417,42 +420,49 @@ namespace IR_Collect.Collectors
             if (string.IsNullOrEmpty(text))
                 return;
             // MergePaths already knows at most MaxExtractedPaths. One extra beyond twice
-            // that bound preserves both the output and its overflow warning.
+            // that bound, in every loop below, preserves both the output and its overflow warning.
             const int candidateLimit = 2 * MaxExtractedPaths + 1;
-            for (char drive = 'A'; drive <= 'Z' && paths.Count < MaxExtractedPaths; drive++)
+            for (char drive = 'A'; drive <= 'Z' && paths.Count < candidateLimit; drive++)
             {
                 string pattern = drive + ":\\";
                 int idx = 0;
                 while (paths.Count < candidateLimit && idx < text.Length && (idx = text.IndexOf(pattern, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
                 {
-                    if (++extraction.TextPositions > MaxTextPositions) return;
+                    if (!TakeTextPosition(extraction)) return;
                     AddTextCandidate(text, idx, paths, seen);
                     idx += pattern.Length;
                 }
             }
 
             string[] destinationPrefixes = { "https://", "http://", "knownfolder:" };
-            for (int p = 0; p < destinationPrefixes.Length && paths.Count < MaxExtractedPaths; p++)
+            for (int p = 0; p < destinationPrefixes.Length && paths.Count < candidateLimit; p++)
             {
                 string prefix = destinationPrefixes[p];
                 int idx = 0;
                 while (paths.Count < candidateLimit && idx < text.Length &&
                     (idx = text.IndexOf(prefix, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
                 {
-                    if (++extraction.TextPositions > MaxTextPositions) return;
+                    if (!TakeTextPosition(extraction)) return;
                     AddTextCandidate(text, idx, paths, seen);
                     idx += prefix.Length;
                 }
             }
 
             int unc = 0;
-            while (paths.Count < MaxExtractedPaths && unc < text.Length &&
+            while (paths.Count < candidateLimit && unc < text.Length &&
                 (unc = text.IndexOf("\\\\", unc, StringComparison.Ordinal)) >= 0)
             {
-                if (++extraction.TextPositions > MaxTextPositions) return;
+                if (!TakeTextPosition(extraction)) return;
                 AddTextCandidate(text, unc, paths, seen);
                 unc += 2;
             }
+        }
+
+        private static bool TakeTextPosition(JumpListPathExtractionResult extraction)
+        {
+            if (extraction.TextPositions >= MaxTextPositions) extraction.TextLimitReached = true;
+            else extraction.TextPositions++;
+            return !extraction.TextLimitReached;
         }
 
         private static void AddTextCandidate(string text, int start, List<string> paths, HashSet<string> seen)
@@ -505,6 +515,7 @@ namespace IR_Collect.Collectors
                 {
                     AddExtractionWarning(extraction, "Jump List path output reached the supported 4096-entry limit.");
                     extraction.FallbackUsed = true;
+                    extraction.LimitReached = true;
                     return;
                 }
                 extraction.Paths.Add(candidate);
