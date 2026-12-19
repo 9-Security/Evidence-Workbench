@@ -18,5 +18,5 @@ using System.Runtime.InteropServices;
 [assembly: ComVisible(false)]
 
 // Version information (see docs/CHANGELOG.md)
-[assembly: AssemblyVersion("0.31.0.0")]
-[assembly: AssemblyFileVersion("0.31.0.0")]
+[assembly: AssemblyVersion("0.31.1.0")]
+[assembly: AssemblyFileVersion("0.31.1.0")]

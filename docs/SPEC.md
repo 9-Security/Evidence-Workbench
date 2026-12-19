@@ -1,7 +1,7 @@
 # 9SEC Evidence Workbench 開發規格手冊 (Development Specification)
 
 **專案名稱**: 9SEC Evidence Workbench
-**版本**: v0.31.0
+**版本**: v0.31.1
 **最後更新時間**: 2026-12-19
 **開發者**: Antigravity (collaborating with User)
 
@@ -23,6 +23,7 @@
 
 | 版本 | 日期 | 變更類型 | 變更內容摘要 |
 | :--- | :--- | :--- | :--- |
+| **v0.31.1** | 2026-12-19 | **Bounded Jump List text scan** | 特製或損壞的 Jump List 檔案不再使收集停滯：路徑掃描改為線性時間，每檔最多檢查 65,536 個位置，超過時於 `Details` 註明。欄位與 schema 不變。 |
 | **v0.31.0** | 2026-12-19 | **Evidence left unchanged and new Windows leads** | Amcache 與 ShimCache 改由登錄檔的暫存複本讀取，不再寫入證據；收集不開啟證據指定的網路路徑，簽章檢查只用快取憑證；新增 `loaded_modules.csv`、`NetworkConnection` facts 與 4 條 Windows 規則；收集鎖定中的 Amcache；載入時由 EVTX 補回重要事件；修正 Velociraptor 長檔名、Windows 7 ShimCache、Timeline JSON 控制字元與暫存資料夾殘留。既有欄位與 schema 不變。 |
 | **v0.30.0** | 2026-12-14 | **Host time zone and graded Windows rules** | 沒有時區的時間以受調查主機的時區換算，未知時顯示警告；RDP、SMB、可疑路徑、側載與服務規則依證據分級；辨識寫入具名管道的服務；2 GiB 內的 auth log 以串流讀取。欄位與 schema 不變。 |
 | **v0.29.0** | 2026-12-14 | **Windows folders of other collectors** | 依 Windows 原始路徑辨識 KAPE、Velociraptor、CyLR 與手動複製的資料，每個 Case 只讀一個 Windows 安裝；事件記錄上限保留最新事件與重要事件並警告略過範圍，舊案件自動由 EVTX 重讀；事件編號需與 provider 相符。欄位與 schema 不變。 |

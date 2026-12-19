@@ -20,11 +20,14 @@ namespace IR_Collect.Collectors
         public string ParserMode { get; set; }
         public bool FallbackUsed { get; set; }
         public List<string> Warnings { get; private set; }
+        internal int TextPositions;
     }
 
     public static class JumpListsCollector
     {
         private const int MaxExtractedPaths = 4096;
+        /// <summary>Text positions checked per file. Each one can copy 1,024 characters, so repeated prefixes need a limit of their own.</summary>
+        private const int MaxTextPositions = 65536;
 
         public static void Collect(string outputDir)
         {
@@ -220,14 +223,14 @@ namespace IR_Collect.Collectors
 
                     MergePaths(extraction, seen, ExtractPathsFromLnkStructures(stream.Data));
                     int beforeContent = extraction.Paths.Count;
-                    MergePaths(extraction, seen, ExtractPathsFromContent(stream.Data));
+                    MergePaths(extraction, seen, ExtractPathsFromContent(stream.Data, extraction));
                     if (extraction.Paths.Count > beforeContent)
                         streamContentFallback = true;
                 }
 
                 int beforeRawFallback = extraction.Paths.Count;
                 MergePaths(extraction, seen, ExtractPathsFromLnkStructures(data));
-                MergePaths(extraction, seen, ExtractPathsFromContent(data));
+                MergePaths(extraction, seen, ExtractPathsFromContent(data, extraction));
                 if (extraction.Paths.Count > beforeRawFallback)
                 {
                     extraction.FallbackUsed = true;
@@ -252,7 +255,7 @@ namespace IR_Collect.Collectors
                 extraction.ParserMode = "ByteScanFallback";
                 extraction.FallbackUsed = true;
                 MergePaths(extraction, seen, ExtractPathsFromLnkStructures(data));
-                MergePaths(extraction, seen, ExtractPathsFromContent(data));
+                MergePaths(extraction, seen, ExtractPathsFromContent(data, extraction));
                 AddExtractionWarning(extraction, "Input is not an OLE-CFB container; bounded LNK/content scan was used.");
             }
             return extraction;
@@ -391,28 +394,38 @@ namespace IR_Collect.Collectors
             return sb.ToString().Trim();
         }
 
-        private static List<string> ExtractPathsFromContent(byte[] data)
+        private static List<string> ExtractPathsFromContent(byte[] data, JumpListPathExtractionResult extraction)
         {
             var paths = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (data == null || data.Length == 0)
                 return paths;
 
-            ExtractPathsFromText(Encoding.Unicode.GetString(data), paths, seen);
-            ExtractPathsFromText(Encoding.ASCII.GetString(data), paths, seen);
+            ExtractPathsFromText(Encoding.Unicode.GetString(data), paths, seen, extraction);
+            ExtractPathsFromText(Encoding.ASCII.GetString(data), paths, seen, extraction);
+            if (extraction.TextPositions > MaxTextPositions)
+            {
+                extraction.FallbackUsed = true;
+                AddExtractionWarning(extraction, "Jump List text scan stopped at the supported 65536-position limit.");
+            }
             return paths;
         }
 
-        private static void ExtractPathsFromText(string text, List<string> paths, HashSet<string> seen)
+        private static void ExtractPathsFromText(string text, List<string> paths, HashSet<string> seen,
+            JumpListPathExtractionResult extraction)
         {
             if (string.IsNullOrEmpty(text))
                 return;
+            // MergePaths already knows at most MaxExtractedPaths. One extra beyond twice
+            // that bound preserves both the output and its overflow warning.
+            const int candidateLimit = 2 * MaxExtractedPaths + 1;
             for (char drive = 'A'; drive <= 'Z' && paths.Count < MaxExtractedPaths; drive++)
             {
                 string pattern = drive + ":\\";
                 int idx = 0;
-                while (idx < text.Length && (idx = text.IndexOf(pattern, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+                while (paths.Count < candidateLimit && idx < text.Length && (idx = text.IndexOf(pattern, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
                 {
+                    if (++extraction.TextPositions > MaxTextPositions) return;
                     AddTextCandidate(text, idx, paths, seen);
                     idx += pattern.Length;
                 }
@@ -423,9 +436,10 @@ namespace IR_Collect.Collectors
             {
                 string prefix = destinationPrefixes[p];
                 int idx = 0;
-                while (idx < text.Length &&
+                while (paths.Count < candidateLimit && idx < text.Length &&
                     (idx = text.IndexOf(prefix, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
                 {
+                    if (++extraction.TextPositions > MaxTextPositions) return;
                     AddTextCandidate(text, idx, paths, seen);
                     idx += prefix.Length;
                 }
@@ -435,6 +449,7 @@ namespace IR_Collect.Collectors
             while (paths.Count < MaxExtractedPaths && unc < text.Length &&
                 (unc = text.IndexOf("\\\\", unc, StringComparison.Ordinal)) >= 0)
             {
+                if (++extraction.TextPositions > MaxTextPositions) return;
                 AddTextCandidate(text, unc, paths, seen);
                 unc += 2;
             }
@@ -442,7 +457,7 @@ namespace IR_Collect.Collectors
 
         private static void AddTextCandidate(string text, int start, List<string> paths, HashSet<string> seen)
         {
-            bool knownFolder = text.IndexOf("knownfolder:", start, StringComparison.OrdinalIgnoreCase) == start;
+            bool knownFolder = string.Compare(text, start, "knownfolder:", 0, "knownfolder:".Length, StringComparison.OrdinalIgnoreCase) == 0;
             int end = start;
             while (end < text.Length && end - start < 1024)
             {
