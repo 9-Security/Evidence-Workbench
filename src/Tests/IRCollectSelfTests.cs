@@ -167,6 +167,7 @@ namespace IR_Collect.Tests
             failed += RunOne("EvidenceManifest_missing_root_is_incomplete", EvidenceManifest_missing_root_is_incomplete, sb) ? 0 : 1;
             failed += RunOne("RunToFile_streams_output_and_cleans_on_failure", RunToFile_streams_output_and_cleans_on_failure, sb) ? 0 : 1;
             failed += RunOne("MemoryRecord_args_governance_note_round_trips", MemoryRecord_args_governance_note_round_trips, sb) ? 0 : 1;
+            failed += RunOne("Tree_lnk_structured_metadata", Tree_lnk_structured_metadata, sb) ? 0 : 1;
             failed += RunOne("Lnk_parser_reads_unicode_and_ansi_local_base_path", Lnk_parser_reads_unicode_and_ansi_local_base_path, sb) ? 0 : 1;
             failed += RunOne("JumpList_ole_cfb_reassembles_regular_and_mini_streams", JumpList_ole_cfb_reassembles_regular_and_mini_streams, sb) ? 0 : 1;
             failed += RunOne("JumpList_ole_cfb_malformed_chains_degrade_safely", JumpList_ole_cfb_malformed_chains_degrade_safely, sb) ? 0 : 1;
@@ -4899,6 +4900,143 @@ namespace IR_Collect.Tests
             header.CopyTo(all, 0);
             li.CopyTo(all, header.Length);
             return all;
+        }
+
+        private static bool Tree_lnk_structured_metadata()
+        {
+            foreach (int drive in new[] { 2, 3, 5 })
+            {
+                byte[] b = new byte[160];
+                Action<int,uint> put = (p,v) => Array.Copy(BitConverter.GetBytes(v),0,b,p,4);
+                put(0,76); Array.Copy(new Guid("00021401-0000-0000-C000-000000000046").ToByteArray(),0,b,4,16);
+                put(20,2); put(76,84); put(80,28); put(84,1); put(88,28); put(92,52); put(100,80);
+                put(104,24); put(108,(uint)drive); put(112,0x12345678); put(116,16);
+                Array.Copy(System.Text.Encoding.ASCII.GetBytes("VOL"),0,b,120,3);
+                Array.Copy(System.Text.Encoding.ASCII.GetBytes("E:\\sample.txt"),0,b,128,13);
+                var parsed = IR_Collect.Analysis.TreeLnkParser.Parse(b).Fields;
+                if (!parsed.ContainsKey("Path") || parsed["VolumeSerial"] != "12345678") return false;
+                if (parsed["DriveType"] != (drive==2?"removable":drive==5?"CD-ROM":"fixed")) return false;
+                for(int n=0;n<160;n++) if(IR_Collect.Analysis.TreeLnkParser.Parse(b.Take(n).ToArray()).Fields.Count!=0)return false;
+                byte[] invalidTime = (byte[])b.Clone();
+                Array.Copy(BitConverter.GetBytes(long.MaxValue), 0, invalidTime, 28, 8);
+                var result = IR_Collect.Analysis.TreeLnkParser.Parse(invalidTime).Fields;
+                if (result.Count == 0 || result["TargetCreated"] != "") return false;
+                byte[] pastEnd = (byte[])b.Clone();
+                Array.Copy(BitConverter.GetBytes((uint)85), 0, pastEnd, 92, 4);
+                if (IR_Collect.Analysis.TreeLnkParser.Parse(pastEnd).Fields.Count != 0) return false;
+                byte[] joined = (byte[])b.Clone();
+                joined[156] = (byte)'x';
+                if (IR_Collect.Analysis.TreeLnkParser.Parse(joined).Fields["Path"] != @"E:\sample.txt\x") return false;
+                byte[] oversize = new byte[1048577];
+                Array.Copy(b, oversize, b.Length);
+                if (IR_Collect.Analysis.TreeLnkParser.Parse(oversize).Fields.Count != 0) return false;
+                byte[] atLimit = new byte[1048576];
+                Array.Copy(b, atLimit, b.Length);
+                if (IR_Collect.Analysis.TreeLnkParser.Parse(atLimit).Fields.Count == 0) return false;
+                byte[] stringOverrun = b.Take(78).ToArray();
+                Array.Copy(BitConverter.GetBytes((uint)132), 0, stringOverrun, 20, 4);
+                stringOverrun[76] = 2;
+                if (IR_Collect.Analysis.TreeLnkParser.Parse(stringOverrun).Fields.Count != 0) return false;
+                put(76,uint.MaxValue); if(IR_Collect.Analysis.TreeLnkParser.Parse(b).Fields.Count!=0)return false;
+            }
+            byte[] unc = new byte[160];
+            Action<int,uint> set = (p,v) => Array.Copy(BitConverter.GetBytes(v),0,unc,p,4);
+            set(0,76); Array.Copy(new Guid("00021401-0000-0000-C000-000000000046").ToByteArray(),0,unc,4,16);
+            set(20,2); set(76,84); set(80,28); set(84,2); set(96,28); set(100,76);
+            set(104,48); set(112,20);
+            byte[] share = System.Text.Encoding.ASCII.GetBytes(@"\\server\share"); Array.Copy(share,0,unc,124,share.Length);
+            unc[152]=(byte)'x';
+            for (int length = 76; length < 160; length++)
+                if (IR_Collect.Analysis.TreeLnkParser.Parse(unc.Take(length).ToArray()).Fields.Count != 0) return false;
+            // Unicode suffix starts at offset 36; no terminator, including an odd byte tail.
+            foreach (int length in new[] { 115, 116 })
+            {
+                byte[] wide = new byte[length];
+                Array.Copy(unc, wide, 76);
+                Array.Copy(BitConverter.GetBytes((uint)(length - 76)), 0, wide, 76, 4);
+                Array.Copy(BitConverter.GetBytes((uint)36), 0, wide, 80, 4);
+                Array.Copy(BitConverter.GetBytes((uint)36), 0, wide, 108, 4);
+                for (int offset = 112; offset < length; offset++) wide[offset] = 65;
+                if (IR_Collect.Analysis.TreeLnkParser.Parse(wide).Fields.Count != 0) return false;
+            }
+            var network = IR_Collect.Analysis.TreeLnkParser.Parse(unc).Fields;
+            if (!network.ContainsKey("NetworkShare") || network["DriveType"] != "network") return false;
+            string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "lnk-synthetic-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string rel = "C/Users/profile/AppData/Roaming/Microsoft/Windows/Recent/sample.lnk";
+                string file = System.IO.Path.Combine(root, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)); System.IO.File.WriteAllBytes(file,unc);
+                var warnings = new List<string>();
+                var tree = IR_Collect.Analysis.WindowsTreeIntake.Inspect(root, new[] { new IR_Collect.Analysis.EvidenceFile { RelPath=rel, SizeBytes=unc.Length } }, warnings);
+                if(tree != null) return false;
+                var manifest = new List<IR_Collect.Analysis.EvidenceFile>();
+                manifest.Add(new IR_Collect.Analysis.EvidenceFile { RelPath = "C/Windows/System32/config/SYSTEM", SizeBytes = 1 });
+                for (int index = 0; index < 5001; index++)
+                    manifest.Add(new IR_Collect.Analysis.EvidenceFile { RelPath = "C/Users/profile/Desktop/" + index.ToString("D4") + ".lnk", SizeBytes = 160 });
+                tree = IR_Collect.Analysis.WindowsTreeIntake.Inspect(root, manifest, warnings);
+                if (tree == null || tree.LnkFiles.Count != 5000 || !warnings.Any(w => w.Contains("5,000"))) return false;
+                tree.LnkFiles.Clear();
+                tree.LnkFiles.Add(new IR_Collect.Analysis.TreeLnkFile { FilePath = file, Profile = "profile", OriginalPath = rel, RelativePath = rel.Substring(2) });
+                tree.SystemHivePath = null;
+                var caseData = new IR_Collect.Analysis.CaseData { ExtractPath = root, WindowsTree = tree };
+                DateTime stamp = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+                caseData.MftEntries.Add(new IR_Collect.MFT.MftParser.MftEntry { InUse = true, FullPath = rel.Substring(2).Replace('/', (char)92), StdCreated = stamp, StdModified = stamp, StdAccessed = stamp });
+                var facts = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData);
+                var linkFact = facts.Facts.Single(f => f.Source == "RecentFiles");
+                if (!linkFact.ParserNote.Contains("$MFT")) return false;
+                foreach (string timeKey in new[] { "LnkCreated", "LnkModified", "LnkAccessed" })
+                    if (!linkFact.EntityRefs.Any(e => e.Type == timeKey && e.Value == stamp.ToString("o"))) return false;
+                caseData.MftEntries[0].FullPath = @"\Backup\" + rel.Substring(2).Replace('/', (char)92);
+                var backup = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData).Facts.Single(f => f.Source == "RecentFiles");
+                if (!backup.ParserNote.Contains("no unique in-use")) return false;
+                caseData.MftEntries[0].FullPath = rel.Substring(2).Replace('/', (char)92);
+                tree.LnkFiles[0].OriginalPath = "C/Users/profile/Desktop/100% original.lnk";
+                var renamed = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData).Facts.Single(f => f.Source == "RecentFiles");
+                if (!renamed.EntityRefs.Any(e => e.Type == "LnkFileName" && e.Value == "100% original.lnk")) return false;
+                caseData.MftEntries[0].InUse = false;
+                var fallback = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData).Facts.Single(f => f.Source == "RecentFiles");
+                if (!fallback.ParserNote.Contains("no unique in-use")) return false;
+                caseData.MftEntries.Add(new IR_Collect.MFT.MftParser.MftEntry { InUse = true, FullPath = caseData.MftEntries[0].FullPath, StdCreated = stamp, StdModified = stamp, StdAccessed = stamp });
+                var live = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData).Facts.Single(f => f.Source == "RecentFiles");
+                if (!live.EntityRefs.Any(e => e.Type == "LnkModified" && e.Value == stamp.ToString("o"))) return false;
+                caseData.MftEntries[0].InUse = true;
+                var ambiguous = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData).Facts.Single(f => f.Source == "RecentFiles");
+                if (!ambiguous.ParserNote.Contains("no unique in-use") || ambiguous.EntityRefs.Any(e => e.Type == "ParserNote")) return false;
+                byte[] textLink = new byte[76 + 2 + 10000];
+                BitConverter.GetBytes(76).CopyTo(textLink, 0);
+                new Guid("00021401-0000-0000-C000-000000000046").ToByteArray().CopyTo(textLink, 4);
+                BitConverter.GetBytes(4).CopyTo(textLink, 20);
+                BitConverter.GetBytes((ushort)10000).CopyTo(textLink, 76);
+                for (int i = 78; i < textLink.Length; i++) textLink[i] = 65;
+                var asciiFields = IR_Collect.Analysis.TreeLnkParser.Parse(textLink).Fields;
+                if (asciiFields.ContainsKey("ParserNote") || asciiFields["Description"].Length != 4096 || !asciiFields.ContainsKey("DescriptionNote")) return false;
+                for (int i = 78; i < textLink.Length; i++) textLink[i] = 128;
+                var ansiFields = IR_Collect.Analysis.TreeLnkParser.Parse(textLink).Fields;
+                if (ansiFields["Description"][0] != '?' || ansiFields["RawBytesHex"].Length != 8192 || !ansiFields.ContainsKey("RawBytesHexNote") || !ansiFields["ParserNote"].Contains("source code page unknown")) return false;
+                string unicodeText = new string('A', 4095) + char.ConvertFromUtf32(0x1F600);
+                byte[] unicodeLink = new byte[78 + unicodeText.Length * 2];
+                Array.Copy(textLink, unicodeLink, 76);
+                BitConverter.GetBytes(132).CopyTo(unicodeLink, 20);
+                BitConverter.GetBytes((ushort)unicodeText.Length).CopyTo(unicodeLink, 76);
+                System.Text.Encoding.Unicode.GetBytes(unicodeText).CopyTo(unicodeLink, 78);
+                System.IO.File.WriteAllBytes(file, unicodeLink);
+                var unicodeFact = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData).Facts.Single(f => f.Source == "RecentFiles");
+                if (unicodeFact.EntityRefs.Single(e => e.Type == "Description").Value.Length != 4095) return false;
+                new System.Text.UTF8Encoding(false, true).GetBytes(SerializeFactJson(unicodeFact));
+                System.IO.File.WriteAllBytes(file, textLink);
+                var templateLink = tree.LnkFiles[0];
+                for (int i = 1; i < 5000; i++) tree.LnkFiles.Add(templateLink);
+                var bounded = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData);
+                if (bounded.Facts.Count(f => f.Source == "RecentFiles") >= 5000 || !caseData.LoadWarnings.Any(w => w.Contains("text-budget-limited"))) return false;
+                tree.LnkFiles.Clear(); tree.LnkFiles.Add(templateLink);
+                System.IO.File.WriteAllBytes(file, new byte[1048577]);
+                if (IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(caseData).Facts.Any(f => f.Source == "RecentFiles")) return false;
+
+            }
+            finally { if(System.IO.Directory.Exists(root)) System.IO.Directory.Delete(root,true); }
+            return IR_Collect.Analysis.WindowsTreeIntake.IsWindowsArtifactPath("C/Users/profile/AppData/Roaming/Microsoft/Windows/Recent/sample.lnk") &&
+                IR_Collect.Analysis.WindowsTreeIntake.IsWindowsArtifactPath("C/Users/profile/Desktop/sample.lnk");
         }
 
         private static bool Lnk_parser_reads_unicode_and_ansi_local_base_path()

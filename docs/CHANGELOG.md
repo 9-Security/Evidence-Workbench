@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- Windows folder trees and third-party ZIPs (KAPE, Velociraptor, CyLR) now give shortcut facts: `.lnk` files in each profile's Recent and Desktop folders are read for target path, network share, drive type, volume label and serial, and target times.
+
 ## [0.31.0] — 2026-12-19
 
 > 本版主題：**不改動證據，並找出更多 Windows 線索**。v0.23.0 到 v0.30.0 以系統管理員分析資料夾時，Windows 可能寫入證據中的登錄檔，建議升級。既有 CSV 欄位與 JSON schema 不變；新增收集檔 `loaded_modules.csv`。
