@@ -181,6 +181,7 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 
 ## 最近更新 (Recent Updates)
 
+- **v0.31.1（2026-12-19）**：特製或損壞的 Jump List 檔案不再使收集停滯。欄位與 schema 不變。
 - **v0.31.0（2026-12-19）**：以系統管理員分析時不再改動證據的登錄檔；收集時不連線到證據指定的網路位置；新增側載模組、私有位址連線、隱藏 Run 項目與假冒資安產品規則；收集被鎖定的 Amcache 與各程序載入的模組；修正 Velociraptor ZIP 遺漏事件記錄與 Windows 7 ShimCache。既有 CSV 欄位與 JSON schema 不變，新增 `loaded_modules.csv`。
 - **v0.30.0（2026-12-14）**：時間一律以受調查主機的時區換算；Windows 規則依證據分級，正常活動不再標為 High；辨識具名管道服務；讀取大型 Linux 登入記錄。欄位與 schema 不變。
 - **v0.29.0（2026-12-14）**：可直接分析 KAPE、Velociraptor、CyLR 與手動複製的 Windows 資料夾；事件記錄超過上限時改為保留最新事件並警告；事件編號需與來源相符。欄位與 schema 不變。

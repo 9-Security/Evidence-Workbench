@@ -9,6 +9,16 @@
 
 - Windows folder trees and third-party ZIPs (KAPE, Velociraptor, CyLR) now give shortcut facts: `.lnk` files in each profile's Recent and Desktop folders are read for target path, network share, drive type, volume label and serial, and target times.
 
+## [0.31.1] — 2026-12-19
+
+> 本版只修正一個問題：**特製或損壞的 Jump List 檔案會使收集停滯**。受影響版本為 v0.25.2 到 v0.31.0，建議升級。既有 CSV 欄位與 JSON schema 不變。
+
+### Security / Hardening
+- **Jump List 路徑掃描改為線性時間**：先前所需時間隨檔案大小的平方增加，一般使用者資料夾中一個 256 KB 的檔案約需兩分鐘，接近 16 MiB 上限的檔案可使收集實際上無法完成。現在每個檔案最多檢查 65,536 個文字位置，也不再保留超過上限的暫存路徑；達到上限時於 `Details` 註明。一般 Jump List 的輸出不變。
+
+### Known Limitations
+- 與 v0.31.0 相同。
+
 ## [0.31.0] — 2026-12-19
 
 > 本版主題：**不改動證據，並找出更多 Windows 線索**。v0.23.0 到 v0.30.0 以系統管理員分析資料夾時，Windows 可能寫入證據中的登錄檔，建議升級。既有 CSV 欄位與 JSON schema 不變；新增收集檔 `loaded_modules.csv`。

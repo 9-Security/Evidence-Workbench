@@ -172,6 +172,7 @@ namespace IR_Collect.Tests
             failed += RunOne("JumpList_ole_cfb_reassembles_regular_and_mini_streams", JumpList_ole_cfb_reassembles_regular_and_mini_streams, sb) ? 0 : 1;
             failed += RunOne("JumpList_ole_cfb_malformed_chains_degrade_safely", JumpList_ole_cfb_malformed_chains_degrade_safely, sb) ? 0 : 1;
             failed += RunOne("JumpList_scan_finds_multiple_nonzero_offset_lnks", JumpList_scan_finds_multiple_nonzero_offset_lnks, sb) ? 0 : 1;
+            failed += RunOne("JumpList_text_scan_is_bounded", JumpList_text_scan_is_bounded, sb) ? 0 : 1;
             failed += RunOne("JumpList_content_fallback_preserves_destination_types", JumpList_content_fallback_preserves_destination_types, sb) ? 0 : 1;
             failed += RunOne("MftRunList_parses_valid_and_survives_truncation", MftRunList_parses_valid_and_survives_truncation, sb) ? 0 : 1;
             failed += RunOne("MftNormalizer_action_reflects_timestamp_source", MftNormalizer_action_reflects_timestamp_source, sb) ? 0 : 1;
@@ -5097,6 +5098,27 @@ namespace IR_Collect.Tests
             return string.Equals(parsedFirst, firstPath, StringComparison.Ordinal) && consumed == first.Length &&
                 paths.Contains(firstPath, StringComparer.OrdinalIgnoreCase) &&
                 paths.Contains(secondPath, StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The scan of a hostile file once took time that grew with the square of its size.</summary>
+        private static bool JumpList_text_scan_is_bounded()
+        {
+            string[] repeated = { "C:\\x\0", "C:\\", "\\\\s\\" };
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            foreach (string pattern in repeated)
+            {
+                byte[] unit = Encoding.ASCII.GetBytes(pattern);
+                var data = new byte[4 * 1024 * 1024];
+                for (int i = 0; i < data.Length; i++) data[i] = unit[i % unit.Length];
+                JumpListPathExtractionResult result = JumpListsCollector.ExtractJumpListPathsWithDiagnostics(data);
+                if (result.Paths.Count == 0 || !result.FallbackUsed ||
+                    !result.Warnings.Any(w => w.Contains("65536-position limit"))) return false;
+            }
+            string distinct = string.Concat(Enumerable.Range(0, 20000).Select(i => "C:\\" + i + "\0"));
+            JumpListPathExtractionResult capped = JumpListsCollector.ExtractJumpListPathsWithDiagnostics(Encoding.ASCII.GetBytes(distinct));
+            return capped.Paths.Count == 4096 && capped.Paths[4095] == "C:\\4095" &&
+                capped.Warnings.Any(w => w.Contains("4096-entry limit")) &&
+                !capped.Warnings.Any(w => w.Contains("position limit")) && timer.Elapsed.TotalSeconds < 60;
         }
 
         private static bool JumpList_content_fallback_preserves_destination_types()

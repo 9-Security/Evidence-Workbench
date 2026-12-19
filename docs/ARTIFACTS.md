@@ -2,7 +2,7 @@
 
 **最後更新**: 2026-12-19
 
-**對齊版本**: v0.31.0
+**對齊版本**: v0.31.1
 
 Load-time key-event supplements use the existing `EventLogs/*_filtered.csv` schema in the analysis workspace. Added rows have UTC `Z` timestamps and precede unchanged original rows; collected files remain intact. The registered derivative follows the normal EventLog normalizer, Fact Store, timeline and full LOG JSON export pipeline. No new collection artifact or export schema is introduced.
 
@@ -27,7 +27,7 @@ Load-time key-event supplements use the existing `EventLogs/*_filtered.csv` sche
 - [!] **特權帳號**: 不直接列舉 Administrators 群組成員；需由原始 `SAM` hive 離線分析.
 - [!] **RDP/SMB/VPN**: Event Log 仍是重要來源，但已另外補入 `logon_sessions.csv`、`network_resources.csv`、`server_connections.csv`、`stored_credentials.txt` (`cmdkey /list`) 與 `kerberos_tickets.txt` (`klist`) 等非 Event-Log 線索，可在弱日誌情境下保留部分身分與橫向移動可觀測性。
 - [v] **ShellBags (資料夾檢視/路徑跡證)**: 匯出 `Registry\ShellBags_<SID>.reg`（BagMRU/Bags）；平台另自動產生 `Registry\shellbags.csv`（第一階段路徑片段／MRU／parser notes；Fact Store／Timeline／UI）。完整細節還原仍可用 Eric Zimmerman ShellBags Explorer 等外部工具。
-- [!] **Jump List 目的地還原**: `.automaticDestinations-ms` 會經 bounded OLE-CFB FAT／DIFAT／miniFAT 與 regular/mini stream 重組後解析 MS-SHLLINK；非 CFB／損壞資料另走 bounded A-Z／UNC／HTTP(S)／known-folder fallback。結果寫入 `jump_lists.csv` 並串接 Fact Store／Timeline，`Details` 與 Fact provenance 會揭露 parser/fallback。每檔最多 4,096 個去重目的地；本機對 JLECmd 差異驗證 path recall 為 162/172（94.2%）。完整 shell-item／Target IDList 尚未涵蓋，raw `.automaticDestinations-ms` / `.customDestinations-ms` 必須保留供深度分析。
+- [!] **Jump List 目的地還原**: `.automaticDestinations-ms` 會經 bounded OLE-CFB FAT／DIFAT／miniFAT 與 regular/mini stream 重組後解析 MS-SHLLINK；非 CFB／損壞資料另走 bounded A-Z／UNC／HTTP(S)／known-folder fallback。結果寫入 `jump_lists.csv` 並串接 Fact Store／Timeline，`Details` 與 Fact provenance 會揭露 parser/fallback。每檔最多 4,096 個去重目的地，文字掃描最多檢查 65,536 個位置，超過時在 `Details` 註明；本機對 JLECmd 差異驗證 path recall 為 162/172（94.2%）。完整 shell-item／Target IDList 尚未涵蓋，raw `.automaticDestinations-ms` / `.customDestinations-ms` 必須保留供深度分析。
 
 ## 三、行程與記憶體 (Process & Memory)
 - [v] **執行中行程**: PID, Parent PID, Path, CommandLine (WMI/ManagementObjectSearcher).
@@ -103,7 +103,7 @@ Load-time key-event supplements use the existing `EventLogs/*_filtered.csv` sche
 - [v] **UAC process-link & hidden-PID facts**: `uac_process_links.csv` 與 `uac_hidden_processes.csv` 正規化 UAC `live_response/process/` 下的 `running_processes_full_paths.txt`（及 `ls_-l_proc_pid_exe.txt`）、`ls_-l_proc_pid_cwd.txt` 與 `hidden_pids_for_ps_command.txt`，每檔上限 50,000 行、單行 4,096 字元並線性解析。`UacProcessLink`（`ProcessExeLink` / `ProcessCwdLink`）與 `UacHiddenProcess`（`HiddenProcessObserved`，附帶已知 exe 目標與 deleted 狀態）皆維持 untimed/low confidence，對不可信文字做控制字元清理與 Details %-escaping，供 Basic Info 分頁、Fact Store、Diff、Correlation 與 Guided Hunt（`GH-UNIX-PROC-002`、`GH-UNIX-PROC-003`、`GH-UNIX-ROOTKIT-001`）消費。
 
 ## 文件維護狀態 (Document Maintenance)
-- 本表對齊 `v0.31.0` 的 collector、UAC intake、ArtifactNames、CaseManager discovery、Fact Store 與輸出 schema；歷史版本差異見 `CHANGELOG.md`。
+- 本表對齊 `v0.31.1` 的 collector、UAC intake、ArtifactNames、CaseManager discovery、Fact Store 與輸出 schema；歷史版本差異見 `CHANGELOG.md`。
 - 新增 collected artifact 時，必須同步 platform intake、案卷 discovery、適用的 UI/file-list 與 normalizer/export 管線；無法同次完成時需在規格 backlog 明列，不得留下孤兒產物。
 - 表中 `[v]` 只代表程式已實作，不代表每次收集都完整成功；實案仍須以 `collection_coverage.json`、load warnings、parser notes 與原始證據核對。
 
