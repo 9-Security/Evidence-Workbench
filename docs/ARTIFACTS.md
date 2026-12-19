@@ -1,8 +1,8 @@
 # 9SEC Evidence Workbench 證據項目與可行性評估 (Artifact Feasibility Map)
 
-**最後更新**: 2026-12-14
+**最後更新**: 2026-12-19
 
-**對齊版本**: v0.30.0
+**對齊版本**: v0.31.0
 
 Load-time key-event supplements use the existing `EventLogs/*_filtered.csv` schema in the analysis workspace. Added rows have UTC `Z` timestamps and precede unchanged original rows; collected files remain intact. The registered derivative follows the normal EventLog normalizer, Fact Store, timeline and full LOG JSON export pipeline. No new collection artifact or export schema is introduced.
 
@@ -103,7 +103,7 @@ Load-time key-event supplements use the existing `EventLogs/*_filtered.csv` sche
 - [v] **UAC process-link & hidden-PID facts**: `uac_process_links.csv` 與 `uac_hidden_processes.csv` 正規化 UAC `live_response/process/` 下的 `running_processes_full_paths.txt`（及 `ls_-l_proc_pid_exe.txt`）、`ls_-l_proc_pid_cwd.txt` 與 `hidden_pids_for_ps_command.txt`，每檔上限 50,000 行、單行 4,096 字元並線性解析。`UacProcessLink`（`ProcessExeLink` / `ProcessCwdLink`）與 `UacHiddenProcess`（`HiddenProcessObserved`，附帶已知 exe 目標與 deleted 狀態）皆維持 untimed/low confidence，對不可信文字做控制字元清理與 Details %-escaping，供 Basic Info 分頁、Fact Store、Diff、Correlation 與 Guided Hunt（`GH-UNIX-PROC-002`、`GH-UNIX-PROC-003`、`GH-UNIX-ROOTKIT-001`）消費。
 
 ## 文件維護狀態 (Document Maintenance)
-- 本表對齊 `v0.30.0` 的 collector、UAC intake、ArtifactNames、CaseManager discovery、Fact Store 與輸出 schema；歷史版本差異見 `CHANGELOG.md`。
+- 本表對齊 `v0.31.0` 的 collector、UAC intake、ArtifactNames、CaseManager discovery、Fact Store 與輸出 schema；歷史版本差異見 `CHANGELOG.md`。
 - 新增 collected artifact 時，必須同步 platform intake、案卷 discovery、適用的 UI/file-list 與 normalizer/export 管線；無法同次完成時需在規格 backlog 明列，不得留下孤兒產物。
 - 表中 `[v]` 只代表程式已實作，不代表每次收集都完整成功；實案仍須以 `collection_coverage.json`、load warnings、parser notes 與原始證據核對。
 
