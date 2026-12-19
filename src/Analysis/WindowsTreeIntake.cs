@@ -17,6 +17,7 @@ namespace IR_Collect.Analysis
         /// <summary>Log label to EVTX path, most useful logs first.</summary>
         public List<KeyValuePair<string, string>> EventLogs { get; private set; }
         public List<string> PrefetchFiles { get; private set; }
+        internal List<TreeLnkFile> LnkFiles = new List<TreeLnkFile>();
         public string MftPath { get; set; }
         public string SystemHivePath { get; set; }
         public string AmcachePath { get; set; }
@@ -64,7 +65,7 @@ namespace IR_Collect.Analysis
             "Partition_Diagnostic", "Kernel-PnP_Configuration", "GroupPolicy_Operational", "OpenSSH_Operational"
         };
 
-        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, Amcache, Srum, Mft }
+        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, Amcache, Srum, Mft, Lnk }
 
         private sealed class Artifact
         {
@@ -86,7 +87,7 @@ namespace IR_Collect.Analysis
             public readonly List<Artifact> Artifacts = new List<Artifact>();
 
             /// <summary>A data drive has an $MFT but no Windows folder.</summary>
-            public bool IsInstallation { get { return Artifacts.Any(a => a.Kind != ArtifactKind.Mft); } }
+            public bool IsInstallation { get { return Artifacts.Any(a => a.Kind != ArtifactKind.Mft && a.Kind != ArtifactKind.Lnk); } }
         }
 
         /// <summary>Null when the evidence has no Windows folder tree or belongs to another intake.</summary>
@@ -108,7 +109,7 @@ namespace IR_Collect.Analysis
                     looseMfts.Add(new Artifact { Kind = ArtifactKind.Mft, Parts = parts, File = file });
                 if (kind != ArtifactKind.None) AddToVolume(volumes, new Artifact { Kind = kind, Parts = parts, File = file }, start);
             }
-            if (volumes.Count == 0) return null;
+            if (!volumes.Values.Any(v => v.Artifacts.Any(a => a.Kind != ArtifactKind.Lnk))) return null;
             // Copies without a drive folder: HOST1/$MFT belongs to HOST1/Windows.
             int unplaced = looseMfts.Count(mft => !TryAddToInstallation(volumes, mft));
             if (unplaced > 0)
@@ -121,14 +122,16 @@ namespace IR_Collect.Analysis
             }
 
             List<Volume> ordered = volumes.Values.OrderByDescending(v => v.IsInstallation).ThenBy(v => v.IsShadowCopy)
-                .ThenByDescending(v => v.Artifacts.Count).ThenByDescending(v => v.Drive == "C")
+                .ThenByDescending(v => v.Artifacts.Count(a => a.Kind != ArtifactKind.Lnk)).ThenByDescending(v => v.Drive == "C")
                 .ThenBy(v => v.Container, StringComparer.OrdinalIgnoreCase).ThenBy(v => v.Drive, StringComparer.OrdinalIgnoreCase).ToList();
             Volume chosen = ordered[0];
             List<Volume> others = ordered.Skip(1).Where(v => v.IsInstallation).ToList();
+            int otherLinks = ordered.Skip(1).Sum(v => v.Artifacts.Count(a => a.Kind == ArtifactKind.Lnk));
             if (others.Count > 0)
                 warnings.Add("This input has more than one Windows installation (several hosts, drives or shadow copies). Only " + Describe(chosen) +
                     " was analyzed. Open the others separately: " + DescribeVolumes(others) + ".");
-            List<Volume> dataDrives = ordered.Skip(1).Where(v => !v.IsInstallation).ToList();
+            if (otherLinks > 0) warnings.Add("Shortcuts on other volumes skipped: " + otherLinks + ". Only " + Describe(chosen) + " was analyzed.");
+            List<Volume> dataDrives = ordered.Skip(1).Where(v => !v.IsInstallation && v.Artifacts.Any(x => x.Kind == ArtifactKind.Mft)).ToList();
             if (dataDrives.Count > 0)
                 warnings.Add("The $MFT of other drives was not read: " + DescribeVolumes(dataDrives) + ".");
             return BuildTree(evidenceRoot, chosen, warnings);
@@ -154,7 +157,7 @@ namespace IR_Collect.Analysis
                     continue;
                 }
                 result.Add(new KeyValuePair<string, EvidenceFile>(path, file));
-                if (folders.Count < MaxCandidateFolders && IsWindowsArtifactPath(path)) folders.Add(path.Substring(0, path.LastIndexOf('/') + 1));
+                if (folders.Count < MaxCandidateFolders && !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && IsWindowsArtifactPath(path)) folders.Add(path.Substring(0, path.LastIndexOf('/') + 1));
             }
             AddSiblingFolders(folders);
 
@@ -242,6 +245,13 @@ namespace IR_Collect.Analysis
         {
             int last = parts.Length - 1;
             string name = parts[last];
+            if (name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            {
+                for (int i = 0; i < last; i++)
+                    if (Same(parts[i], "Users") && ((last == i + 3 && Same(parts[i+2], "Desktop")) ||
+                        (last == i + 7 && Same(parts[i+2], "AppData") && Same(parts[i+3], "Roaming") && Same(parts[i+4], "Microsoft") && Same(parts[i+5], "Windows") && Same(parts[i+6], "Recent"))))
+                    { start = i; return ArtifactKind.Lnk; }
+            }
             start = last - 4;
             if (EndsWithFolders(parts, "Windows", "System32", "winevt", "Logs") && name.EndsWith(".evtx", StringComparison.OrdinalIgnoreCase)) return ArtifactKind.EventLog;
             start = last - 3;
@@ -327,6 +337,14 @@ namespace IR_Collect.Analysis
             foreach (IGrouping<string, Artifact> prefetch in byKind[ArtifactKind.Prefetch].GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase))
                 tree.PrefetchFiles.Add(choose(prefetch));
 
+            int skipped = 0;
+            foreach (Artifact a in byKind[ArtifactKind.Lnk].OrderBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase))
+            {
+                if (tree.LnkFiles.Count >= 5000) { skipped++; continue; }
+                int start; Classify(a.Parts, out start);
+                tree.LnkFiles.Add(new TreeLnkFile { FilePath = locate(a), Profile = a.Parts[start+1], OriginalPath = a.OriginalPath, RelativePath = string.Join("\\", a.Parts.Skip(start).ToArray()) });
+            }
+            if (skipped > 0) warnings.Add("LNK intake skipped " + skipped + " files (limit: 5,000 files).");
             Dictionary<string, List<Artifact>> logs = byKind[ArtifactKind.EventLog].GroupBy(a => GetLogLabel(a.Name), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
             foreach (string label in LogLabels)

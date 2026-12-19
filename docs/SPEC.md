@@ -514,6 +514,12 @@ Integrity coverage is incomplete for Unreadable files and Missing or Redirected-
 
 Known limitation: drive classification is cached per letter for the collection run, while opens still use that drive letter. An administrator remapping a letter mid-run can invalidate the cached classification. Integrity coverage is incomplete when a critical file or Startup item cannot be hashed, including files above the 256 MiB limit.
 
+Windows tree intake (including third-party ZIPs) reads profile Recent and Desktop LNK files as RecentFiles facts, capped at 5,000 files and 1 MiB per file with load warnings. Structured target, volume, network and string metadata remain untrusted evidence. Shortcut times use matching loaded $MFT entries or tree filesystem metadata; ID lists are bounded and skipped, not decoded.
+
+Tree shortcut fields are capped at 4,096 characters (RawBytesHex: 8,192), with field truncation notes. A 64 MiB UTF-16 text budget bounds parsed shortcut fields per case; excess shortcuts join the aggregated load warning. Only a unique in-use MFT path match supplies shortcut timestamps; otherwise filesystem times and a note are retained.
+
+Tree LNK metadata matches MFT paths only after root/drive-prefix normalization, preserving intermediate directories. Shortcut names use restored evidence paths. Text caps preserve UTF-16 surrogate pairs; a shortcut exceeding the remaining text budget is skipped without exhausting that budget, and warnings report the budget skip count.
+
 ### Locked Amcache acquisition
 
 Amcache.hve and available Amcache.hve.LOG1 / LOG2 files are copied together. Elevated collection falls back to raw NTFS reads only on sharing or lock violations, recording the copy method. This is a live read, not an atomic snapshot. The reader limits each file to 1 GiB and each run list to 65,536 entries, rejects compressed/encrypted data, and refuses network, subst, non-fixed/non-NTFS and reparse paths. Acquisition failures remain collection failures; a missing collected hive skips structured CSV export.
