@@ -140,6 +140,10 @@ Integrity coverage is incomplete for Unreadable files and Missing or Redirected-
 
 Files on non-standard local volumes (VeraCrypt, ImDisk, RAM disks) are not read (`Redirected-NotRead`). Skipped unsafe or unreadable folders are counted in collection coverage.
 
+Windows tree intake (including third-party ZIPs) reads profile Recent and Desktop LNK files as RecentFiles facts, capped at 5,000 files and 1 MiB per file with load warnings. Structured target, volume, network and string metadata remain untrusted evidence. Shortcut times use matching loaded $MFT entries or tree filesystem metadata; ID lists are bounded and skipped, not decoded.
+
+Tree shortcut parsing bounds each single-handle read to 1 MiB + 1 bytes and rejects files exceeding 1 MiB. MFT paths are indexed once for shortcut timestamp lookup. Unicode strings are preferred; ANSI-only strings retain ASCII and replace non-ASCII bytes with `?`, preserving those strings in the `RawBytesHex` entity (byte offset followed by hex) and noting "ANSI path, source code page unknown". Malformed, oversized and unreadable shortcuts produce one aggregate load warning with a count and up to five source names.
+
 Archive intake moves a file aside only when Windows cannot hold its staging path. A hive whose transaction logs have longer names can, in rare cases at that limit, be placed apart from them; the hive is then read without its logs.
 
 Amcache transaction sidecars `Amcache.hve.LOG1` and `Amcache.hve.LOG2` are retained beside the hive when present and included in imported case artifact lists. No `.blf` or `.regtrans-ms` files are collected by this acquisition path.

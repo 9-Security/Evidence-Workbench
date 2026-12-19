@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- Windows folder trees and third-party ZIPs (KAPE, Velociraptor, CyLR) now give shortcut facts: `.lnk` files in each profile's Recent and Desktop folders are read for target path, network share, drive type, volume label and serial, and target times.
+
 ## [0.31.1] — 2026-12-19
 
 > 本版只修正一個問題：**特製或損壞的 Jump List 檔案會使收集停滯**。受影響版本為 v0.25.2 到 v0.31.0，建議升級。既有 CSV 欄位與 JSON schema 不變。

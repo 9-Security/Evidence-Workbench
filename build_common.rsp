@@ -222,6 +222,8 @@ src\Tests\LoadedModulesSelfTests.cs
 
 src\Utils\OfflineHiveCopy.cs
 
+src\Analysis\TreeLnkParser.cs
+
 src\MFT\RawNtfsFileReader.cs
 
 src\Tests\RawNtfsSelfTests.cs

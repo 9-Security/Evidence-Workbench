@@ -220,4 +220,6 @@ Unix Guided Hunt round 8: interpreter pipes require stdin program execution; ins
 Live collection records `loaded_modules.csv` with the hash and signature of modules outside system folders. `GH-MODULE-SIDELOAD-001` reports unsigned modules loaded by signed programs from user-writable or drop locations: High for system DLL names, Medium for other names, Low only for modules on a remote path. It is an investigation lead, not a verdict: confirm whether the vendor ships the module and check the program's module search path.
 
 
+Windows tree intake (including third-party ZIPs) reads profile Recent and Desktop LNK files as RecentFiles facts, capped at 5,000 files and 1 MiB per file with load warnings. Structured target, volume, network and string metadata remain untrusted evidence. Shortcut times use matching loaded $MFT entries or tree filesystem metadata; ID lists are bounded and skipped, not decoded.
+
 Amcache locked-file acquisition supports bounded NTFS attribute-list extent resolution for fragmented hives/logs. Empty structured results with parser diagnostics retain their CSV notes and report a failed structured step. See SPEC.md for acquisition limits.
