@@ -85,7 +85,8 @@ namespace IR_Collect.Tests
                 GuidedHuntPack.HasUnixFetchToken(line);
                 GuidedHuntPack.MatchSuspiciousUnixCommand(line);
             }
-            return R6Periodic(body, "GH-UNIX-PERSIST-001", null) && watch.Elapsed.TotalSeconds < 2;
+            // Takes 1 to 2.3 s on battery; runaway backtracking takes far longer than the limit.
+            return R6Periodic(body, "GH-UNIX-PERSIST-001", null) && watch.Elapsed.TotalSeconds < 15;
         }
         private static bool UnixR7_systemd_paths_and_nested_execution()
         {
