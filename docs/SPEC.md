@@ -521,6 +521,8 @@ Tree shortcut fields are capped at 4,096 characters (RawBytesHex: 8,192), with f
 
 Tree LNK metadata matches MFT paths only after root/drive-prefix normalization, preserving intermediate directories. Shortcut names use restored evidence paths. Text caps preserve UTF-16 surrogate pairs; a shortcut exceeding the remaining text budget is skipped without exhausting that budget, and warnings report the budget skip count.
 
+Tree Jump Lists are limited to 2,000 files, 16 MiB each, 256 MiB total, 4,096 entries per file, 50,000 facts, 64 MiB of UTF-16 fields and 1,048,576 fallback text positions (checked between files) per case. Skips produce load warnings. Automatic DestList access times are Medium confidence events. Otherwise the file modification time (unique in-use $MFT match or filesystem) is Unknown confidence metadata.
+
 ### Locked Amcache acquisition
 
 Amcache.hve and available Amcache.hve.LOG1 / LOG2 files are copied together. Elevated collection falls back to raw NTFS reads only on sharing or lock violations, recording the copy method. This is a live read, not an atomic snapshot. The reader limits each file to 1 GiB and each run list to 65,536 entries, rejects compressed/encrypted data, and refuses network, subst, non-fixed/non-NTFS and reparse paths. Acquisition failures remain collection failures; a missing collected hive skips structured CSV export.

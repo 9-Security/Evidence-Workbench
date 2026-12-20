@@ -218,10 +218,14 @@ src\Collectors\SystemCollector.Modules.cs
 src\Analysis\Correlation\Normalizers\LoadedModuleNormalizer.cs
 
 src\Analysis\GuidedHunt.WindowsModules.cs
+src\Tests\TreeJumpListSelfTests.cs
 src\Tests\LoadedModulesSelfTests.cs
 
 src\Utils\OfflineHiveCopy.cs
 
+src\Analysis\TreeJumpListParser.cs
+src\Analysis\Correlation\TreeJumpListFacts.cs
+src\Analysis\Correlation\TreeMftLookup.cs
 src\Analysis\TreeLnkParser.cs
 
 src\MFT\RawNtfsFileReader.cs

@@ -17,6 +17,7 @@ namespace IR_Collect.Analysis
         /// <summary>Log label to EVTX path, most useful logs first.</summary>
         public List<KeyValuePair<string, string>> EventLogs { get; private set; }
         public List<string> PrefetchFiles { get; private set; }
+        internal List<TreeLnkFile> JumpListFiles = new List<TreeLnkFile>();
         internal List<TreeLnkFile> LnkFiles = new List<TreeLnkFile>();
         public string MftPath { get; set; }
         public string SystemHivePath { get; set; }
@@ -65,7 +66,7 @@ namespace IR_Collect.Analysis
             "Partition_Diagnostic", "Kernel-PnP_Configuration", "GroupPolicy_Operational", "OpenSSH_Operational"
         };
 
-        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, Amcache, Srum, Mft, Lnk }
+        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, Amcache, Srum, Mft, Lnk, JumpList }
 
         private sealed class Artifact
         {
@@ -86,8 +87,13 @@ namespace IR_Collect.Analysis
             public bool IsShadowCopy;
             public readonly List<Artifact> Artifacts = new List<Artifact>();
 
+            public bool OnlyJumpLists { get { return Artifacts.All(item => item.Kind == ArtifactKind.JumpList); } }
+
+            /// <summary>Artifacts that identify a Windows tree; profile shortcuts and Jump Lists do not.</summary>
+            public int PrimaryCount { get { return Artifacts.Count(item => item.Kind != ArtifactKind.Lnk && item.Kind != ArtifactKind.JumpList); } }
+
             /// <summary>A data drive has an $MFT but no Windows folder.</summary>
-            public bool IsInstallation { get { return Artifacts.Any(a => a.Kind != ArtifactKind.Mft && a.Kind != ArtifactKind.Lnk); } }
+            public bool IsInstallation { get { return Artifacts.Any(item => item.Kind != ArtifactKind.Mft && item.Kind != ArtifactKind.Lnk && item.Kind != ArtifactKind.JumpList); } }
         }
 
         /// <summary>Null when the evidence has no Windows folder tree or belongs to another intake.</summary>
@@ -109,7 +115,7 @@ namespace IR_Collect.Analysis
                     looseMfts.Add(new Artifact { Kind = ArtifactKind.Mft, Parts = parts, File = file });
                 if (kind != ArtifactKind.None) AddToVolume(volumes, new Artifact { Kind = kind, Parts = parts, File = file }, start);
             }
-            if (!volumes.Values.Any(v => v.Artifacts.Any(a => a.Kind != ArtifactKind.Lnk))) return null;
+            if (!volumes.Values.Any(volume => volume.PrimaryCount > 0)) return null;
             // Copies without a drive folder: HOST1/$MFT belongs to HOST1/Windows.
             int unplaced = looseMfts.Count(mft => !TryAddToInstallation(volumes, mft));
             if (unplaced > 0)
@@ -121,10 +127,13 @@ namespace IR_Collect.Analysis
                 return null;
             }
 
-            List<Volume> ordered = volumes.Values.OrderByDescending(v => v.IsInstallation).ThenBy(v => v.IsShadowCopy)
-                .ThenByDescending(v => v.Artifacts.Count(a => a.Kind != ArtifactKind.Lnk)).ThenByDescending(v => v.Drive == "C")
+            List<Volume> ordered = volumes.Values.OrderByDescending(volume => volume.IsInstallation)
+                .ThenBy(volume => volume.OnlyJumpLists).ThenBy(volume => volume.IsShadowCopy)
+                .ThenByDescending(volume => volume.PrimaryCount).ThenByDescending(v => v.Drive == "C")
                 .ThenBy(v => v.Container, StringComparer.OrdinalIgnoreCase).ThenBy(v => v.Drive, StringComparer.OrdinalIgnoreCase).ToList();
             Volume chosen = ordered[0];
+            int otherLists = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item => item.Kind == ArtifactKind.JumpList));
+            if (otherLists > 0) warnings.Add("Jump Lists on other volumes skipped: " + otherLists);
             List<Volume> others = ordered.Skip(1).Where(v => v.IsInstallation).ToList();
             int otherLinks = ordered.Skip(1).Sum(v => v.Artifacts.Count(a => a.Kind == ArtifactKind.Lnk));
             if (others.Count > 0)
@@ -157,7 +166,9 @@ namespace IR_Collect.Analysis
                     continue;
                 }
                 result.Add(new KeyValuePair<string, EvidenceFile>(path, file));
-                if (folders.Count < MaxCandidateFolders && !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && IsWindowsArtifactPath(path)) folders.Add(path.Substring(0, path.LastIndexOf('/') + 1));
+                if (folders.Count < MaxCandidateFolders && !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) &&
+                    !path.EndsWith("Destinations-ms", StringComparison.OrdinalIgnoreCase) && IsWindowsArtifactPath(path))
+                    folders.Add(path.Substring(0, path.LastIndexOf('/') + 1));
             }
             AddSiblingFolders(folders);
 
@@ -245,6 +256,13 @@ namespace IR_Collect.Analysis
         {
             int last = parts.Length - 1;
             string name = parts[last];
+            start = last - 8;
+            if (start >= 0 && Same(parts[start], "Users") && parts[start+1].Length > 0 &&
+                Same(parts[start+2], "AppData") && Same(parts[start+3], "Roaming") &&
+                Same(parts[start+4], "Microsoft") && Same(parts[start+5], "Windows") && Same(parts[start+6], "Recent") &&
+                ((Same(parts[last-1], "AutomaticDestinations") && name.EndsWith(".automaticDestinations-ms", StringComparison.OrdinalIgnoreCase)) ||
+                 (Same(parts[last-1], "CustomDestinations") && name.EndsWith(".customDestinations-ms", StringComparison.OrdinalIgnoreCase))))
+                return ArtifactKind.JumpList;
             if (name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
             {
                 for (int i = 0; i < last; i++)
@@ -284,7 +302,7 @@ namespace IR_Collect.Analysis
         {
             Volume volume;
             string container = string.Join("/", mft.Parts.Take(mft.Parts.Length - 1).ToArray());
-            if (!volumes.TryGetValue(container + "\n", out volume)) return false;
+            if (!volumes.TryGetValue(container + "\n", out volume) || volume.OnlyJumpLists) return false;
             volume.Artifacts.Add(mft);
             return true;
         }
@@ -337,6 +355,20 @@ namespace IR_Collect.Analysis
             foreach (IGrouping<string, Artifact> prefetch in byKind[ArtifactKind.Prefetch].GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase))
                 tree.PrefetchFiles.Add(choose(prefetch));
 
+            int excess = 0;
+            foreach (Artifact item in byKind[ArtifactKind.JumpList].OrderBy(artifact => artifact.OriginalPath, StringComparer.OrdinalIgnoreCase))
+            {
+                if (tree.JumpListFiles.Count >= 2000) { excess++; continue; }
+                int start;
+                Classify(item.Parts, out start);
+                tree.JumpListFiles.Add(new TreeLnkFile {
+                    FilePath = locate(item),
+                    Profile = item.Parts[start+1],
+                    OriginalPath = item.OriginalPath,
+                    RelativePath = string.Join("\\", item.Parts.Skip(start).ToArray())
+                });
+            }
+            if (excess > 0) warnings.Add("Jump List intake skipped " + excess + " files (limit: 2,000 files).");
             int skipped = 0;
             foreach (Artifact a in byKind[ArtifactKind.Lnk].OrderBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase))
             {

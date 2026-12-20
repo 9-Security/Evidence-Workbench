@@ -229,15 +229,7 @@ namespace IR_Collect.Analysis.Correlation
             if (c.WindowsTree != null)
             {
                 store.Facts.AddRange(Normalizers.PrefetchNormalizer.ToFacts(c.WindowsTree.PrefetchFiles));
-                Func<string,string> normalizeLnkPath = path => {
-                    string normalized = (path ?? "").Replace('/', '\\');
-                    if (normalized.StartsWith(@"\\?\", StringComparison.Ordinal)) normalized = normalized.Substring(4);
-                    if (normalized.Length >= 2 && char.IsLetter(normalized[0]) && normalized[1] == ':') normalized = normalized.Substring(2);
-                    return normalized.TrimStart('\\');
-                };
-                var mftByPath = c.MftEntries.Where(e => e.InUse && !string.IsNullOrEmpty(e.FullPath))
-                    .GroupBy(e => normalizeLnkPath(e.FullPath), StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.Count() == 1 ? g.First() : null, StringComparer.OrdinalIgnoreCase);
+                var lookup = TreeMftLookup.CreatePathLookup(c);
                 long textBudget = 64L * 1024 * 1024;
                 int rejectedLinks = 0, budgetSkipped = 0;
                 var rejectedNames = new List<string>();
@@ -264,8 +256,7 @@ namespace IR_Collect.Analysis.Correlation
                         if (cost > textBudget) { budgetSkipped++; rejectLink(link.OriginalPath); continue; }
                         textBudget -= cost;
                         DateTime created = fi.CreationTimeUtc, modified = fi.LastWriteTimeUtc, accessed = fi.LastAccessTimeUtc;
-                        var key = normalizeLnkPath(link.RelativePath);
-                        var mft = mftByPath.ContainsKey(key) ? mftByPath[key] : null;
+                        var mft = lookup(link.RelativePath);
                         if (mft != null) { created = mft.StdCreated; modified = mft.StdModified; accessed = mft.StdAccessed; }
                         var fact = new Fact("TreeLnk_" + store.Facts.Count, modified, "RecentFiles", "Access");
                         fact.SourceFile = link.OriginalPath; fact.RawRef = link.OriginalPath; fact.ParseLevel = "Structured";
@@ -280,6 +271,7 @@ namespace IR_Collect.Analysis.Correlation
                     }
                     catch (Exception) { rejectLink(link.OriginalPath); }
                 }
+                TreeJumpListFacts.Load(c, store, lookup);
                 if (rejectedLinks > 0) c.LoadWarnings.Add("LNK load skipped " + rejectedLinks + " malformed, oversize, unreadable or text-budget-limited shortcuts (text budget: " + budgetSkipped + "): " + string.Join(", ", rejectedNames.ToArray()));
             }
             else if (Directory.Exists(prefetchDir))
