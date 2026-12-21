@@ -128,6 +128,10 @@ src\Analysis\Correlation\Normalizers\JumpListNormalizer.cs
 src\Analysis\Correlation\Normalizers\AmcacheNormalizer.cs
 src\Analysis\Correlation\Normalizers\MftNormalizer.cs
 src\Analysis\Correlation\Normalizers\ScheduledTaskNormalizer.cs
+src\Analysis\Correlation\Normalizers\ScheduledTaskXmlReader.cs
+src\Analysis\Correlation\Normalizers\TreeTaskXmlDecoder.cs
+src\Analysis\Correlation\Normalizers\TreeTaskParser.cs
+src\Analysis\Correlation\Normalizers\TreeTaskPath.cs
 src\Analysis\Correlation\Normalizers\EventLogNormalizer.cs
 src\Analysis\Correlation\Normalizers\ShimCacheEntryNormalizer.cs
 src\Analysis\Correlation\Normalizers\PrefetchNormalizer.cs
@@ -219,12 +223,19 @@ src\Analysis\Correlation\Normalizers\LoadedModuleNormalizer.cs
 
 src\Analysis\GuidedHunt.WindowsModules.cs
 src\Tests\TreeJumpListSelfTests.cs
+src\Tests\TreeScheduledTaskSelfTests.cs
+src\Tests\TreeTaskLiveCompatSelfTests.cs
+src\Tests\TreeTaskXmlSafetySelfTests.cs
+src\Tests\TreeTaskParserSelfTests.cs
+src\Tests\TreeTaskIntakeSelfTests.cs
+src\Tests\TreeTaskLimitsSelfTests.cs
 src\Tests\LoadedModulesSelfTests.cs
 
 src\Utils\OfflineHiveCopy.cs
 
 src\Analysis\TreeJumpListParser.cs
 src\Analysis\Correlation\TreeJumpListFacts.cs
+src\Analysis\Correlation\TreeScheduledTaskFacts.cs
 src\Analysis\Correlation\TreeMftLookup.cs
 src\Analysis\TreeLnkParser.cs
 

@@ -8,6 +8,13 @@ using IR_Collect.Utils;
 
 namespace IR_Collect.Analysis
 {
+    internal sealed class TreeTaskFile
+    {
+        internal string FilePath;
+        internal string OriginalPath;
+        internal string RelativePath;
+    }
+
     /// <summary>
     /// The artifacts of one Windows installation that another collector copied with their original paths. Only
     /// these files are read for facts: anything else in the evidence can belong to another host or a shadow copy.
@@ -19,6 +26,7 @@ namespace IR_Collect.Analysis
         public List<string> PrefetchFiles { get; private set; }
         internal List<TreeLnkFile> JumpListFiles = new List<TreeLnkFile>();
         internal List<TreeLnkFile> LnkFiles = new List<TreeLnkFile>();
+        internal List<TreeTaskFile> ScheduledTaskFiles = new List<TreeTaskFile>();
         public string MftPath { get; set; }
         public string SystemHivePath { get; set; }
         public string AmcachePath { get; set; }
@@ -66,7 +74,12 @@ namespace IR_Collect.Analysis
             "Partition_Diagnostic", "Kernel-PnP_Configuration", "GroupPolicy_Operational", "OpenSSH_Operational"
         };
 
-        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, Amcache, Srum, Mft, Lnk, JumpList }
+        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask }
+
+        private static bool IsSecondary(ArtifactKind kind)
+        {
+            return kind == ArtifactKind.Lnk || kind == ArtifactKind.JumpList || kind == ArtifactKind.ScheduledTask;
+        }
 
         private sealed class Artifact
         {
@@ -87,13 +100,13 @@ namespace IR_Collect.Analysis
             public bool IsShadowCopy;
             public readonly List<Artifact> Artifacts = new List<Artifact>();
 
-            public bool OnlyJumpLists { get { return Artifacts.All(item => item.Kind == ArtifactKind.JumpList); } }
+            public bool OnlyJumpListsOrTasks { get { return Artifacts.All(item => item.Kind == ArtifactKind.JumpList || item.Kind == ArtifactKind.ScheduledTask); } }
 
-            /// <summary>Artifacts that identify a Windows tree; profile shortcuts and Jump Lists do not.</summary>
-            public int PrimaryCount { get { return Artifacts.Count(item => item.Kind != ArtifactKind.Lnk && item.Kind != ArtifactKind.JumpList); } }
+            /// <summary>Artifacts that identify a Windows tree; profile shortcuts, Jump Lists and scheduled tasks do not.</summary>
+            public int PrimaryCount { get { return Artifacts.Count(item => !IsSecondary(item.Kind)); } }
 
             /// <summary>A data drive has an $MFT but no Windows folder.</summary>
-            public bool IsInstallation { get { return Artifacts.Any(item => item.Kind != ArtifactKind.Mft && item.Kind != ArtifactKind.Lnk && item.Kind != ArtifactKind.JumpList); } }
+            public bool IsInstallation { get { return Artifacts.Any(item => item.Kind != ArtifactKind.Mft && !IsSecondary(item.Kind)); } }
         }
 
         /// <summary>Null when the evidence has no Windows folder tree or belongs to another intake.</summary>
@@ -128,12 +141,14 @@ namespace IR_Collect.Analysis
             }
 
             List<Volume> ordered = volumes.Values.OrderByDescending(volume => volume.IsInstallation)
-                .ThenBy(volume => volume.OnlyJumpLists).ThenBy(volume => volume.IsShadowCopy)
+                .ThenBy(volume => volume.OnlyJumpListsOrTasks).ThenBy(volume => volume.IsShadowCopy)
                 .ThenByDescending(volume => volume.PrimaryCount).ThenByDescending(v => v.Drive == "C")
                 .ThenBy(v => v.Container, StringComparer.OrdinalIgnoreCase).ThenBy(v => v.Drive, StringComparer.OrdinalIgnoreCase).ToList();
             Volume chosen = ordered[0];
             int otherLists = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item => item.Kind == ArtifactKind.JumpList));
             if (otherLists > 0) warnings.Add("Jump Lists on other volumes skipped: " + otherLists);
+            int otherTasks = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item => item.Kind == ArtifactKind.ScheduledTask));
+            if (otherTasks > 0) warnings.Add("Scheduled tasks on other volumes skipped: " + otherTasks);
             List<Volume> others = ordered.Skip(1).Where(v => v.IsInstallation).ToList();
             int otherLinks = ordered.Skip(1).Sum(v => v.Artifacts.Count(a => a.Kind == ArtifactKind.Lnk));
             if (others.Count > 0)
@@ -166,13 +181,13 @@ namespace IR_Collect.Analysis
                     continue;
                 }
                 result.Add(new KeyValuePair<string, EvidenceFile>(path, file));
-                if (folders.Count < MaxCandidateFolders && !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) &&
-                    !path.EndsWith("Destinations-ms", StringComparison.OrdinalIgnoreCase) && IsWindowsArtifactPath(path))
+                if (folders.Count < MaxCandidateFolders && IsPrimaryArtifactPath(path))
                     folders.Add(path.Substring(0, path.LastIndexOf('/') + 1));
             }
             AddSiblingFolders(folders);
 
             int lost = 0;
+            int lostOther = 0;
             foreach (KeyValuePair<string, EvidenceFile> item in unknown)
             {
                 string[] parts = item.Key.Split('/');
@@ -183,10 +198,21 @@ namespace IR_Collect.Analysis
                 // in GetLogLabel would consume a literal percent escape in the original name.
                 if (folder != null) result.Add(new KeyValuePair<string, EvidenceFile>(folder + parts[parts.Length - 1], item.Value));
                 else if (name.EndsWith(".evtx", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".pf", StringComparison.OrdinalIgnoreCase)) lost++;
+                else lostOther++;
             }
-            if (lost > 0)
-                warnings.Add(lost + " event log or Prefetch file(s) were not read: extraction moved them to " + ArchiveIntake.LongPathFolder +
-                    " because of their long paths, and their original place is unknown. Unpack the archive to a short path and open that folder.");
+            if (warnings != null && (lost > 0 || lostOther > 0))
+            {
+                if (lostOther == 0)
+                    warnings.Add(lost + " event log or Prefetch file(s) were not read: extraction moved them to " + ArchiveIntake.LongPathFolder +
+                        " because of their long paths, and their original place is unknown. Unpack the archive to a short path and open that folder.");
+                else if (lost == 0)
+                    warnings.Add(lostOther + " relocated file(s) (which may include scheduled tasks or other artifacts) were not read: extraction moved them to " + ArchiveIntake.LongPathFolder +
+                        " because of their long paths, and their original place is unknown. Unpack the archive to a short path and open that folder.");
+                else
+                    warnings.Add((lost + lostOther) + " event log, Prefetch, or other relocated file(s) (including scheduled tasks; " +
+                        lost + " event log/Prefetch, " + lostOther + " other) were not read: extraction moved them to " + ArchiveIntake.LongPathFolder +
+                        " because of their long paths, and their original place is unknown. Unpack the archive to a short path and open that folder.");
+            }
             return result;
         }
 
@@ -201,8 +227,12 @@ namespace IR_Collect.Analysis
                 folders.Add(root + "Prefetch/");
                 folders.Add(root + "prefetch/");
                 foreach (string system in new[] { "System32", "system32" })
+                {
                     foreach (string logs in new[] { "Logs", "logs" })
                         folders.Add(root + system + "/winevt/" + logs + "/");
+                    folders.Add(root + system + "/Tasks/");
+                    folders.Add(root + system + "/tasks/");
+                }
             }
         }
 
@@ -211,6 +241,13 @@ namespace IR_Collect.Analysis
         {
             int start;
             return Classify((relativePath ?? "").Split('/', '\\'), out start) != ArtifactKind.None;
+        }
+
+        private static bool IsPrimaryArtifactPath(string relativePath)
+        {
+            int start;
+            ArtifactKind kind = Classify((relativePath ?? "").Split('/', '\\'), out start);
+            return kind != ArtifactKind.None && !IsSecondary(kind);
         }
 
         /// <summary>Computer name of the newest event in the first readable log; empty when there is none.</summary>
@@ -254,8 +291,17 @@ namespace IR_Collect.Analysis
         /// <param name="start">Index of the first part below the drive.</param>
         private static ArtifactKind Classify(string[] parts, out int start)
         {
+            start = 0;
             int last = parts.Length - 1;
+            if (last < 0) return ArtifactKind.None;
             string name = parts[last];
+            // Anything below Windows/System32/Tasks/ is a scheduled task file and nothing else.
+            if (name.Length > 0)
+            {
+                for (int i = 0; i + 3 <= last; i++)
+                    if (Same(parts[i], "Windows") && Same(parts[i + 1], "System32") && Same(parts[i + 2], "Tasks"))
+                    { start = i; return ArtifactKind.ScheduledTask; }
+            }
             start = last - 8;
             if (start >= 0 && Same(parts[start], "Users") && parts[start+1].Length > 0 &&
                 Same(parts[start+2], "AppData") && Same(parts[start+3], "Roaming") &&
@@ -302,7 +348,7 @@ namespace IR_Collect.Analysis
         {
             Volume volume;
             string container = string.Join("/", mft.Parts.Take(mft.Parts.Length - 1).ToArray());
-            if (!volumes.TryGetValue(container + "\n", out volume) || volume.OnlyJumpLists) return false;
+            if (!volumes.TryGetValue(container + "\n", out volume) || volume.OnlyJumpListsOrTasks) return false;
             volume.Artifacts.Add(mft);
             return true;
         }
@@ -377,6 +423,7 @@ namespace IR_Collect.Analysis
                 tree.LnkFiles.Add(new TreeLnkFile { FilePath = locate(a), Profile = a.Parts[start+1], OriginalPath = a.OriginalPath, RelativePath = string.Join("\\", a.Parts.Skip(start).ToArray()) });
             }
             if (skipped > 0) warnings.Add("LNK intake skipped " + skipped + " files (limit: 5,000 files).");
+            AddScheduledTasks(tree, byKind[ArtifactKind.ScheduledTask], locate, warnings);
             Dictionary<string, List<Artifact>> logs = byKind[ArtifactKind.EventLog].GroupBy(a => GetLogLabel(a.Name), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
             foreach (string label in LogLabels)
@@ -394,6 +441,25 @@ namespace IR_Collect.Analysis
                 warnings.Add(copies.Count + " further copy or copies of artifacts with other content were not read; the largest copy was used: " +
                     string.Join(", ", copies.Take(MaxReportedNames).Select(Clean).ToArray()) + ".");
             return tree;
+        }
+
+        private static void AddScheduledTasks(WindowsTree tree, IEnumerable<Artifact> tasks,
+            Func<Artifact, string> locate, List<string> warnings)
+        {
+            int skipped = 0;
+            foreach (Artifact item in tasks.OrderBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase))
+            {
+                if (tree.ScheduledTaskFiles.Count >= 5000) { skipped++; continue; }
+                int start;
+                Classify(item.Parts, out start);
+                tree.ScheduledTaskFiles.Add(new TreeTaskFile
+                {
+                    FilePath = locate(item),
+                    OriginalPath = item.OriginalPath,
+                    RelativePath = string.Join("\\", item.Parts.Skip(start).ToArray())
+                });
+            }
+            if (skipped > 0) warnings.Add("Scheduled task intake skipped " + skipped + " files (limit: 5,000 files).");
         }
 
         private static string DescribeVolumes(IEnumerable<Volume> volumes)

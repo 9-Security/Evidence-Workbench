@@ -1,12 +1,35 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using MftEntry = IR_Collect.MFT.MftParser.MftEntry;
 
 namespace IR_Collect.Analysis.Correlation
 {
+    internal sealed class TreeMftIndex
+    {
+        private readonly Dictionary<string, MftEntry> index;
+
+        internal TreeMftIndex(Dictionary<string, MftEntry> index)
+        {
+            this.index = index;
+        }
+
+        internal MftEntry FindUnique(string path)
+        {
+            MftEntry match;
+            index.TryGetValue(TreeMftLookup.Normalize(path), out match);
+            return match;
+        }
+
+        internal bool TryFind(string path, out MftEntry match)
+        {
+            return index.TryGetValue(TreeMftLookup.Normalize(path), out match);
+        }
+    }
+
     internal static class TreeMftLookup
     {
-        private static string Normalize(string path)
+        internal static string Normalize(string path)
         {
             string normalized = (path ?? "").Replace('/', '\\');
             if (normalized.StartsWith(@"\\?\", StringComparison.Ordinal)) normalized = normalized.Substring(4);
@@ -14,16 +37,20 @@ namespace IR_Collect.Analysis.Correlation
             return normalized.TrimStart('\\');
         }
 
-        internal static Func<string,MftEntry> CreatePathLookup(CaseData data)
+        internal static TreeMftIndex CreateIndex(CaseData data)
         {
-            var index = data.MftEntries.Where(entry => entry.InUse && !string.IsNullOrEmpty(entry.FullPath))
+            var entries = data != null && data.MftEntries != null
+                ? data.MftEntries
+                : Enumerable.Empty<MftEntry>();
+            var index = entries.Where(entry => entry.InUse && !string.IsNullOrEmpty(entry.FullPath))
                 .GroupBy(entry => Normalize(entry.FullPath), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.Count() == 1 ? group.First() : null, StringComparer.OrdinalIgnoreCase);
-            return path => {
-                MftEntry match;
-                index.TryGetValue(Normalize(path), out match);
-                return match;
-            };
+            return new TreeMftIndex(index);
+        }
+
+        internal static Func<string, MftEntry> CreatePathLookup(CaseData data)
+        {
+            return CreateIndex(data).FindUnique;
         }
     }
 }
