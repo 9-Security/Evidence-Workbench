@@ -236,6 +236,30 @@ namespace IR_Collect.Tests
             failed += RunOne("TreeTask_LiveTextBudget", TreeTask_LiveTextBudget, sb) ? 0 : 1;
             failed += RunOne("TreeTask_DuplicateElements", TreeTask_DuplicateElements, sb) ? 0 : 1;
             failed += RunOne("TreeTask_LongNamespaceIsLinear", TreeTask_LongNamespaceIsLinear, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_ReaderFeatures", TreeRegistry_ReaderFeatures, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_MalformedHives", TreeRegistry_MalformedHives, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_AutorunsAndGuidedHunt", TreeRegistry_AutorunsAndGuidedHunt, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_ServicesAndGuidedHunt", TreeRegistry_ServicesAndGuidedHunt, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_DirtyHiveAndMissingKeys", TreeRegistry_DirtyHiveAndMissingKeys, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_IntakeRulesAndCaps", TreeRegistry_IntakeRulesAndCaps, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_LiveCompat", TreeRegistry_LiveCompat, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R2_AttacksAndWorkBudget", TreeRegistry_R2_AttacksAndWorkBudget, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R2_CellBoundariesAndCorruption", TreeRegistry_R2_CellBoundariesAndCorruption, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R2_PerHiveExceptionIsolation", TreeRegistry_R2_PerHiveExceptionIsolation, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R2_BudgetsOrderAndCuts", TreeRegistry_R2_BudgetsOrderAndCuts, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R2_UnquotedServiceAndSecProduct", TreeRegistry_R2_UnquotedServiceAndSecProduct, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R2_CacheWarningsDecodeAndArtifacts", TreeRegistry_R2_CacheWarningsDecodeAndArtifacts, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R3_BigDataAndSortDedup", TreeRegistry_R3_BigDataAndSortDedup, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R3_CacheClassificationsAndBudgets", TreeRegistry_R3_CacheClassificationsAndBudgets, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R3_StreamingHintsDedupAndPaths", TreeRegistry_R3_StreamingHintsDedupAndPaths, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R4_CacheRecoveryAndBaseBlockStatus", TreeRegistry_R4_CacheRecoveryAndBaseBlockStatus, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R4_MultiSzPathsDiagCapAndStaleWarnings", TreeRegistry_R4_MultiSzPathsDiagCapAndStaleWarnings, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R5_Marvin32AndReplayCore", TreeRegistry_R5_Marvin32AndReplayCore, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R5_GrowthGapsHashesAndOldLogs", TreeRegistry_R5_GrowthGapsHashesAndOldLogs, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R5_LogSafetyLimitsAndCache", TreeRegistry_R5_LogSafetyLimitsAndCache, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R6_LogValidationAndSequencing", TreeRegistry_R6_LogValidationAndSequencing, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R6_GrowthBudgetAndPartialWording", TreeRegistry_R6_GrowthBudgetAndPartialWording, sb) ? 0 : 1;
+            failed += RunOne("TreeRegistry_R6_CacheFingerprintAndEnumerator", TreeRegistry_R6_CacheFingerprintAndEnumerator, sb) ? 0 : 1;
             failed += RunOne("LoadedModules_path_and_normalizer", LoadedModulesSelfTests.Run, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc", AnalyzeFolder_uac_login_outputs_derive_facts_without_inventing_utc, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources", AnalyzeFolder_uac_binary_wtmp_btmp_utmp_login_sources, sb) ? 0 : 1;
@@ -549,9 +573,36 @@ namespace IR_Collect.Tests
             }
             catch (Exception ex)
             {
-                sb.AppendLine("FAIL: " + name + " â€” " + ex.Message);
+                sb.AppendLine("FAIL: " + name + " — " + ex.Message);
                 return false;
             }
+        }
+
+        private static bool RunOne(string name, Func<StringBuilder, bool> test, StringBuilder sb)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                if (test(sb))
+                {
+                    sb.AppendLine("PASS: " + name + (sw.ElapsedMilliseconds >= 5000 ? " (slow: " + (sw.ElapsedMilliseconds / 1000).ToString(CultureInfo.InvariantCulture) + " s)" : ""));
+                    return true;
+                }
+                sb.AppendLine("FAIL: " + name + " (returned false)");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("FAIL: " + name + " — " + ex.Message);
+                return false;
+            }
+        }
+
+        private static bool LogFailCheck(StringBuilder log, string checkName, string detail = null)
+        {
+            if (log != null)
+                log.AppendLine("  FAIL CHECK: " + checkName + (string.IsNullOrEmpty(detail) ? "" : " - " + detail));
+            return false;
         }
 
         private static bool IsPathUnderRoot_accepts_child()

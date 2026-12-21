@@ -322,6 +322,13 @@ namespace IR_Collect.Analysis
                   }
               }
 
+              if (newCase.WindowsTree != null)
+              {
+                  if (!string.IsNullOrEmpty(newCase.WindowsTree.SystemHivePath))
+                      RegisterArtifact(newCase, newCase.WindowsTree.SystemHivePath);
+                  if (!string.IsNullOrEmpty(newCase.WindowsTree.SoftwareHivePath))
+                      RegisterArtifact(newCase, newCase.WindowsTree.SoftwareHivePath);
+              }
               RegisterAnalysisWorkspaceArtifacts(newCase);
 
               string coverageReportPath = ResolveArtifactPath(newCase, ArtifactNames.CollectionCoverageJson);
@@ -601,6 +608,13 @@ namespace IR_Collect.Analysis
                     if (rel != null && rel.IndexOf("..", StringComparison.Ordinal) < 0)
                         newCase.Artifacts[rel] = fullPath;
                 }
+            }
+            if (newCase.WindowsTree != null)
+            {
+                if (!string.IsNullOrEmpty(newCase.WindowsTree.SystemHivePath))
+                    RegisterArtifact(newCase, newCase.WindowsTree.SystemHivePath);
+                if (!string.IsNullOrEmpty(newCase.WindowsTree.SoftwareHivePath))
+                    RegisterArtifact(newCase, newCase.WindowsTree.SoftwareHivePath);
             }
             RegisterAnalysisWorkspaceArtifacts(newCase);
 
@@ -1221,6 +1235,12 @@ namespace IR_Collect.Analysis
 
         internal static IEnumerable<string> EnumerateFactStoreSourcePaths(CaseData c, string mftBinPath, string mftPreviewPath)
         {
+            return EnumerateFactStoreSourcePaths(c, mftBinPath, mftPreviewPath, true);
+        }
+
+        internal static IEnumerable<string> EnumerateFactStoreSourcePaths(
+            CaseData c, string mftBinPath, string mftPreviewPath, bool includeTreeRegistryLogs)
+        {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string path in new string[]
             {
@@ -1296,6 +1316,67 @@ namespace IR_Collect.Analysis
                         yield return prefetch;
                 }
             }
+
+            if (c != null && c.WindowsTree != null)
+            {
+                foreach (string hiveOrLog in EnumerateTreeHiveAndLogs(c.WindowsTree.SystemHivePath, includeTreeRegistryLogs))
+                {
+                    if (seen.Add(hiveOrLog))
+                        yield return hiveOrLog;
+                }
+                foreach (string hiveOrLog in EnumerateTreeHiveAndLogs(c.WindowsTree.SoftwareHivePath, includeTreeRegistryLogs))
+                {
+                    if (seen.Add(hiveOrLog))
+                        yield return hiveOrLog;
+                }
+                if (c.WindowsTree.UserHives != null)
+                {
+                    foreach (TreeUserHive userHive in c.WindowsTree.UserHives)
+                    {
+                        if (userHive == null) continue;
+                        foreach (string hiveOrLog in EnumerateTreeHiveAndLogs(userHive.FilePath, includeTreeRegistryLogs))
+                        {
+                            if (seen.Add(hiveOrLog))
+                                yield return hiveOrLog;
+                        }
+                    }
+                }
+                if (c.WindowsTree.ScheduledTaskFiles != null)
+                {
+                    foreach (TreeTaskFile taskFile in c.WindowsTree.ScheduledTaskFiles)
+                    {
+                        if (taskFile != null && !string.IsNullOrEmpty(taskFile.FilePath) && seen.Add(taskFile.FilePath))
+                            yield return taskFile.FilePath;
+                    }
+                }
+                if (c.WindowsTree.JumpListFiles != null)
+                {
+                    foreach (TreeLnkFile jumpFile in c.WindowsTree.JumpListFiles)
+                    {
+                        if (jumpFile != null && !string.IsNullOrEmpty(jumpFile.FilePath) && seen.Add(jumpFile.FilePath))
+                            yield return jumpFile.FilePath;
+                    }
+                }
+                if (c.WindowsTree.LnkFiles != null)
+                {
+                    foreach (TreeLnkFile lnkFile in c.WindowsTree.LnkFiles)
+                    {
+                        if (lnkFile != null && !string.IsNullOrEmpty(lnkFile.FilePath) && seen.Add(lnkFile.FilePath))
+                            yield return lnkFile.FilePath;
+                    }
+                }
+            }
+        }
+
+        private static IEnumerable<string> EnumerateTreeHiveAndLogs(string hivePath, bool includeLogs)
+        {
+            if (string.IsNullOrEmpty(hivePath))
+                yield break;
+            yield return hivePath;
+            if (!includeLogs)
+                yield break;
+            foreach (string logPath in IR_Collect.Utils.Regf.RegfLogReplay.EnumerateCandidateLogPathsForFingerprint(hivePath))
+                yield return logPath;
         }
 
         private static void AugmentFactStoreWithRebuiltEventLogs(CaseData c)

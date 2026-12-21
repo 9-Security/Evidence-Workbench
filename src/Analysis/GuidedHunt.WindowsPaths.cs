@@ -267,12 +267,12 @@ namespace IR_Collect.Analysis
             return (IsTaskOrServiceSuspiciousPath(value) && !IsWindowsDefenderPath(value)) || IsPipeCommand(value);
         }
 
-        // The fact holds the full command and, from it, the program without quotes. Only the command shows
-        // whether the path is quoted.
+        // The fact holds the full command first, then any extracted binary, expanded path, or ServiceDll.
+        // Only the first Path entity (the raw command line) shows whether the service path is quoted.
         private static bool HasUnquotedServicePath(Fact fact)
         {
-            List<string> paths = GetEntityValues(fact, "Path").ToList();
-            return !paths.Any(p => p.TrimStart().StartsWith("\"", StringComparison.Ordinal)) && paths.Any(IsPotentialUnquotedServicePath);
+            string first = FirstEntity(fact, "Path");
+            return !string.IsNullOrEmpty(first) && IsPotentialUnquotedServicePath(first);
         }
     }
 }

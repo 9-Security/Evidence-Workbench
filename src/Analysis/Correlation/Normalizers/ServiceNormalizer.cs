@@ -27,21 +27,63 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 if (string.IsNullOrWhiteSpace(serviceName) && string.IsNullOrWhiteSpace(pathName))
                     continue;
 
-                var fact = new Fact(SourceName + "_" + i.ToString(), DateTime.MinValue, SourceName, ActionServiceConfigurationObserved);
-                FactTimeMetadata.Apply(fact, FactTimeMetadata.InferTimeKind(SourceName, fact.Time), FactTimeMetadata.InferTimeConfidence(SourceName, fact.Time));
-                fact.SourceFile = ArtifactNames.ServicesCsv;
-                fact.RawRef = ArtifactNames.ServicesCsv + ":" + (i + 2);
-                fact.ParseLevel = FactProvenanceMetadata.StructuredParseLevel;
-                fact.Details = BuildDetails(displayName, startMode, state, pathName);
-
-                AddEntity(fact, "ServiceName", serviceName);
-                AddPathEntities(fact, pathName);
-                list.Add(fact);
+                Fact fact = CreateFact(
+                    SourceName + "_" + i.ToString(),
+                    DateTime.MinValue,
+                    FactTimeMetadata.InferTimeKind(SourceName, DateTime.MinValue),
+                    FactTimeMetadata.InferTimeConfidence(SourceName, DateTime.MinValue),
+                    ArtifactNames.ServicesCsv,
+                    ArtifactNames.ServicesCsv + ":" + (i + 2),
+                    serviceName,
+                    displayName,
+                    startMode,
+                    state,
+                    pathName);
+                if (fact != null)
+                    list.Add(fact);
             }
             return list;
         }
 
-        private static string BuildDetails(string displayName, string startMode, string state, string pathName)
+        internal static Fact CreateFact(
+            string id,
+            DateTime time,
+            string timeKind,
+            string timeConfidence,
+            string sourceFile,
+            string rawRef,
+            string serviceName,
+            string displayName,
+            string startMode,
+            string state,
+            string pathName,
+            string serviceDll = null,
+            string objectName = null)
+        {
+            if (string.IsNullOrWhiteSpace(serviceName) && string.IsNullOrWhiteSpace(pathName))
+                return null;
+
+            var fact = new Fact(id, time, SourceName, ActionServiceConfigurationObserved);
+            FactTimeMetadata.Apply(fact, timeKind, timeConfidence);
+            fact.SourceFile = sourceFile;
+            fact.RawRef = rawRef;
+            fact.ParseLevel = FactProvenanceMetadata.StructuredParseLevel;
+            fact.Details = BuildDetails(displayName, startMode, state, pathName, serviceDll, objectName);
+
+            AddEntity(fact, "ServiceName", serviceName);
+            AddPathEntities(fact, pathName);
+            if (!string.IsNullOrWhiteSpace(serviceDll))
+                AddDistinctPathEntities(fact, serviceDll);
+            return fact;
+        }
+
+        private static string BuildDetails(
+            string displayName,
+            string startMode,
+            string state,
+            string pathName,
+            string serviceDll = null,
+            string objectName = null)
         {
             var parts = new List<string>();
             if (!string.IsNullOrWhiteSpace(displayName))
@@ -52,6 +94,10 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 parts.Add("State=" + state.Trim());
             if (!string.IsNullOrWhiteSpace(pathName))
                 parts.Add("PathName=" + TrimForDetails(pathName.Trim(), 320));
+            if (!string.IsNullOrWhiteSpace(serviceDll))
+                parts.Add("ServiceDll=" + TrimForDetails(serviceDll.Trim(), 320));
+            if (!string.IsNullOrWhiteSpace(objectName))
+                parts.Add("ObjectName=" + TrimForDetails(objectName.Trim(), 120));
             return string.Join("; ", parts.ToArray());
         }
 
@@ -83,7 +129,37 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 fact.AddEntity("Path", binaryPath);
         }
 
-        private static string TryExtractBinaryPath(string value)
+        internal static void AddDistinctPathEntities(Fact fact, string pathValue)
+        {
+            if (fact == null || string.IsNullOrWhiteSpace(pathValue))
+                return;
+
+            string raw = pathValue.Trim();
+            AddDistinctPath(fact, raw);
+
+            string binaryPath = TryExtractBinaryPath(raw);
+            if (!string.IsNullOrWhiteSpace(binaryPath))
+                AddDistinctPath(fact, binaryPath);
+        }
+
+        internal static void AddDistinctPath(Fact fact, string pathValue)
+        {
+            if (fact == null || string.IsNullOrWhiteSpace(pathValue))
+                return;
+
+            string trimmed = pathValue.Trim();
+            for (int i = 0; i < fact.EntityRefs.Count; i++)
+            {
+                EntityRef er = fact.EntityRefs[i];
+                if (er != null &&
+                    string.Equals(er.Type, "Path", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(er.Value, trimmed, StringComparison.OrdinalIgnoreCase))
+                    return;
+            }
+            fact.AddEntity("Path", trimmed);
+        }
+
+        internal static string TryExtractBinaryPath(string value)
         {
             if (string.IsNullOrWhiteSpace(value))
                 return "";

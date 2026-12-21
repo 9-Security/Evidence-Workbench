@@ -17,6 +17,9 @@ namespace IR_Collect.Analysis.Correlation
         private const int MaxActionsPerTask = 32;
         private const int MaxFactsPerCase = 20000;
         private const string TasksPrefix = "Windows\\System32\\Tasks\\";
+        internal const string SkipsWarningPrefix = "Scheduled task load skips and issues: ";
+        internal const string NonExecSingleSuffix = " scheduled task has only COM handler or other non-Exec actions and gives no fact.";
+        internal const string NonExecPluralSuffix = " scheduled tasks have only COM handler or other non-Exec actions and give no fact.";
 
         private long bytesLeft = MaxCaseBytes;
         private long textLeft = MaxTextBytes;
@@ -41,10 +44,10 @@ namespace IR_Collect.Analysis.Correlation
             {
                 if (loader.nonExecTasks > 0)
                     data.LoadWarnings.Add(loader.nonExecTasks == 1
-                        ? "1 scheduled task has only COM handler or other non-Exec actions and gives no fact."
-                        : loader.nonExecTasks + " scheduled tasks have only COM handler or other non-Exec actions and give no fact.");
+                        ? "1" + NonExecSingleSuffix
+                        : loader.nonExecTasks + NonExecPluralSuffix);
                 if (loader.counts.Count > 0)
-                    data.LoadWarnings.Add("Scheduled task load skips and issues: " +
+                    data.LoadWarnings.Add(SkipsWarningPrefix +
                         string.Join(", ", loader.counts.Select(pair => pair.Key + ": " + pair.Value).ToArray()) +
                         (loader.examples.Count > 0 ? ". Examples: " + string.Join(", ", loader.examples.ToArray()) : ""));
             }

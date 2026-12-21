@@ -12,11 +12,14 @@ namespace IR_Collect.Analysis.Correlation
     /// </summary>
     public class FactStore
     {
+        internal const string TreeLnkWarningPrefix = "LNK load skipped ";
         public List<Fact> Facts { get; private set; }
         /// <summary>EntityKey (e.g. "path:c:\...") → set of Facts mentioning that entity (HashSet for O(1) add/lookup).</summary>
         public Dictionary<string, HashSet<Fact>> EntityIndex { get; private set; }
         public string CaseId { get; set; }
         public string Hostname { get; set; }
+        /// <summary>True when a transient read or unexpected error stopped normalization partway, so the store must not be cached as reusable.</summary>
+        internal bool NormalizationIncomplete { get; set; }
 
         /// <summary>
         /// Serializes mutations to <see cref="Facts"/> / <see cref="EntityIndex"/>. Mutations build NEW
@@ -274,7 +277,8 @@ namespace IR_Collect.Analysis.Correlation
                 }
                 TreeJumpListFacts.Load(c, store, lookup);
                 TreeScheduledTaskFacts.Load(c, store, mftIndex);
-                if (rejectedLinks > 0) c.LoadWarnings.Add("LNK load skipped " + rejectedLinks + " malformed, oversize, unreadable or text-budget-limited shortcuts (text budget: " + budgetSkipped + "): " + string.Join(", ", rejectedNames.ToArray()));
+                TreeRegistryFacts.Load(c, store);
+                if (rejectedLinks > 0) c.LoadWarnings.Add(TreeLnkWarningPrefix + rejectedLinks + " malformed, oversize, unreadable or text-budget-limited shortcuts (text budget: " + budgetSkipped + "): " + string.Join(", ", rejectedNames.ToArray()));
             }
             else if (Directory.Exists(prefetchDir))
             {

@@ -9,6 +9,7 @@ namespace IR_Collect.Analysis.Correlation
 {
     internal sealed class TreeJumpListFacts
     {
+        internal const string SkipsWarningPrefix = "Jump List load skips and issues: ";
         private long bytesLeft = 256L * 1024 * 1024;
         private long textLeft = 64L * 1024 * 1024;
         private int positionsLeft = 1024 * 1024;
@@ -25,7 +26,7 @@ namespace IR_Collect.Analysis.Correlation
                 catch (Exception) { loader.Warn(file, "unreadable"); }
             }
             if (loader.counts.Count > 0)
-                data.LoadWarnings.Add("Jump List load skips and issues: " +
+                data.LoadWarnings.Add(SkipsWarningPrefix +
                     string.Join(", ", loader.counts.Select(pair => pair.Key + ": " + pair.Value)) +
                     ". Examples: " + string.Join(", ", loader.examples));
         }
