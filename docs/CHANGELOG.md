@@ -9,6 +9,8 @@
 
 - Windows folder trees and third-party ZIPs (KAPE, Velociraptor, CyLR) now give shortcut facts: `.lnk` files in each profile's Recent and Desktop folders are read for target path, network share, drive type, volume label and serial, and target times.
 - Windows folder trees and third-party ZIPs now report automatic and custom Jump List destinations with individual DestList access times where available.
+- Windows folder trees and third-party ZIPs now give scheduled task facts: each `Exec` action of the task files under `Windows\System32\Tasks` becomes a `ScheduledTask` fact like the live collection's, so `GH-TASK-001` applies; a task URI that does not match its file name is flagged.
+- The live `scheduled_tasks.xml` parser now refuses DTDs and documents nested deeper than 32 levels, and limits size and fact text; when a limit stops it, the case shows a load warning. Output is otherwise unchanged.
 
 ## [0.31.1] — 2026-12-19
 

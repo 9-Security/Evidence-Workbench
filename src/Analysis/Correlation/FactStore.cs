@@ -229,7 +229,8 @@ namespace IR_Collect.Analysis.Correlation
             if (c.WindowsTree != null)
             {
                 store.Facts.AddRange(Normalizers.PrefetchNormalizer.ToFacts(c.WindowsTree.PrefetchFiles));
-                var lookup = TreeMftLookup.CreatePathLookup(c);
+                var mftIndex = TreeMftLookup.CreateIndex(c);
+                Func<string, IR_Collect.MFT.MftParser.MftEntry> lookup = mftIndex.FindUnique;
                 long textBudget = 64L * 1024 * 1024;
                 int rejectedLinks = 0, budgetSkipped = 0;
                 var rejectedNames = new List<string>();
@@ -272,6 +273,7 @@ namespace IR_Collect.Analysis.Correlation
                     catch (Exception) { rejectLink(link.OriginalPath); }
                 }
                 TreeJumpListFacts.Load(c, store, lookup);
+                TreeScheduledTaskFacts.Load(c, store, mftIndex);
                 if (rejectedLinks > 0) c.LoadWarnings.Add("LNK load skipped " + rejectedLinks + " malformed, oversize, unreadable or text-budget-limited shortcuts (text budget: " + budgetSkipped + "): " + string.Join(", ", rejectedNames.ToArray()));
             }
             else if (Directory.Exists(prefetchDir))
@@ -390,7 +392,7 @@ namespace IR_Collect.Analysis.Correlation
             string scheduledTasksPath = ResolvePath(c, basePath, ArtifactNames.ScheduledTasksXml);
             if (!string.IsNullOrEmpty(scheduledTasksPath))
             {
-                var taskFacts = Normalizers.ScheduledTaskNormalizer.ToFacts(scheduledTasksPath);
+                var taskFacts = Normalizers.ScheduledTaskNormalizer.ToFacts(scheduledTasksPath, c.LoadWarnings);
                 store.Facts.AddRange(taskFacts);
             }
 
