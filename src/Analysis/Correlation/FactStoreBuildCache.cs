@@ -76,7 +76,7 @@ namespace IR_Collect.Analysis.Correlation
     public static class FactStoreBuildCoordinator
     {
         public const string CacheSchema = "fact_store_build_cache_v1";
-        internal const int WindowsRulesRevision = 11;
+        internal const int WindowsRulesRevision = 12;
         private const string CacheFileName = "fact_store_build_cache_v1.json.gz";
         private const long MaxCompressedCacheBytes = 1024L * 1024L * 1024L;
         private const long MaxDecompressedCacheBytes = 4L * 1024L * 1024L * 1024L;
@@ -242,6 +242,15 @@ namespace IR_Collect.Analysis.Correlation
                     TreeUserHive userHive = c.WindowsTree.UserHives[i];
                     if (userHive != null)
                         AddTreeHiveLogCandidates(c, records, userHive.FilePath);
+                }
+            }
+            if (c.WindowsTree.UserClassHives != null)
+            {
+                for (int i = 0; i < c.WindowsTree.UserClassHives.Count; i++)
+                {
+                    TreeUserHive userClassHive = c.WindowsTree.UserClassHives[i];
+                    if (userClassHive != null)
+                        AddTreeHiveLogCandidates(c, records, userClassHive.FilePath);
                 }
             }
         }
@@ -714,7 +723,8 @@ namespace IR_Collect.Analysis.Correlation
                 name = name.Substring(0, name.Length - 5);
             return string.Equals(name, "SYSTEM", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "SOFTWARE", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "NTUSER.DAT", StringComparison.OrdinalIgnoreCase);
+                string.Equals(name, "NTUSER.DAT", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "UsrClass.dat", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsTreeScheduledTaskInput(FactStoreInputFingerprint input)

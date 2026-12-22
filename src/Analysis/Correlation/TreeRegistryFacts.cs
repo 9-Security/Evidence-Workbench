@@ -54,6 +54,8 @@ namespace IR_Collect.Analysis.Correlation
         private bool _userTextBudgetExhausted;
         private int _autorunSeq;
         private int _serviceSeq;
+        private int _userAssistSeq;
+        private int _shellBagSeq;
 
         internal static void Load(CaseData data, FactStore store)
         {
@@ -69,12 +71,13 @@ namespace IR_Collect.Analysis.Correlation
                 bool hasSystem = !string.IsNullOrEmpty(tree.SystemHivePath);
                 bool hasSoftware = !string.IsNullOrEmpty(tree.SoftwareHivePath);
                 bool hasUsers = tree.UserHives != null && tree.UserHives.Count > 0;
-                if (!hasSystem && !hasSoftware && !hasUsers)
+                bool hasUserClasses = tree.UserClassHives != null && tree.UserClassHives.Count > 0;
+                if (!hasSystem && !hasSoftware && !hasUsers && !hasUserClasses)
                     return;
 
                 string drive = NormalizeDriveLetter(tree.DriveLetter);
 
-                // Load SYSTEM first, then SOFTWARE, then user hives so user hives cannot starve service facts.
+                // Load SYSTEM first, then SOFTWARE, then NTUSER.DAT hives, then UsrClass.dat hives.
                 if (hasSystem)
                 {
                     string orig = ResolveOriginalPath(data, tree.SystemHiveOriginalPath, tree.SystemHivePath);
@@ -86,7 +89,7 @@ namespace IR_Collect.Analysis.Correlation
                     string orig = ResolveOriginalPath(data, tree.SoftwareHiveOriginalPath, tree.SoftwareHivePath);
                     loader.RunHiveIsolated(orig, false, delegate
                     {
-                        loader.LoadAutorunHive(tree.SoftwareHivePath, orig, SoftwareAutorunKeys, @"HKEY_LOCAL_MACHINE\Software", null, false, store);
+                        loader.LoadSoftwareHive(tree.SoftwareHivePath, orig, store);
                     });
                 }
 
@@ -99,7 +102,21 @@ namespace IR_Collect.Analysis.Correlation
                         string orig = ResolveOriginalPath(data, userHive.OriginalPath, userHive.FilePath);
                         loader.RunHiveIsolated(orig, true, delegate
                         {
-                            loader.LoadAutorunHive(userHive.FilePath, orig, UserAutorunKeys, "HKEY_CURRENT_USER", userHive.ProfileName, true, store);
+                            loader.LoadUserHive(userHive.FilePath, orig, userHive.ProfileName, drive, store);
+                        });
+                    }
+                }
+
+                if (hasUserClasses)
+                {
+                    for (int i = 0; i < tree.UserClassHives.Count; i++)
+                    {
+                        TreeUserHive userClassHive = tree.UserClassHives[i];
+                        if (userClassHive == null || string.IsNullOrEmpty(userClassHive.FilePath)) continue;
+                        string orig = ResolveOriginalPath(data, userClassHive.OriginalPath, userClassHive.FilePath);
+                        loader.RunHiveIsolated(orig, true, delegate
+                        {
+                            loader.LoadUserClassHive(userClassHive.FilePath, orig, userClassHive.ProfileName, store);
                         });
                     }
                 }
@@ -145,14 +162,7 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private void LoadAutorunHive(
-            string filePath,
-            string origPath,
-            string[] keyPaths,
-            string registryPrefix,
-            string userProfile,
-            bool isUser,
-            FactStore store)
+        private void LoadSoftwareHive(string filePath, string origPath, FactStore store)
         {
             RegfHive hive;
             if (!TryOpenHive(filePath, origPath, out hive))
@@ -160,86 +170,127 @@ namespace IR_Collect.Analysis.Correlation
 
             using (hive)
             {
-                for (int k = 0; k < keyPaths.Length; k++)
+                ReadAutorunKeys(hive, origPath, SoftwareAutorunKeys, @"HKEY_LOCAL_MACHINE\Software", null, false, store);
+                RecordHiveDiagnostics(hive, origPath);
+            }
+        }
+
+        private void LoadUserHive(string filePath, string origPath, string userProfile, string drive, FactStore store)
+        {
+            RegfHive hive;
+            if (!TryOpenHive(filePath, origPath, out hive))
+                return;
+
+            using (hive)
+            {
+                ReadAutorunKeys(hive, origPath, UserAutorunKeys, "HKEY_CURRENT_USER", userProfile, true, store);
+                if (!hive.IsStopped && !IsBudgetExhausted(true))
+                    LoadUserAssistFromHive(hive, origPath, userProfile, drive, store);
+                if (!hive.IsStopped && !IsBudgetExhausted(true))
+                    LoadNtUserShellBagsFromHive(hive, origPath, userProfile, store);
+                RecordHiveDiagnostics(hive, origPath);
+            }
+        }
+
+        private void LoadUserClassHive(string filePath, string origPath, string userProfile, FactStore store)
+        {
+            RegfHive hive;
+            if (!TryOpenHive(filePath, origPath, out hive))
+                return;
+
+            using (hive)
+            {
+                LoadUsrClassShellBagsFromHive(hive, origPath, userProfile, store);
+                RecordHiveDiagnostics(hive, origPath);
+            }
+        }
+
+        private void ReadAutorunKeys(
+            RegfHive hive,
+            string origPath,
+            string[] keyPaths,
+            string registryPrefix,
+            string userProfile,
+            bool isUser,
+            FactStore store)
+        {
+            for (int k = 0; k < keyPaths.Length; k++)
+            {
+                if (hive.IsStopped || IsBudgetExhausted(isUser))
+                    break;
+
+                string keyPath = keyPaths[k];
+                RegfKey key;
+                if (!hive.TryOpenKey(keyPath, out key))
+                    continue;
+
+                bool hasUsableTime = FactTimeMetadata.HasUsableTime(key.LastWritten);
+                DateTime factTime = hasUsableTime ? key.LastWritten : DateTime.MinValue;
+                string timeKind = hasUsableTime ? FactTimeMetadata.MetadataTimeKind : FactTimeMetadata.UnknownTimeKind;
+                string timeConfidence = hasUsableTime ? FactTimeMetadata.MediumConfidence : FactTimeMetadata.UnknownConfidence;
+
+                foreach (RegfValue val in key.EnumerateValues())
                 {
                     if (hive.IsStopped || IsBudgetExhausted(isUser))
                         break;
 
-                    string keyPath = keyPaths[k];
-                    RegfKey key;
-                    if (!hive.TryOpenKey(keyPath, out key))
+                    if (!val.IsTextType)
+                    {
+                        RecordNonTextValue(origPath);
+                        continue;
+                    }
+
+                    string text;
+                    if (!val.TryReadText(out text))
+                    {
+                        if (hive.IsStopped) break;
+                        continue;
+                    }
+                    if (string.IsNullOrWhiteSpace(text))
                         continue;
 
-                    bool hasUsableTime = FactTimeMetadata.HasUsableTime(key.LastWritten);
-                    DateTime factTime = hasUsableTime ? key.LastWritten : DateTime.MinValue;
-                    string timeKind = hasUsableTime ? FactTimeMetadata.MetadataTimeKind : FactTimeMetadata.UnknownTimeKind;
-                    string timeConfidence = hasUsableTime ? FactTimeMetadata.MediumConfidence : FactTimeMetadata.UnknownConfidence;
-
-                    foreach (RegfValue val in key.EnumerateValues())
+                    bool valueCut = false;
+                    if (text.Length > MaxTreeAutorunValueChars)
                     {
-                        if (hive.IsStopped || IsBudgetExhausted(isUser))
-                            break;
+                        text = BoundWithEllipsis(text, MaxTreeAutorunValueChars);
+                        valueCut = true;
+                    }
 
-                        if (!val.IsTextType)
+                    string registryKeyEntity = BoundString(registryPrefix + "\\" + keyPath + "\\" + val.Name, MaxEntityNameChars);
+                    string rawRef = BoundString(origPath + "#" + keyPath + "\\" + val.Name, MaxRawRefChars);
+                    Fact fact = AutorunNormalizer.CreateFact(
+                        "TreeAutorun_" + _autorunSeq,
+                        factTime,
+                        timeKind,
+                        timeConfidence,
+                        origPath,
+                        rawRef,
+                        registryKeyEntity,
+                        text);
+                    if (fact == null)
+                        continue;
+
+                    if (hasUsableTime)
+                        AppendParserNote(fact, KeyTimeParserNote);
+                    if (valueCut)
+                        AppendParserNote(fact, ValueTextCutParserNote);
+                    if (!string.IsNullOrWhiteSpace(userProfile))
+                        fact.AddEntity("User", userProfile.Trim());
+
+                    if (TryEmitFact(origPath, fact, store, isUser))
+                    {
+                        _autorunSeq++;
+                        if (IsBudgetExhausted(isUser))
                         {
-                            RecordNonTextValue(origPath);
-                            continue;
-                        }
-
-                        string text;
-                        if (!val.TryReadText(out text))
-                        {
-                            if (hive.IsStopped) break;
-                            continue;
-                        }
-                        if (string.IsNullOrWhiteSpace(text))
-                            continue;
-
-                        bool valueCut = false;
-                        if (text.Length > MaxTreeAutorunValueChars)
-                        {
-                            text = BoundWithEllipsis(text, MaxTreeAutorunValueChars);
-                            valueCut = true;
-                        }
-
-                        string registryKeyEntity = BoundString(registryPrefix + "\\" + keyPath + "\\" + val.Name, MaxEntityNameChars);
-                        string rawRef = BoundString(origPath + "#" + keyPath + "\\" + val.Name, MaxRawRefChars);
-                        Fact fact = AutorunNormalizer.CreateFact(
-                            "TreeAutorun_" + _autorunSeq,
-                            factTime,
-                            timeKind,
-                            timeConfidence,
-                            origPath,
-                            rawRef,
-                            registryKeyEntity,
-                            text);
-                        if (fact == null)
-                            continue;
-
-                        if (hasUsableTime)
-                            AppendParserNote(fact, KeyTimeParserNote);
-                        if (valueCut)
-                            AppendParserNote(fact, ValueTextCutParserNote);
-                        if (!string.IsNullOrWhiteSpace(userProfile))
-                            fact.AddEntity("User", userProfile.Trim());
-
-                        if (TryEmitFact(origPath, fact, store, isUser))
-                        {
-                            _autorunSeq++;
-                            if (IsBudgetExhausted(isUser))
-                            {
-                                NoteBudgetStop(origPath, isUser);
-                                break;
-                            }
-                        }
-                        else
-                        {
+                            NoteBudgetStop(origPath, isUser);
                             break;
                         }
                     }
+                    else
+                    {
+                        break;
+                    }
                 }
-
-                RecordHiveDiagnostics(hive, origPath);
             }
         }
 

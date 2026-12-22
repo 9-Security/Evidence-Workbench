@@ -250,6 +250,17 @@ src\Tests\TreeRegistryR5LogSafetyAndCacheSelfTests.cs
 src\Tests\TreeRegistryR6LogReviewFixesSelfTests.cs
 src\Tests\TreeRegistryR6GrowthBudgetAndCacheSelfTests.cs
 src\Tests\TreeRegistryR6CacheFingerprintSelfTests.cs
+src\Tests\TreeUserActivityTestHelpers.cs
+src\Tests\TreeUserActivityR2TestHelpers.cs
+src\Tests\TreeUserActivityIntakeAndUserAssistSelfTests.cs
+src\Tests\TreeUserActivityShellItemSelfTests.cs
+src\Tests\TreeUserActivityShellBagsAndCacheSelfTests.cs
+src\Tests\TreeUserActivityReplayAndCacheSelfTests.cs
+src\Tests\TreeUserActivityR2DecoderSelfTests.cs
+src\Tests\TreeUserActivityR2BagAndSecuritySelfTests.cs
+src\Tests\TreeUserActivityR3TruncationAndTermSelfTests.cs
+src\Tests\TreeUserActivityR3PathPropAndMruSelfTests.cs
+src\Tests\TreeUserActivityR4LosslessAndBucketSelfTests.cs
 src\Tests\LoadedModulesSelfTests.cs
 
 src\Utils\OfflineHiveCopy.cs
@@ -267,6 +278,10 @@ src\Utils\Regf\RegfKey.cs
 src\Utils\Regf\RegfKey.Subkeys.cs
 src\Utils\Regf\RegfHive.cs
 src\Utils\Regf\RegfHive.Diagnostics.cs
+src\Utils\ShellItems\ShellItemKnownFolders.cs
+src\Utils\ShellItems\ShellItemDecoder.cs
+src\Utils\ShellItems\ShellItemFileEntry.cs
+src\Utils\ShellItems\ShellItemPropertyView.cs
 
 src\Analysis\TreeJumpListParser.cs
 src\Analysis\Correlation\TreeJumpListFacts.cs
@@ -274,6 +289,9 @@ src\Analysis\Correlation\TreeScheduledTaskFacts.cs
 src\Analysis\Correlation\TreeRegistryFacts.cs
 src\Analysis\Correlation\TreeRegistryDiagnostics.cs
 src\Analysis\Correlation\TreeRegistryServiceFacts.cs
+src\Analysis\Correlation\TreeUserAssistFacts.cs
+src\Analysis\Correlation\TreeShellBagFacts.cs
+src\Analysis\Correlation\TreeShellBagHelpers.cs
 src\Analysis\Correlation\TreeMftLookup.cs
 src\Analysis\TreeLnkParser.cs
 

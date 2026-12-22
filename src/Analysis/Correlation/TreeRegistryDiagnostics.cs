@@ -126,6 +126,13 @@ namespace IR_Collect.Analysis.Correlation
             AddExample(origPath);
         }
 
+        private void RecordFactLimitSkipped(string origPath, long count = 1L)
+        {
+            _factLimitHit = true;
+            _factLimitSkipped += count > 0L ? count : 1L;
+            AddExample(origPath);
+        }
+
         private void AddLogsAppliedPath(string origPath)
         {
             if (_logsAppliedPaths.Count >= MaxExamplePaths)

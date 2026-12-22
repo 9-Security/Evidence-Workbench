@@ -1341,6 +1341,18 @@ namespace IR_Collect.Analysis
                         }
                     }
                 }
+                if (c.WindowsTree.UserClassHives != null)
+                {
+                    foreach (TreeUserHive userClassHive in c.WindowsTree.UserClassHives)
+                    {
+                        if (userClassHive == null) continue;
+                        foreach (string hiveOrLog in EnumerateTreeHiveAndLogs(userClassHive.FilePath, includeTreeRegistryLogs))
+                        {
+                            if (seen.Add(hiveOrLog))
+                                yield return hiveOrLog;
+                        }
+                    }
+                }
                 if (c.WindowsTree.ScheduledTaskFiles != null)
                 {
                     foreach (TreeTaskFile taskFile in c.WindowsTree.ScheduledTaskFiles)

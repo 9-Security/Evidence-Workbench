@@ -4,9 +4,9 @@ namespace IR_Collect.Utils.Regf
 {
     public sealed partial class RegfKey
     {
-        private List<SubkeyEntry> ReadSubkeyEntries()
+        private List<RegfSubkeyEntry> ReadSubkeyEntries()
         {
-            var entries = new List<SubkeyEntry>();
+            var entries = new List<RegfSubkeyEntry>();
             // A key with declared subkey count 0 is valid regardless of what SubkeyListOffset holds.
             if (_hive.IsStopped || _record.SubkeyCount == 0u)
                 return entries;
@@ -73,7 +73,7 @@ namespace IR_Collect.Utils.Regf
             _hive.RecordCorruptEntry();
         }
 
-        private void DeduplicateSubkeyEntries(List<SubkeyEntry> entries, ref bool canRecordListDiag, ref bool claimedListDiag)
+        private void DeduplicateSubkeyEntries(List<RegfSubkeyEntry> entries, ref bool canRecordListDiag, ref bool claimedListDiag)
         {
             int count = entries.Count;
             var offsets = new uint[count];
@@ -107,7 +107,7 @@ namespace IR_Collect.Utils.Regf
             bool hitSubkeyCap,
             ref bool canRecordListDiag,
             ref bool claimedListDiag,
-            List<SubkeyEntry> entries,
+            List<RegfSubkeyEntry> entries,
             ref long flattenedCount,
             ref int slotsRead,
             ref bool stoppedAtCap,
@@ -247,7 +247,7 @@ namespace IR_Collect.Utils.Regf
                     continue;
                 }
                 uint hint = entrySize == 8 ? RegfBinary.ReadUInt32LE(rawEntries, pos + 4) : 0u;
-                entries.Add(new SubkeyEntry { Offset = childOffset, Hint = hint, Kind = kind });
+                entries.Add(new RegfSubkeyEntry { Offset = childOffset, Hint = hint, Kind = kind });
             }
         }
     }
