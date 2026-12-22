@@ -52,6 +52,7 @@
     "source_format": { "type": "string", "description": "Input container format, such as folder, zip, tar, or tar.gz." },
     "source_evidence_sha256": { "type": ["string", "null"], "description": "SHA-256 of the original archive when archive intake is used; null for folder intake." },
     "uac": { "type": ["object", "null"], "description": "Detected UAC collection metadata and intake coverage counters." },
+    "windows_host": { "type": ["object", "null"], "description": "Windows host OS metadata read from tree SOFTWARE/SYSTEM hives or live collector HKLM registry (summary metadata only, not facts)." },
     "evidence": {
       "type": "array",
       "description": "Per-input-file SHA-256 manifest (folder intake), tying the report to the evidence consumed.",

@@ -2494,6 +2494,7 @@ namespace IR_Collect
             payload.SourceFormat = c.SourceFormat;
             payload.SourceEvidenceSha256 = c.SourceEvidenceSha256;
             payload.Uac = c.UacEvidence;
+            payload.WindowsHost = c.WindowsHost;
             payload.AnalystWorkflow = c.AnalystWorkflow ?? new IR_Collect.Analysis.AnalystWorkflowState();
             payload.GuidedHunt = GetGuidedHuntResult(c);
             payload.MemoryAcquisition = c.MemoryAcquisitionMeta;

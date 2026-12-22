@@ -19,6 +19,8 @@ namespace IR_Collect.Analysis
         private static readonly Regex RxIpv6Bracket = new Regex(@"\[(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}\]", RegexOptions.Compiled | RegexOptions.CultureInvariant, RxTimeout);
         /// <summary>UNC or drive-based Windows paths (segment-wise, conservative invalid-char set).</summary>
         private static readonly Regex RxUncPath = new Regex(@"\\\\[^\\/:?\s""<>|]+(?:\\[^\\/:?\s""<>|]+)+", RegexOptions.Compiled | RegexOptions.CultureInvariant, RxTimeout);
+        /// <summary>A drive letter followed by a path separator, anywhere in a value.</summary>
+        private static readonly Regex RxDriveRoot = new Regex(@"[A-Za-z]:[\\/]", RegexOptions.Compiled | RegexOptions.CultureInvariant, RxTimeout);
         /// <summary>D:\ style paths with one or more segments.</summary>
         private static readonly Regex RxDrivePath = new Regex(@"[A-Za-z]:(?:\\[^\\/:*?""<>|\r\n]+)+", RegexOptions.Compiled | RegexOptions.CultureInvariant, RxTimeout);
         /// <summary>Forward-slash drive paths sometimes seen in mixed args.</summary>
@@ -96,6 +98,7 @@ namespace IR_Collect.Analysis
                 p.FactStoreBuildInputs = inputs;
             }
             p.Uac = CloneUac(p.Uac);
+            p.WindowsHost = CloneWindowsHost(p.WindowsHost);
             p.CollectionCoverage = CloneCoverageReport(p.CollectionCoverage);
             if (p.AnalystWorkflow != null)
             {
@@ -136,6 +139,28 @@ namespace IR_Collect.Analysis
                 NormalizedSourceCount = src.NormalizedSourceCount,
                 ParserEligibleCount = src.ParserEligibleCount,
                 RawOnlyCount = src.RawOnlyCount
+            };
+        }
+
+        private static WindowsHostInfo CloneWindowsHost(WindowsHostInfo src)
+        {
+            if (src == null) return null;
+            return new WindowsHostInfo
+            {
+                Source = src.Source,
+                ComputerName = src.ComputerName,
+                ProductName = src.ProductName,
+                DisplayVersion = src.DisplayVersion,
+                EditionId = src.EditionId,
+                InstallationType = src.InstallationType,
+                CurrentBuild = src.CurrentBuild,
+                Ubr = src.Ubr,
+                InstallTimeUtc = src.InstallTimeUtc,
+                Architecture = src.Architecture,
+                TimeZone = src.TimeZone,
+                ActiveTimeBiasMinutes = src.ActiveTimeBiasMinutes,
+                LastShutdownUtc = src.LastShutdownUtc,
+                Notes = src.Notes != null ? new List<string>(src.Notes) : null
             };
         }
 
@@ -344,6 +369,23 @@ namespace IR_Collect.Analysis
                 if (!string.IsNullOrEmpty(p.Uac.Hostname)) p.Uac.Hostname = "[redacted]";
                 p.Uac.Profile = MaskPathLikeAfterLiterals(p.Uac.Profile);
             }
+            if (p.WindowsHost != null)
+            {
+                if (!string.IsNullOrEmpty(p.WindowsHost.ComputerName))
+                    p.WindowsHost.ComputerName = "[redacted]";
+                p.WindowsHost.ProductName = MaskHostClaim(p.WindowsHost.ProductName);
+                p.WindowsHost.DisplayVersion = MaskHostClaim(p.WindowsHost.DisplayVersion);
+                p.WindowsHost.EditionId = MaskHostClaim(p.WindowsHost.EditionId);
+                p.WindowsHost.InstallationType = MaskHostClaim(p.WindowsHost.InstallationType);
+                p.WindowsHost.CurrentBuild = MaskHostClaim(p.WindowsHost.CurrentBuild);
+                p.WindowsHost.Architecture = MaskHostClaim(p.WindowsHost.Architecture);
+                p.WindowsHost.TimeZone = MaskHostClaim(p.WindowsHost.TimeZone);
+                if (p.WindowsHost.Notes != null)
+                {
+                    for (int i = 0; i < p.WindowsHost.Notes.Count; i++)
+                        p.WindowsHost.Notes[i] = MaskPathLikeAfterLiterals(p.WindowsHost.Notes[i]);
+                }
+            }
 
             RedactGuidedHuntBasic(p.GuidedHunt);
             RedactMemoryBasic(p.MemoryAcquisition);
@@ -395,6 +437,7 @@ namespace IR_Collect.Analysis
             p.EvidenceDigest = "";
             p.SourceEvidenceSha256 = "";
             p.Uac = null;
+            p.WindowsHost = null;
 
             if (p.AnalystWorkflow != null)
             {
@@ -547,6 +590,23 @@ namespace IR_Collect.Analysis
             if (bs > 0 && bs < t.Length - 1)
                 return "[user_redacted]";
             return MaskPathLikeAfterLiterals(s);
+        }
+
+        // A windows_host claim is one short value, never a sentence. A real OS value has no path separator,
+        // so a value holding a UNC prefix or a backslash after a drive letter is masked whole: the shared
+        // path pattern stops at spaces and would leave the rest of a spaced share or folder name.
+        private static string MaskHostClaim(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return value;
+            if (value.IndexOf(@"\\", StringComparison.Ordinal) >= 0 || RxDriveRoot.IsMatch(value))
+                return "[path_redacted]";
+            return MaskOptionalPathLikeAfterLiterals(value);
+        }
+
+        private static string MaskOptionalPathLikeAfterLiterals(string s)
+        {
+            return string.IsNullOrEmpty(s) ? s : MaskPathLikeAfterLiterals(s);
         }
 
         /// <summary>High-risk free text: network literals then path-like tokens (used across Basic narrative fields and memory tool strings).</summary>
