@@ -153,10 +153,10 @@ namespace IR_Collect.Tests
             try
             {
                 c1 = CaseManager.LoadCaseFromFolder(treeDir);
-                if (FactStoreBuildCoordinator.WindowsRulesRevision != 12 ||
+                if (FactStoreBuildCoordinator.WindowsRulesRevision < 12 ||
                     string.Equals(FactStoreBuildCoordinator.BuildConfigFingerprint(c1, 11),
                         FactStoreBuildCoordinator.BuildConfigFingerprint(c1), StringComparison.Ordinal))
-                    return LogFailCheck(log, "VerifyUsrClassCache", "WindowsRulesRevision != 12");
+                    return LogFailCheck(log, "VerifyUsrClassCache", "WindowsRulesRevision < 12");
 
                 FactStoreBuildResult b1 = FactStoreBuildCoordinator.Build(c1, true, true, cacheRoot);
                 if (b1.BuildMode != "Full" || !b1.CacheWritten || !b1.Store.Facts.Any(f => TaskEntity(f, "Path") == @"C:\DirB"))

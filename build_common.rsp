@@ -261,6 +261,11 @@ src\Tests\TreeUserActivityR2BagAndSecuritySelfTests.cs
 src\Tests\TreeUserActivityR3TruncationAndTermSelfTests.cs
 src\Tests\TreeUserActivityR3PathPropAndMruSelfTests.cs
 src\Tests\TreeUserActivityR4LosslessAndBucketSelfTests.cs
+src\Tests\TreeUsnTestHelpers.cs
+src\Tests\TreeUsnReaderSelfTests.cs
+src\Tests\TreeUsnMftAndIntakeSelfTests.cs
+src\Tests\TreeUsnR2SelfTests.cs
+src\Tests\TreeUsnR2DriveAndNameSelfTests.cs
 src\Tests\LoadedModulesSelfTests.cs
 
 src\Utils\OfflineHiveCopy.cs
@@ -292,6 +297,9 @@ src\Analysis\Correlation\TreeRegistryServiceFacts.cs
 src\Analysis\Correlation\TreeUserAssistFacts.cs
 src\Analysis\Correlation\TreeShellBagFacts.cs
 src\Analysis\Correlation\TreeShellBagHelpers.cs
+src\Analysis\Correlation\TreeUsnJournalReader.cs
+src\Analysis\Correlation\TreeUsnMftPathResolver.cs
+src\Analysis\Correlation\TreeUsnFacts.cs
 src\Analysis\Correlation\TreeMftLookup.cs
 src\Analysis\TreeLnkParser.cs
 

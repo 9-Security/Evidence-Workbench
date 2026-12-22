@@ -278,6 +278,7 @@ namespace IR_Collect.Analysis.Correlation
                 TreeJumpListFacts.Load(c, store, lookup);
                 TreeScheduledTaskFacts.Load(c, store, mftIndex);
                 TreeRegistryFacts.Load(c, store);
+                TreeUsnFacts.Load(c, store);
                 if (rejectedLinks > 0) c.LoadWarnings.Add(TreeLnkWarningPrefix + rejectedLinks + " malformed, oversize, unreadable or text-budget-limited shortcuts (text budget: " + budgetSkipped + "): " + string.Join(", ", rejectedNames.ToArray()));
             }
             else if (Directory.Exists(prefetchDir))

@@ -172,7 +172,7 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
             return DateTime.TryParse(normalized, out parsed) ? DateTime.SpecifyKind(parsed, DateTimeKind.Utc) : DateTime.MinValue;
         }
 
-        private static string MapReasonToAction(string reason)
+        internal static string MapReasonToAction(string reason)
         {
             string normalized = (reason ?? "").ToUpperInvariant();
             if (normalized.IndexOf("FILE_CREATE", StringComparison.Ordinal) >= 0) return "Created";
@@ -191,12 +191,22 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
             return "Changed";
         }
 
-        private static string BuildDetails(string fullPath, string fileName, string reason, string attributes, string fileRef, string parentFileRef)
+        internal static string BuildDetails(
+            string fullPath,
+            string fileName,
+            string reason,
+            string attributes,
+            string fileRef,
+            string parentFileRef,
+            string parentPathNote = null,
+            bool preserveSurrogates = false)
         {
             var parts = new List<string>();
             string displayPath = !string.IsNullOrWhiteSpace(fullPath) ? fullPath : fileName;
             if (!string.IsNullOrWhiteSpace(displayPath))
                 parts.Add("Target=" + displayPath);
+            if (!string.IsNullOrWhiteSpace(parentPathNote))
+                parts.Add("ParentPath=" + parentPathNote);
             if (!string.IsNullOrWhiteSpace(reason))
                 parts.Add("Reason=" + reason);
             if (!string.IsNullOrWhiteSpace(attributes))
@@ -207,7 +217,12 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 parts.Add("ParentRef=" + parentFileRef);
 
             string details = string.Join(" | ", parts.ToArray());
-            if (details.Length > 500) details = details.Substring(0, 497) + "...";
+            if (details.Length > 500)
+            {
+                int cut = 497;
+                if (preserveSurrogates && char.IsHighSurrogate(details[cut - 1])) cut--;
+                details = details.Substring(0, cut) + "...";
+            }
             return details;
         }
 
