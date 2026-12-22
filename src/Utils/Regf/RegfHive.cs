@@ -9,6 +9,10 @@ namespace IR_Collect.Utils.Regf
     {
         private const int MaxPathDepth = 256;
 
+#if INCLUDE_TESTS
+        internal static Action<string> OnTryOpenForTest;
+#endif
+
         private readonly RegfStorage _storage;
         private readonly RegfNodeCache _cache;
         private bool _disposed;
@@ -83,6 +87,11 @@ namespace IR_Collect.Utils.Regf
             hive = null;
             status = RegfOpenStatus.Unreadable;
             error = null;
+
+#if INCLUDE_TESTS
+            if (OnTryOpenForTest != null)
+                OnTryOpenForTest(path);
+#endif
 
             if (string.IsNullOrWhiteSpace(path))
             {

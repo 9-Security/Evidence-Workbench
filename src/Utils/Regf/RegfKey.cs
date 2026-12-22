@@ -12,11 +12,11 @@ namespace IR_Collect.Utils.Regf
         private const int NkHeaderSize = 0x4C;
         private const ushort KeyCompNameFlag = 0x0020;
 
-        private const byte SubkeyKindLi = 0;
-        private const byte SubkeyKindLf = 1;
-        private const byte SubkeyKindLh = 2;
+        internal const byte SubkeyKindLi = 0;
+        internal const byte SubkeyKindLf = 1;
+        internal const byte SubkeyKindLh = 2;
 
-        private struct SubkeyEntry
+        internal struct RegfSubkeyEntry
         {
             internal uint Offset;
             internal uint Hint;
@@ -37,6 +37,7 @@ namespace IR_Collect.Utils.Regf
         }
 
         internal uint CellOffset { get { return _record.CellOffset; } }
+        internal uint ValueCount { get { return _record.ValueCount; } }
         internal bool ValueDataLimitHit { get { return _valueDataLimitHit; } }
         public string Name { get { return _record.Name; } }
         public DateTime LastWritten { get { return _record.LastWritten; } }
@@ -139,7 +140,7 @@ namespace IR_Collect.Utils.Regf
         public List<string> GetSubkeyNames()
         {
             var names = new List<string>();
-            List<SubkeyEntry> entries = ReadSubkeyEntries();
+            List<RegfSubkeyEntry> entries = ReadSubkeyEntries();
             for (int i = 0; i < entries.Count; i++)
             {
                 if (_hive.IsStopped) break;
@@ -153,7 +154,7 @@ namespace IR_Collect.Utils.Regf
         internal uint[] ReadSubkeyOffsets(int maxCount, out int skippedByCallerLimit)
         {
             skippedByCallerLimit = 0;
-            List<SubkeyEntry> entries = ReadSubkeyEntries();
+            List<RegfSubkeyEntry> entries = ReadSubkeyEntries();
             int limit = maxCount > 0 ? Math.Min(entries.Count, maxCount) : entries.Count;
             if (entries.Count > limit)
                 skippedByCallerLimit = entries.Count - limit;
@@ -162,6 +163,20 @@ namespace IR_Collect.Utils.Regf
             for (int i = 0; i < limit; i++)
                 offsets[i] = entries[i].Offset;
             return offsets;
+        }
+
+        internal RegfSubkeyEntry[] ReadSubkeyEntriesWithHints(int maxCount, out int skippedByCallerLimit)
+        {
+            skippedByCallerLimit = 0;
+            List<RegfSubkeyEntry> entries = ReadSubkeyEntries();
+            int limit = maxCount > 0 ? Math.Min(entries.Count, maxCount) : entries.Count;
+            if (entries.Count > limit)
+                skippedByCallerLimit = entries.Count - limit;
+
+            var result = new RegfSubkeyEntry[limit];
+            for (int i = 0; i < limit; i++)
+                result[i] = entries[i];
+            return result;
         }
 
         internal bool TryOpenChildByOffset(uint childOffset, out RegfKey subkey)
@@ -179,13 +194,13 @@ namespace IR_Collect.Utils.Regf
         {
             subkey = null;
             if (string.IsNullOrEmpty(name) || _hive.IsStopped) return false;
-            List<SubkeyEntry> entries = ReadSubkeyEntries();
+            List<RegfSubkeyEntry> entries = ReadSubkeyEntries();
             bool useAsciiHints = RegfBinary.IsPureAscii(name);
             uint targetLhHash = useAsciiHints ? RegfBinary.ComputeLhHash(name) : 0u;
             for (int i = 0; i < entries.Count; i++)
             {
                 if (_hive.IsStopped) return false;
-                SubkeyEntry entry = entries[i];
+                RegfSubkeyEntry entry = entries[i];
                 if (useAsciiHints)
                 {
                     if (entry.Kind == SubkeyKindLh && entry.Hint != targetLhHash)

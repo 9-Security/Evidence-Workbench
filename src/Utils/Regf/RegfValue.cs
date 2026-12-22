@@ -107,6 +107,11 @@ namespace IR_Collect.Utils.Regf
             return true;
         }
 
+        public bool TryReadBytes(out byte[] data)
+        {
+            return TryEnsureData(out data);
+        }
+
         public bool TryReadText(out string text)
         {
             text = "";
