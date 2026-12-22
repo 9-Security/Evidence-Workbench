@@ -76,7 +76,7 @@ namespace IR_Collect.Analysis.Correlation
     public static class FactStoreBuildCoordinator
     {
         public const string CacheSchema = "fact_store_build_cache_v1";
-        internal const int WindowsRulesRevision = 12;
+        internal const int WindowsRulesRevision = 13;
         private const string CacheFileName = "fact_store_build_cache_v1.json.gz";
         private const long MaxCompressedCacheBytes = 1024L * 1024L * 1024L;
         private const long MaxDecompressedCacheBytes = 4L * 1024L * 1024L * 1024L;
@@ -628,6 +628,7 @@ namespace IR_Collect.Analysis.Correlation
             bool treeTaskChanged = false;
             bool jumpListChanged = false;
             bool lnkChanged = false;
+            bool usnChanged = false;
             for (int i = 0; i < changedList.Count; i++)
             {
                 FactStoreInputFingerprint item = changedList[i];
@@ -641,6 +642,7 @@ namespace IR_Collect.Analysis.Correlation
                 if (IsTreeScheduledTaskInput(item)) treeTaskChanged = true;
                 if (IsJumpListInput(item)) jumpListChanged = true;
                 if (IsLnkInput(item)) lnkChanged = true;
+                if (IsUsnOrMftInput(item)) usnChanged = true;
             }
 
             lock (c.LoadWarnings)
@@ -651,6 +653,7 @@ namespace IR_Collect.Analysis.Correlation
                     if (treeTaskChanged && IsTreeScheduledTaskWarning(warning)) continue;
                     if (jumpListChanged && IsJumpListWarning(warning)) continue;
                     if (lnkChanged && IsLnkWarning(warning)) continue;
+                    if (usnChanged && IsUsnWarning(warning)) continue;
                     if (changedTokens.Any(x => warning.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0))
                         continue;
                     if (!c.LoadWarnings.Any(x => string.Equals(x, warning, StringComparison.OrdinalIgnoreCase)))
@@ -667,6 +670,7 @@ namespace IR_Collect.Analysis.Correlation
                 IsTreeScheduledTaskWarning(warning) ||
                 IsJumpListWarning(warning) ||
                 IsLnkWarning(warning) ||
+                IsUsnWarning(warning) ||
                 warning.StartsWith("Scheduled task XML (", StringComparison.OrdinalIgnoreCase) ||
                 warning.StartsWith(ArtifactNames.ScheduledTasksXml + ": text budget reached;", StringComparison.OrdinalIgnoreCase) ||
                 warning.StartsWith(ArtifactNames.ScheduledTasksXml + " could not be read;", StringComparison.OrdinalIgnoreCase);
@@ -692,6 +696,11 @@ namespace IR_Collect.Analysis.Correlation
         private static bool IsLnkWarning(string warning)
         {
             return warning.StartsWith(FactStore.TreeLnkWarningPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsUsnWarning(string warning)
+        {
+            return TreeUsnFacts.IsLoaderWarning(warning);
         }
 
         private static bool StartsWithCountThen(string text, string marker)
@@ -745,6 +754,14 @@ namespace IR_Collect.Analysis.Correlation
         {
             string name = Path.GetFileName((input.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
             return name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsUsnOrMftInput(FactStoreInputFingerprint input)
+        {
+            string name = Path.GetFileName((input.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
+            return string.Equals(name, "$MFT", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, ArtifactNames.MftDumpBin, StringComparison.OrdinalIgnoreCase) ||
+                WindowsTreeIntake.IsUsnJournalFileName(name);
         }
 
         private static string FormatInputSample(IEnumerable<FactStoreInputFingerprint> inputs)

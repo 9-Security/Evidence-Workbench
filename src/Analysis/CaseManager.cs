@@ -18,6 +18,8 @@ namespace IR_Collect.Analysis
         public string SourceEvidenceSha256 { get; set; }
         /// <summary>Immutable evidence root. Analysis must not write below this path.</summary>
         public string EvidencePath { get; set; }
+        /// <summary>Name of the lone top folder the loader opened as the evidence root, or null when it did not.</summary>
+        internal string UnwrappedFolderName { get; set; }
         /// <summary>Writable workspace for canonical derivatives, caches, workflow, and analysis output.</summary>
         public string AnalysisPath { get; set; }
         public string ExtractPath { get; set; }
@@ -148,6 +150,12 @@ namespace IR_Collect.Analysis
 
         // Enters a single wrapper folder such as folder\IR_Output_X, because persistence and process links are
         // read only from a collection at the top. Relocated files next to it belong to the same collection.
+        private static string UnwrappedName(string root, string evidenceRoot)
+        {
+            if (string.IsNullOrEmpty(evidenceRoot) || string.Equals(root, evidenceRoot, StringComparison.OrdinalIgnoreCase)) return null;
+            return Path.GetFileName(evidenceRoot.TrimEnd('\\', '/'));
+        }
+
         private static string FindEvidenceRoot(string root, bool ownCopy, List<string> warnings)
         {
             string index = Path.Combine(root, ArtifactNames.UacArchiveEntriesCsv);
@@ -228,6 +236,7 @@ namespace IR_Collect.Analysis
                      ArtifactNames.UacArchiveEntriesCsv + " maps every path. First original paths: " + string.Join(", ", extraction.NameConflictSamples) + ".");
              
              newCase.ExtractPath = FindEvidenceRoot(cacheDir, true, newCase.LoadWarnings);
+             newCase.UnwrappedFolderName = UnwrappedName(cacheDir, newCase.ExtractPath);
              newCase.EvidencePath = newCase.ExtractPath;
 
              // Hash the extracted evidence before analysis-layer derivation. The source archive hash
@@ -328,6 +337,8 @@ namespace IR_Collect.Analysis
                       RegisterArtifact(newCase, newCase.WindowsTree.SystemHivePath);
                   if (!string.IsNullOrEmpty(newCase.WindowsTree.SoftwareHivePath))
                       RegisterArtifact(newCase, newCase.WindowsTree.SoftwareHivePath);
+                  if (!string.IsNullOrEmpty(newCase.WindowsTree.UsnJournalPath))
+                      RegisterArtifact(newCase, newCase.WindowsTree.UsnJournalPath);
               }
               RegisterAnalysisWorkspaceArtifacts(newCase);
 
@@ -543,6 +554,7 @@ namespace IR_Collect.Analysis
             newCase.SourceFormat = "folder";
 
             newCase.ExtractPath = FindEvidenceRoot(root, false, newCase.LoadWarnings);
+            newCase.UnwrappedFolderName = UnwrappedName(root, newCase.ExtractPath);
             newCase.EvidencePath = newCase.ExtractPath;
 
             // Phase 5.2: hash the input files AS RECEIVED (before we derive any CSVs) so an analysis
@@ -615,6 +627,8 @@ namespace IR_Collect.Analysis
                     RegisterArtifact(newCase, newCase.WindowsTree.SystemHivePath);
                 if (!string.IsNullOrEmpty(newCase.WindowsTree.SoftwareHivePath))
                     RegisterArtifact(newCase, newCase.WindowsTree.SoftwareHivePath);
+                if (!string.IsNullOrEmpty(newCase.WindowsTree.UsnJournalPath))
+                    RegisterArtifact(newCase, newCase.WindowsTree.UsnJournalPath);
             }
             RegisterAnalysisWorkspaceArtifacts(newCase);
 
@@ -906,7 +920,7 @@ namespace IR_Collect.Analysis
             Dictionary<string, string> relocated = null;
             try { relocated = ArchiveIntake.ReadRelocatedPaths(c.EvidencePath); }
             catch (Exception ex) { AddLoadWarning(c, "The archive entry index was not read: " + ex.Message); }
-            c.WindowsTree = WindowsTreeIntake.Inspect(c.EvidencePath, c.EvidenceFiles, c.LoadWarnings, relocated);
+            c.WindowsTree = WindowsTreeIntake.Inspect(c.EvidencePath, c.EvidenceFiles, c.LoadWarnings, relocated, c.UnwrappedFolderName);
             // This intake reads an installation at any depth.
             if (c.WindowsTree != null) RemoveLoadWarningsWithPrefix(c, NotAtTopWarningPrefix);
         }
@@ -1319,6 +1333,8 @@ namespace IR_Collect.Analysis
 
             if (c != null && c.WindowsTree != null)
             {
+                if (!string.IsNullOrEmpty(c.WindowsTree.UsnJournalPath) && seen.Add(c.WindowsTree.UsnJournalPath))
+                    yield return c.WindowsTree.UsnJournalPath;
                 foreach (string hiveOrLog in EnumerateTreeHiveAndLogs(c.WindowsTree.SystemHivePath, includeTreeRegistryLogs))
                 {
                     if (seen.Add(hiveOrLog))

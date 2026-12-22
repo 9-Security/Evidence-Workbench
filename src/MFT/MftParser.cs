@@ -28,6 +28,7 @@ namespace IR_Collect.MFT
             public string FullPath { get; set; }
             public long Size { get; set; }
             public ulong ParentRecordNumber { get; set; }
+            internal ulong ParentFileReference { get; set; }
 
             // Standard Information timestamps
             public DateTime StdCreated { get; set; }
@@ -137,6 +138,45 @@ namespace IR_Collect.MFT
             return true;
         }
 
+        /// <summary>
+        /// Strict update-sequence fixup for untrusted tree <c>$MFT</c> records. Requires a valid
+        /// 512-byte-sector record size, exact USA entry count (<c>recordSize / 512 + 1</c>),
+        /// in-header USA geometry, and every sector's last 2 bytes matching the USN signature
+        /// before mutating the buffer. Returns false on any failure without modifying <paramref name="data"/>.
+        /// </summary>
+        internal static bool ApplyUsnFixupStrict(byte[] data, int recordSize)
+        {
+            if (data == null || recordSize < 512 || (recordSize % 512) != 0 || data.Length < recordSize)
+                return false;
+            ushort usaOffset = BitConverter.ToUInt16(data, 0x04);
+            ushort usaCount = BitConverter.ToUInt16(data, 0x06);
+            int sectors = recordSize / 512;
+            if (usaCount != sectors + 1)
+                return false;
+            int usaEnd = usaOffset + usaCount * 2;
+            ushort firstAttributeOffset = BitConverter.ToUInt16(data, 0x14);
+            // The array must be aligned and lie in the header, before the first attribute.
+            if (usaOffset < 0x2A || (usaOffset & 1) != 0 || usaEnd > 510 || usaEnd > recordSize || usaEnd > firstAttributeOffset)
+                return false;
+
+            byte usnLo = data[usaOffset];
+            byte usnHi = data[usaOffset + 1];
+            for (int i = 1; i <= sectors; i++)
+            {
+                int sectorEnd = i * 512 - 2;
+                if (data[sectorEnd] != usnLo || data[sectorEnd + 1] != usnHi)
+                    return false;
+            }
+            for (int i = 1; i <= sectors; i++)
+            {
+                int sectorEnd = i * 512 - 2;
+                int usaEntry = usaOffset + i * 2;
+                data[sectorEnd] = data[usaEntry];
+                data[sectorEnd + 1] = data[usaEntry + 1];
+            }
+            return true;
+        }
+
         // Rank of a $FILE_NAME namespace byte (offset 0x41 of the attribute content) so the human-facing
         // Win32 long name wins over a DOS 8.3 short name: Win32&DOS(3) > Win32(1) > POSIX(0) > DOS(2).
         internal static int NamespaceRank(byte ns)
@@ -152,6 +192,11 @@ namespace IR_Collect.MFT
         }
 
         internal static MftEntry ParseRecord(byte[] data, uint index)
+        {
+            return ParseRecord(data, index, false);
+        }
+
+        internal static MftEntry ParseRecord(byte[] data, uint index, bool strict)
         {
             if (data == null || data.Length < 0x30) return null;
             // Simple Parser logic
@@ -196,7 +241,7 @@ namespace IR_Collect.MFT
                 byte nonResident = data[offset + 8];
                 if (attrType == 0x20 && nonResident == 0) // resident $ATTRIBUTE_LIST
                 {
-                    foreach (ulong recordReference in ParseAttributeListFileNameReferences(data, offset, attrLen))
+                    foreach (ulong recordReference in ParseAttributeListFileNameReferences(data, offset, attrLen, strict))
                     {
                         ulong recordNumber = recordReference & 0x0000FFFFFFFFFFFF;
                         if (recordNumber != index && !fileNameExtensionReferences.Contains(recordReference))
@@ -218,28 +263,62 @@ namespace IR_Collect.MFT
                 }
 
                 // 0x30 = $FILE_NAME
-                if (attrType == 0x30 && nonResident == 0 && offset + 22 <= data.Length)
+                if (attrType == 0x30)
                 {
-                    ushort contentOffset = BitConverter.ToUInt16(data, offset + 20);
-                    int attrContentStart = offset + contentOffset;
-                    if (attrContentStart + 66 > data.Length) { offset += (int)attrLen; continue; }
-                    byte nameLen = data[attrContentStart + 64];
-                    byte ns = data[attrContentStart + 65];
-                    if (attrContentStart + 66 + (nameLen * 2) <= data.Length)
+                    if (strict)
                     {
-                        // Keep the metadata paired with the selected name. Hard links can have different
-                        // parents, so taking timestamps/parent from a lower-ranked DOS name would produce
-                        // an internally inconsistent path.
-                        int rank = NamespaceRank(ns);
-                        if (rank > bestNameRank)
+                        if (nonResident == 0 && attrLen >= 24u && offset + 24 <= data.Length)
                         {
-                            filename = Encoding.Unicode.GetString(data, attrContentStart + 66, nameLen * 2);
-                            parentRef = BitConverter.ToUInt64(data, attrContentStart);
-                            fnCreated = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x08));
-                            fnModified = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x10));
-                            fnMftModified = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x18));
-                            fnAccessed = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x20));
-                            bestNameRank = rank;
+                            uint valueLength = BitConverter.ToUInt32(data, offset + 0x10);
+                            ushort contentOffset = BitConverter.ToUInt16(data, offset + 0x14);
+                            int attrContentStart = offset + contentOffset;
+                            if (contentOffset >= 24 &&
+                                (long)contentOffset + (long)valueLength <= (long)attrLen &&
+                                valueLength >= 66u &&
+                                (long)attrContentStart + (long)valueLength <= data.Length)
+                            {
+                                byte nameLen = data[attrContentStart + 64];
+                                byte ns = data[attrContentStart + 65];
+                                if (nameLen > 0 && (long)valueLength >= 66L + (long)nameLen * 2L)
+                                {
+                                    int rank = NamespaceRank(ns);
+                                    if (rank > bestNameRank)
+                                    {
+                                        filename = Encoding.Unicode.GetString(data, attrContentStart + 66, nameLen * 2);
+                                        parentRef = BitConverter.ToUInt64(data, attrContentStart);
+                                        fnCreated = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x08));
+                                        fnModified = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x10));
+                                        fnMftModified = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x18));
+                                        fnAccessed = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x20));
+                                        bestNameRank = rank;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else if (nonResident == 0 && offset + 22 <= data.Length)
+                    {
+                        ushort contentOffset = BitConverter.ToUInt16(data, offset + 20);
+                        int attrContentStart = offset + contentOffset;
+                        if (attrContentStart + 66 > data.Length) { offset += (int)attrLen; continue; }
+                        byte nameLen = data[attrContentStart + 64];
+                        byte ns = data[attrContentStart + 65];
+                        if (attrContentStart + 66 + (nameLen * 2) <= data.Length)
+                        {
+                            // Keep the metadata paired with the selected name. Hard links can have different
+                            // parents, so taking timestamps/parent from a lower-ranked DOS name would produce
+                            // an internally inconsistent path.
+                            int rank = NamespaceRank(ns);
+                            if (rank > bestNameRank)
+                            {
+                                filename = Encoding.Unicode.GetString(data, attrContentStart + 66, nameLen * 2);
+                                parentRef = BitConverter.ToUInt64(data, attrContentStart);
+                                fnCreated = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x08));
+                                fnModified = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x10));
+                                fnMftModified = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x18));
+                                fnAccessed = ConvertFileTime(BitConverter.ToInt64(data, attrContentStart + 0x20));
+                                bestNameRank = rank;
+                            }
                         }
                     }
                 }
@@ -279,6 +358,7 @@ namespace IR_Collect.MFT
                 FileName = filename,
                 Size = fileSize,
                 ParentRecordNumber = parentRef & 0x0000FFFFFFFFFFFF,
+                ParentFileReference = parentRef,
                 StdCreated = stdCreated,
                 StdModified = stdModified,
                 StdMftModified = stdMftModified,
@@ -300,6 +380,11 @@ namespace IR_Collect.MFT
 
         internal static List<ulong> ParseAttributeListFileNameReferences(byte[] data, int attributeOffset, uint attributeLength)
         {
+            return ParseAttributeListFileNameReferences(data, attributeOffset, attributeLength, false);
+        }
+
+        internal static List<ulong> ParseAttributeListFileNameReferences(byte[] data, int attributeOffset, uint attributeLength, bool strict)
+        {
             var references = new List<ulong>();
             if (data == null || attributeOffset < 0 || attributeLength < 0x18 ||
                 (long)attributeOffset + attributeLength > data.Length || attributeOffset + 0x16 > data.Length)
@@ -307,6 +392,8 @@ namespace IR_Collect.MFT
 
             uint contentLength = BitConverter.ToUInt32(data, attributeOffset + 0x10);
             ushort contentOffset = BitConverter.ToUInt16(data, attributeOffset + 0x14);
+            if (strict && contentOffset < 0x18)
+                return references;
             long contentStartLong = (long)attributeOffset + contentOffset;
             long contentEndLong = contentStartLong + contentLength;
             long attributeEnd = (long)attributeOffset + attributeLength;
@@ -392,6 +479,7 @@ namespace IR_Collect.MFT
 
                     baseEntry.FileName = extension.FileName;
                     baseEntry.ParentRecordNumber = extension.ParentRecordNumber;
+                    baseEntry.ParentFileReference = extension.ParentFileReference;
                     baseEntry.FnCreated = extension.FnCreated;
                     baseEntry.FnModified = extension.FnModified;
                     baseEntry.FnMftModified = extension.FnMftModified;

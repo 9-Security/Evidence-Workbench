@@ -37,6 +37,8 @@ namespace IR_Collect.Analysis
         internal List<TreeUserHive> UserHives = new List<TreeUserHive>();
         internal List<TreeUserHive> UserClassHives = new List<TreeUserHive>();
         public string MftPath { get; set; }
+        public string UsnJournalPath { get; set; }
+        internal string UsnJournalOriginalPath { get; set; }
         public string SystemHivePath { get; set; }
         internal string SystemHiveOriginalPath { get; set; }
         public string SoftwareHivePath { get; set; }
@@ -87,12 +89,13 @@ namespace IR_Collect.Analysis
             "Partition_Diagnostic", "Kernel-PnP_Configuration", "GroupPolicy_Operational", "OpenSSH_Operational"
         };
 
-        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, SoftwareHive, UserHive, UserClassHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask }
+        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, SoftwareHive, UserHive, UserClassHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask, UsnJournal }
 
         private static bool IsSecondary(ArtifactKind kind)
         {
             return kind == ArtifactKind.Lnk || kind == ArtifactKind.JumpList || kind == ArtifactKind.ScheduledTask ||
-                kind == ArtifactKind.SoftwareHive || kind == ArtifactKind.UserHive || kind == ArtifactKind.UserClassHive;
+                kind == ArtifactKind.SoftwareHive || kind == ArtifactKind.UserHive || kind == ArtifactKind.UserClassHive ||
+                kind == ArtifactKind.UsnJournal;
         }
 
         private sealed class Artifact
@@ -122,7 +125,8 @@ namespace IR_Collect.Analysis
                         item.Kind == ArtifactKind.ScheduledTask ||
                         item.Kind == ArtifactKind.SoftwareHive ||
                         item.Kind == ArtifactKind.UserHive ||
-                        item.Kind == ArtifactKind.UserClassHive);
+                        item.Kind == ArtifactKind.UserClassHive ||
+                        item.Kind == ArtifactKind.UsnJournal);
                 }
             }
 
@@ -136,10 +140,11 @@ namespace IR_Collect.Analysis
         /// <summary>Null when the evidence has no Windows folder tree or belongs to another intake.</summary>
         /// <param name="relocated">Original paths of files that extraction moved because their path was too long.</param>
         public static WindowsTree Inspect(string evidenceRoot, IEnumerable<EvidenceFile> files, List<string> warnings,
-            Dictionary<string, string> relocated = null)
+            Dictionary<string, string> relocated = null, string unwrappedFolderName = null)
         {
             var volumes = new Dictionary<string, Volume>(StringComparer.OrdinalIgnoreCase);
             var looseMfts = new List<Artifact>();
+            var looseJournals = new List<KeyValuePair<Artifact, int>>();
             bool hasCollectorOutput = false;
             foreach (KeyValuePair<string, EvidenceFile> item in RestoreOriginalPaths(files, relocated, warnings))
             {
@@ -150,13 +155,23 @@ namespace IR_Collect.Analysis
                 ArtifactKind kind = Classify(parts, out start);
                 if (kind == ArtifactKind.None && Same(parts[parts.Length - 1], MftName))
                     looseMfts.Add(new Artifact { Kind = ArtifactKind.Mft, Parts = parts, File = file });
+                else if (kind == ArtifactKind.None)
+                {
+                    int usnStart;
+                    if (TryMatchUsnJournal(parts, out usnStart))
+                        looseJournals.Add(new KeyValuePair<Artifact, int>(
+                            new Artifact { Kind = ArtifactKind.UsnJournal, Parts = parts, File = file }, usnStart));
+                }
                 if (kind != ArtifactKind.None) AddToVolume(volumes, new Artifact { Kind = kind, Parts = parts, File = file }, start);
             }
             if (!volumes.Values.Any(volume => volume.PrimaryCount > 0)) return null;
-            // Copies without a drive folder: HOST1/$MFT belongs to HOST1/Windows.
-            int unplaced = looseMfts.Count(mft => !TryAddToInstallation(volumes, mft));
+            // Copies without a drive folder: HOST1/$MFT and HOST1/$Extend/$J belong to HOST1/Windows.
+            int unplaced = looseMfts.Count(mft => !TryAddToInstallation(volumes, mft, mft.Parts.Length - 1));
             if (unplaced > 0)
                 warnings.Add(unplaced + " $MFT file(s) were not read, because they do not lie next to a Windows folder.");
+            int unplacedJournals = looseJournals.Count(journal => !TryAddToInstallation(volumes, journal.Key, journal.Value));
+            if (unplacedJournals > 0)
+                warnings.Add(unplacedJournals + " USN journal file(s) were not read, because they do not lie next to a Windows folder.");
             if (hasCollectorOutput)
             {
                 warnings.Add("A Windows folder tree lies next to the output of this collector and was not analyzed. Open its folder separately: " +
@@ -185,7 +200,10 @@ namespace IR_Collect.Analysis
             List<Volume> dataDrives = ordered.Skip(1).Where(v => !v.IsInstallation && v.Artifacts.Any(x => x.Kind == ArtifactKind.Mft)).ToList();
             if (dataDrives.Count > 0)
                 warnings.Add("The $MFT of other drives was not read: " + DescribeVolumes(dataDrives) + ".");
-            return BuildTree(evidenceRoot, chosen, warnings);
+            List<Volume> otherJournals = ordered.Skip(1).Where(v => v.Artifacts.Any(x => x.Kind == ArtifactKind.UsnJournal)).ToList();
+            if (otherJournals.Count > 0)
+                warnings.Add("The USN journal of other volumes was not read: " + DescribeVolumes(otherJournals) + ".");
+            return BuildTree(evidenceRoot, chosen, warnings, unwrappedFolderName);
         }
 
         // Extraction moves files with long paths to __longpath__/<hash of the original path>/. Without an index
@@ -251,6 +269,9 @@ namespace IR_Collect.Analysis
                 int windows = folder.IndexOf("/Windows/", StringComparison.OrdinalIgnoreCase);
                 string root = windows >= 0 ? folder.Substring(0, windows + 9) : folder.StartsWith("Windows/", StringComparison.OrdinalIgnoreCase) ? folder.Substring(0, 8) : null;
                 if (root == null) continue;
+                string volumePrefix = windows >= 0 ? folder.Substring(0, windows + 1) : "";
+                folders.Add(volumePrefix + "$Extend/");
+                folders.Add(volumePrefix + "$Extend/$UsnJrnl/");
                 folders.Add(root + "Prefetch/");
                 folders.Add(root + "prefetch/");
                 foreach (string system in new[] { "System32", "system32" })
@@ -366,7 +387,46 @@ namespace IR_Collect.Analysis
             if (EndsWithFolders(parts, "Windows", "Prefetch") && name.EndsWith(".pf", StringComparison.OrdinalIgnoreCase)) return ArtifactKind.Prefetch;
             start = last;
             if (Same(name, MftName) && (last == 0 || IsVolumeSegment(parts[last - 1]))) return ArtifactKind.Mft;
+            if (TryMatchUsnJournal(parts, out start) && (start == 0 || IsVolumeSegment(parts[start - 1]))) return ArtifactKind.UsnJournal;
             return ArtifactKind.None;
+        }
+
+        internal static bool IsUsnJournalFileName(string fileName)
+        {
+            string name = UnescapeUsnName(fileName);
+            return Same(name, "$J") || Same(name, "$UsnJrnl:$J") || Same(name, "$UsnJrnl_$J");
+        }
+
+        private static bool TryMatchUsnJournal(string[] parts, out int start)
+        {
+            start = 0;
+            int last = parts.Length - 1;
+            if (last < 0) return false;
+            string name = UnescapeUsnName(parts[last]);
+            if (Same(name, "$J"))
+            {
+                if (last >= 2 && Same(parts[last - 2], "$Extend") && Same(parts[last - 1], "$UsnJrnl"))
+                { start = last - 2; return true; }
+                if (last >= 1 && (Same(parts[last - 1], "$Extend") || Same(parts[last - 1], "$UsnJrnl")))
+                { start = last - 1; return true; }
+                start = last;
+                return true;
+            }
+            if (Same(name, "$UsnJrnl:$J") || Same(name, "$UsnJrnl_$J"))
+            {
+                if (last >= 1 && Same(parts[last - 1], "$Extend"))
+                { start = last - 1; return true; }
+                start = last;
+                return true;
+            }
+            return false;
+        }
+
+        private static string UnescapeUsnName(string name)
+        {
+            return Unescape(name)
+                .Replace("%003A", ":").Replace("%003a", ":")
+                .Replace("%3A", ":").Replace("%3a", ":");
         }
 
         private static bool HasWindowsOldAncestor(string[] parts, int start)
@@ -378,7 +438,7 @@ namespace IR_Collect.Analysis
 
         private static bool IsVolumeSegment(string part)
         {
-            string name = Unescape(part);
+            string name = Unescape(part).Replace("%003A", "%3A").Replace("%003a", "%3A");
             return DriveSegment.IsMatch(name) || ShadowDeviceSegment.IsMatch(name);
         }
 
@@ -391,12 +451,12 @@ namespace IR_Collect.Analysis
             return true;
         }
 
-        private static bool TryAddToInstallation(Dictionary<string, Volume> volumes, Artifact mft)
+        private static bool TryAddToInstallation(Dictionary<string, Volume> volumes, Artifact artifact, int start)
         {
             Volume volume;
-            string container = string.Join("/", mft.Parts.Take(mft.Parts.Length - 1).ToArray());
+            string container = string.Join("/", artifact.Parts.Take(start).ToArray());
             if (!volumes.TryGetValue(container + "\n", out volume) || volume.OnlyJumpListsOrTasks) return false;
-            volume.Artifacts.Add(mft);
+            volume.Artifacts.Add(artifact);
             return true;
         }
 
@@ -408,7 +468,7 @@ namespace IR_Collect.Analysis
             if (start > 0 && IsVolumeSegment(parts[start - 1]))
             {
                 container--;
-                string segment = Unescape(parts[start - 1]);
+                string segment = Unescape(parts[start - 1]).Replace("%003A", "%3A").Replace("%003a", "%3A");
                 Match letter = DriveSegment.Match(segment);
                 drive = letter.Success ? letter.Groups["letter"].Value.ToUpperInvariant() : segment;
             }
@@ -425,7 +485,21 @@ namespace IR_Collect.Analysis
             volume.Artifacts.Add(artifact);
         }
 
-        private static WindowsTree BuildTree(string evidenceRoot, Volume volume, List<string> warnings)
+        // The case loader opens a lone top folder (a single "C" folder or ZIP entry) as the evidence root, so that drive
+        // folder is no longer part of the file paths. Only that unwrapped name counts: a folder the analyst opened
+        // directly is a case name, not a drive.
+        internal static string ResolveDriveLetter(string unwrappedFolderName, string container, string drive)
+        {
+            if (string.IsNullOrEmpty(drive) && string.IsNullOrEmpty(container) && !string.IsNullOrEmpty(unwrappedFolderName))
+            {
+                string leaf = unwrappedFolderName;
+                Match letter = leaf == null ? Match.Empty : DriveSegment.Match(Unescape(leaf).Replace("%003A", "%3A").Replace("%003a", "%3A"));
+                if (letter.Success) drive = letter.Groups["letter"].Value.ToUpperInvariant();
+            }
+            return drive != null && drive.Length == 1 && drive[0] >= 'A' && drive[0] <= 'Z' ? drive : "";
+        }
+
+        private static WindowsTree BuildTree(string evidenceRoot, Volume volume, List<string> warnings, string unwrappedFolderName)
         {
             var copies = new List<string>();
             Func<Artifact, string> locate = a => Path.Combine(evidenceRoot, a.File.RelPath.Replace('/', '\\'));
@@ -444,14 +518,17 @@ namespace IR_Collect.Analysis
             ILookup<ArtifactKind, Artifact> byKind = volume.Artifacts.ToLookup(a => a.Kind);
             Artifact systemHive = chooseArtifact(byKind[ArtifactKind.SystemHive]);
             Artifact softwareHive = chooseArtifact(byKind[ArtifactKind.SoftwareHive]);
+            Artifact usnJournal = chooseArtifact(byKind[ArtifactKind.UsnJournal]);
             var tree = new WindowsTree
             {
                 MftPath = choose(byKind[ArtifactKind.Mft]),
+                UsnJournalPath = usnJournal == null ? null : locate(usnJournal),
+                UsnJournalOriginalPath = usnJournal == null ? null : usnJournal.OriginalPath,
                 SystemHivePath = systemHive == null ? null : locate(systemHive),
                 SystemHiveOriginalPath = systemHive == null ? null : systemHive.OriginalPath,
                 SoftwareHivePath = softwareHive == null ? null : locate(softwareHive),
                 SoftwareHiveOriginalPath = softwareHive == null ? null : softwareHive.OriginalPath,
-                DriveLetter = volume.Drive != null && volume.Drive.Length == 1 && volume.Drive[0] >= 'A' && volume.Drive[0] <= 'Z' ? volume.Drive : "",
+                DriveLetter = ResolveDriveLetter(unwrappedFolderName, volume.Container, volume.Drive),
                 AmcachePath = choose(byKind[ArtifactKind.Amcache]),
                 SrumPath = choose(byKind[ArtifactKind.Srum])
             };
