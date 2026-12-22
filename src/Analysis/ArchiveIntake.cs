@@ -31,11 +31,15 @@ namespace IR_Collect.Analysis
         /// <summary>Names that collide on Windows, mostly because it ignores case; the first few are listed.</summary>
         public int NameConflicts { get; private set; }
         public List<string> NameConflictSamples { get; private set; }
+        /// <summary>Bounded extraction warnings (for example, companion files that could not be regrouped).</summary>
+        public List<string> Warnings { get; private set; }
+        public int RegroupFailedMoves { get; internal set; }
 
         public ArchiveExtractionResult()
         {
             Entries = new List<ArchiveEntryRecord>();
             NameConflictSamples = new List<string>();
+            Warnings = new List<string>();
         }
 
         internal void AddNameConflict(string originalPath)
@@ -77,7 +81,7 @@ namespace IR_Collect.Analysis
     /// Dependency-free archive intake for native cases and UAC output. UAC defaults to tar (usually
     /// gzip-compressed), while the original application accepted ZIP only.
     /// </summary>
-    public static class ArchiveIntake
+    public static partial class ArchiveIntake
     {
         private const int MaxMetadataEntryBytes = 4 * 1024 * 1024;
         private const int TarBlockSize = 512;
@@ -162,6 +166,12 @@ namespace IR_Collect.Analysis
                 result.Format = format;
                 if (result.ExtractedFiles <= 0 && result.IndexedLinks <= 0)
                     throw new InvalidDataException("Evidence archive did not contain any supported file entries.");
+
+                ReserveWrapperLongPathIfUnwrappable(staging, result, options.CancellationToken);
+                options.CancellationToken.ThrowIfCancellationRequested();
+
+                RegroupRelocatedCompanions(staging, result, options.CancellationToken);
+                options.CancellationToken.ThrowIfCancellationRequested();
 
                 WriteEntryIndex(staging, result.Entries);
                 options.CancellationToken.ThrowIfCancellationRequested();
@@ -393,7 +403,9 @@ namespace IR_Collect.Analysis
         /// <summary>
         /// Maps files moved to __longpath__ during extraction back to the path they would have had.
         /// Names are encoded as on disk, so the result may be longer than Windows allows but has no illegal characters.
-        /// The folder name is a hash of that path, so a forged or damaged index row is not accepted.
+        /// The folder name is a hash of the original path (or of the companion group base for hive/SRUM companion
+        /// files, in which case the extracted file name must also match the sanitized original file name),
+        /// so a forged or damaged index row is not accepted.
         /// </summary>
         internal static Dictionary<string, string> ReadRelocatedPaths(string root)
         {
@@ -410,12 +422,20 @@ namespace IR_Collect.Analysis
                     if (fields.Length < 2) continue;
                     string[] moved = fields[1].Split('/');
                     if (moved.Length != 3 || moved[0] != LongPathFolder) continue;
-                    // Indexes written before 0.28 have the name without encoding; the hash decides.
-                    string original = DecodeIndexName(fields[0]);
-                    if (moved[1] != RelocationKey(original)) original = fields[0];
-                    if (moved[1] != RelocationKey(original)) continue;
+                    // Indexes written before 0.28 have the name without encoding; try the decoded name first
+                    // and accept the raw name only if the decoded one fails both companion and per-file checks.
+                    bool inWrapper = fields.Length > 5 && fields[5].EndsWith(InWrapperSuffix, StringComparison.Ordinal);
+                    string decoded = DecodeIndexName(fields[0]);
+                    string original;
+                    if (MatchesRelocationIndexRow(moved[1], moved[2], decoded, inWrapper))
+                        original = decoded;
+                    else if (!string.Equals(fields[0], decoded, StringComparison.Ordinal) &&
+                        MatchesRelocationIndexRow(moved[1], moved[2], fields[0], inWrapper))
+                        original = fields[0];
+                    else
+                        continue;
                     string path = DiskPath(original);
-                    map[fields[1]] = fields.Length > 5 && fields[5].EndsWith(InWrapperSuffix, StringComparison.Ordinal) ? path.Substring(path.IndexOf('/') + 1) : path;
+                    map[fields[1]] = inWrapper ? path.Substring(path.IndexOf('/') + 1) : path;
                 }
             }
             return map;
@@ -569,7 +589,7 @@ namespace IR_Collect.Analysis
             {
                 // Linux allows a file "A" next to a folder "a". The later one gets its own folder.
                 string moved = ResolveDestination(destination,
-                    RelocatedPath(destination, original, Path.GetFileName(path), true), ref renamed);
+                    RelocatedPath(destination, original, Path.GetFileName(path), true), ref renamed, original, true);
                 if (string.Equals(moved, path, StringComparison.OrdinalIgnoreCase)) throw;
                 Directory.CreateDirectory(moved);
                 renamed = true;
@@ -591,7 +611,7 @@ namespace IR_Collect.Analysis
             catch (IOException)
             {
                 string moved = ResolveDestination(destination,
-                    RelocatedPath(destination, original, Path.GetFileName(wanted), false), ref renamed);
+                    RelocatedPath(destination, original, Path.GetFileName(wanted), false), ref renamed, original, false);
                 if (string.Equals(moved, wanted, StringComparison.OrdinalIgnoreCase)) throw;
                 path = MakeUniqueDestination(moved, destination, original, result, ref renamed);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -620,7 +640,9 @@ namespace IR_Collect.Analysis
 
         private static string RelocatedPath(string destination, string original, string fileName, bool isDirectory)
         {
-            string folder = Path.Combine(LongPathFolder, RelocationKey(original));
+            string basePath = isDirectory ? null : CompanionBase(original);
+            string key = RelocationKey(basePath ?? original);
+            string folder = Path.Combine(LongPathFolder, key);
             // Archived journal names have about 80 characters and can still pass the Windows limit.
             // Keep the end, which has the type; the entry index holds the full name.
             // The prefix keeps the cut name from starting as a Windows device name.
@@ -660,8 +682,11 @@ namespace IR_Collect.Analysis
                 safeParts.Add(safe);
             }
             if (safeParts.Count == 0) return false;
-            // The entry index is written there after extraction and must not replace evidence.
-            if (string.Equals(safeParts[0], ArtifactNames.UacArchiveEntriesCsv, StringComparison.OrdinalIgnoreCase))
+            // The entry index and relocation folder are written at the extraction root, so archive
+            // content must not occupy them. Wrapper-level __longpath__ is reserved after extraction
+            // only when the staging root will be unwrapped by CaseManager.FindEvidenceRoot.
+            if (string.Equals(safeParts[0], ArtifactNames.UacArchiveEntriesCsv, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(safeParts[0], LongPathFolder, StringComparison.OrdinalIgnoreCase))
             {
                 safeParts[0] = "%005F" + safeParts[0];
                 renamed = true;

@@ -160,13 +160,11 @@ namespace IR_Collect.Analysis
 
         private static string FindEvidenceRoot(string root, bool ownCopy, List<string> warnings)
         {
-            string index = Path.Combine(root, ArtifactNames.UacArchiveEntriesCsv);
             bool hasRelocated = Directory.Exists(Path.Combine(root, ArchiveIntake.LongPathFolder));
-            string[] folders = Directory.GetDirectories(root)
-                .Where(d => !string.Equals(Path.GetFileName(d), ArchiveIntake.LongPathFolder, StringComparison.Ordinal)).ToArray();
-            bool otherFiles = Directory.GetFiles(root).Any(f => !ownCopy || !string.Equals(f, index, StringComparison.OrdinalIgnoreCase));
-            bool isWrapped = folders.Length == 1 && !otherFiles && Path.GetFileName(folders[0]) != "[root]";
-            if (isWrapped && (!hasRelocated || (ownCopy && ArchiveIntake.TryMoveIntoWrapper(root, folders[0])))) return folders[0];
+            string wrapperDir;
+            string[] folders;
+            bool isWrapped = ArchiveIntake.TryGetUnwrappableWrapperFolder(root, ownCopy, out wrapperDir, out folders);
+            if (isWrapped && (!hasRelocated || (ownCopy && ArchiveIntake.TryMoveIntoWrapper(root, wrapperDir)))) return wrapperDir;
 
             if (!Directory.Exists(Path.Combine(root, "[root]")))
             {
@@ -236,6 +234,9 @@ namespace IR_Collect.Analysis
                  newCase.LoadWarnings.Add("Archive: " + extraction.NameConflicts + " name conflict(s): names that differ only by case, or repeated names. " +
                      "Files were stored under another path, or folders were merged, so analysis that depends on the path may miss them. " +
                      ArtifactNames.UacArchiveEntriesCsv + " maps every path. First original paths: " + string.Join(", ", extraction.NameConflictSamples) + ".");
+             if (extraction.Warnings != null)
+                 foreach (string warning in extraction.Warnings)
+                     AddLoadWarning(newCase, warning);
              
              newCase.ExtractPath = FindEvidenceRoot(cacheDir, true, newCase.LoadWarnings);
              newCase.UnwrappedFolderName = UnwrappedName(cacheDir, newCase.ExtractPath);

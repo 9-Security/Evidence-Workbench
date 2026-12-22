@@ -40,6 +40,7 @@ src\Analysis\SummaryExport.cs
 src\Analysis\EvidenceManifest.cs
 src\Analysis\AnalysisWorkspaceManifest.cs
 src\Analysis\ArchiveIntake.cs
+src\Analysis\ArchiveIntake.Siblings.cs
 src\Analysis\UacEvidenceIntake.cs
 src\Analysis\AnalysisCli.cs
 src\Analysis\RawArtifactCsvDeriver.cs
@@ -328,3 +329,5 @@ src\Tests\RawNtfsSelfTests.cs
 src\Tests\TempCleanupSelfTests.cs
 src\Tests\WindowsHostInfoSelfTests.cs
 src\Tests\WindowsHostInfoR2SelfTests.cs
+src\Tests\ArchiveLongPathSiblingSelfTests.cs
+src\Tests\ArchiveLongPathSiblingR3SelfTests.cs
