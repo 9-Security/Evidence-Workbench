@@ -76,7 +76,7 @@ namespace IR_Collect.Analysis.Correlation
     public static class FactStoreBuildCoordinator
     {
         public const string CacheSchema = "fact_store_build_cache_v1";
-        internal const int WindowsRulesRevision = 13;
+        internal const int WindowsRulesRevision = 14;
         private const string CacheFileName = "fact_store_build_cache_v1.json.gz";
         private const long MaxCompressedCacheBytes = 1024L * 1024L * 1024L;
         private const long MaxDecompressedCacheBytes = 4L * 1024L * 1024L * 1024L;
@@ -170,6 +170,11 @@ namespace IR_Collect.Analysis.Correlation
                 if (persistCache)
                     result.Detail = AppendDetail(result.Detail, "Persistent cache was not saved because normalization was incomplete.");
             }
+            else if (HasIncompleteInputs(result.Inputs))
+            {
+                if (persistCache)
+                    result.Detail = AppendDetail(result.Detail, "Persistent cache was not saved because input listing was incomplete.");
+            }
             else if (persistCache && result.Store != null)
             {
                 try
@@ -218,6 +223,7 @@ namespace IR_Collect.Analysis.Correlation
                 AddInput(c, records, path, ResolveNormalizerName(path));
             }
             AddTreeRegistryLogInputs(c, records);
+            AddTreeSrumInputs(c, records);
             foreach (var kvp in FactStore.GetEventLogFilteredCsvPaths(c))
             {
                 AddInput(c, records, kvp.Value, Normalizers.EventLogNormalizer.SourcePrefix + ":" + kvp.Key);
@@ -304,6 +310,37 @@ namespace IR_Collect.Analysis.Correlation
                     Size = size,
                     MtimeUtc = mtimeUtc ?? "",
                     Sha256 = sha ?? "",
+                    NormalizerName = normalizerName ?? "",
+                    FullPath = cand.Path
+                };
+            }
+        }
+
+        private static void AddTreeSrumInputs(
+            CaseData c,
+            Dictionary<string, FactStoreInputFingerprint> records)
+        {
+            if (c == null || c.WindowsTree == null || string.IsNullOrEmpty(c.WindowsTree.SrumPath))
+                return;
+            foreach (SrumFingerprintCandidate cand in
+                TreeSrumRecovery.EnumerateCandidateInputsForFingerprint(c.WindowsTree.SrumPath, true))
+            {
+                if (cand == null || string.IsNullOrEmpty(cand.Path))
+                    continue;
+                string normalizerName = cand.IsSelectionToken
+                    ? TreeSrumRecovery.SelectionNormalizerName
+                    : ResolveNormalizerName(cand.Path);
+                string relative = GetStableRelativePath(c, cand.Path);
+                string key = relative + "|" + (normalizerName ?? "");
+                if (records.ContainsKey(key))
+                    continue;
+
+                records[key] = new FactStoreInputFingerprint
+                {
+                    RelativePath = relative,
+                    Size = cand.Size,
+                    MtimeUtc = cand.MtimeUtc ?? "",
+                    Sha256 = cand.Sha256OrToken ?? "",
                     NormalizerName = normalizerName ?? "",
                     FullPath = cand.Path
                 };
@@ -439,9 +476,29 @@ namespace IR_Collect.Analysis.Correlation
             return string.Equals(x.MtimeUtc, y.MtimeUtc, StringComparison.Ordinal);
         }
 
+        private static bool HasIncompleteInputs(IEnumerable<FactStoreInputFingerprint> inputs)
+        {
+            if (inputs == null) return false;
+            foreach (FactStoreInputFingerprint input in inputs)
+            {
+                if (input != null && IsIncompleteToken(input.Sha256))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsIncompleteToken(string sha)
+        {
+            return sha != null &&
+                (string.Equals(sha, "incomplete", StringComparison.Ordinal) ||
+                 sha.StartsWith("incomplete:", StringComparison.Ordinal));
+        }
+
         private static bool IsUnreadableToken(string sha)
         {
-            return sha != null && sha.StartsWith("UNREADABLE:", StringComparison.Ordinal);
+            return sha != null &&
+                (sha.StartsWith("UNREADABLE:", StringComparison.Ordinal) ||
+                 IsIncompleteToken(sha));
         }
 
         private static string InputKey(FactStoreInputFingerprint x)

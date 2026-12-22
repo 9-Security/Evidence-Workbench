@@ -6,6 +6,26 @@ using System.Text;
 namespace IR_Collect.Utils
 {
     /// <summary>
+    /// Typed ESE (JET Blue) error carrying the numeric JET_err code so callers can distinguish
+    /// dirty-shutdown (-550) from other ESE failures without parsing exception messages.
+    /// </summary>
+    internal sealed class EseException : InvalidOperationException
+    {
+        internal const int JET_errDatabaseDirtyShutdown = -550;
+
+        internal int ErrorCode { get; private set; }
+        internal string Operation { get; private set; }
+        internal bool IsDirtyShutdown { get { return ErrorCode == JET_errDatabaseDirtyShutdown; } }
+
+        internal EseException(int errorCode, string operation, string message)
+            : base(message)
+        {
+            ErrorCode = errorCode;
+            Operation = operation ?? "";
+        }
+    }
+
+    /// <summary>
     /// Minimal read-only reader for ESE ("JET Blue" / esent) databases such as SRUDB.dat, via P/Invoke
     /// into esent.dll (a Windows system DLL, so no external dependency). Opens a database read-only with
     /// recovery off (works on a copied/dirty file), enumerates table names, and reads rows of the columns
@@ -59,13 +79,21 @@ namespace IR_Collect.Utils
             _tempPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
                 "IRCol_ESE_" + Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(_tempPath);
-            Open();
+            try
+            {
+                Open();
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
-        private static void Check(int err, string where)
+        internal static void Check(int err, string where)
         {
-            if (err < 0) throw new InvalidOperationException("ESE " + where + " failed: JET_err " + err +
-                (err == -550 ? " (database is dirty; consistent transaction-log recovery on a private copy is required; evidence was not repaired)" : ""));
+            if (err < 0) throw new EseException(err, where, "ESE " + where + " failed: JET_err " + err +
+                (err == EseException.JET_errDatabaseDirtyShutdown ? " (database is dirty; consistent transaction-log recovery on a private copy is required; evidence was not repaired)" : ""));
         }
 
         private void Open()

@@ -175,6 +175,14 @@ src\Utils\ShimCacheParser.cs
 src\Utils\PrefetchParser.cs
 src\Utils\SrumExporter.cs
 src\Utils\EseReader.cs
+src\Utils\TreeSrumRecovery.cs
+src\Utils\TreeSrumRecovery.Selection.cs
+src\Utils\TreeSrumRecovery.Files.cs
+src\Utils\TreeSrumRecovery.Security.cs
+src\Utils\TreeSrumRecovery.Disk.cs
+src\Utils\TreeSrumRecovery.Cleanup.cs
+src\Utils\TreeSrumRecovery.Process.cs
+src\Utils\TreeSrumRecovery.Fingerprint.cs
 src\Utils\EventLogDataHelper.cs
 src\Utils\EventLogFilteredCsvExporter.cs
 src\Utils\EventLogSelector.cs
@@ -266,6 +274,13 @@ src\Tests\TreeUsnReaderSelfTests.cs
 src\Tests\TreeUsnMftAndIntakeSelfTests.cs
 src\Tests\TreeUsnR2SelfTests.cs
 src\Tests\TreeUsnR2DriveAndNameSelfTests.cs
+src\Tests\TreeSrumRecoverySelfTests.cs
+src\Tests\TreeSrumRecoveryRunAndCacheSelfTests.cs
+src\Tests\TreeSrumRecoveryR2SelfTests.cs
+src\Tests\TreeSrumRecoveryR2ProcAndFpSelfTests.cs
+src\Tests\TreeSrumRecoveryR3SelfTests.cs
+src\Tests\TreeSrumRecoveryR4SelfTests.cs
+src\Tests\TreeSrumRecoveryR5SelfTests.cs
 src\Tests\LoadedModulesSelfTests.cs
 
 src\Utils\OfflineHiveCopy.cs

@@ -36,6 +36,11 @@ namespace IR_Collect.Utils
         public List<SrumAppRecord> AppRows { get; private set; }
         public List<string> ParserNotes { get; private set; }
         public bool FallbackUsed { get; set; }
+        public int? EseErrorCode { get; set; }
+        public bool IsDirtyShutdown
+        {
+            get { return EseErrorCode.HasValue && EseErrorCode.Value == EseException.JET_errDatabaseDirtyShutdown; }
+        }
 
         public SrumExportResult()
         {
@@ -47,6 +52,10 @@ namespace IR_Collect.Utils
 
     public static class SrumExporter
     {
+#if INCLUDE_TESTS
+        internal static Action<string> OnBeforeOpenEseForTest;
+#endif
+
         private static readonly string[] IdMapTableCandidates = new[]
         {
             "SruDbIdMapTable",
@@ -75,6 +84,10 @@ namespace IR_Collect.Utils
 
             try
             {
+#if INCLUDE_TESTS
+                if (OnBeforeOpenEseForTest != null)
+                    OnBeforeOpenEseForTest(dbPath);
+#endif
                 using (var ese = new EseReader(dbPath))
                 {
                     List<string> tables = ese.GetTableNames();
@@ -110,6 +123,12 @@ namespace IR_Collect.Utils
                         result.ParserNotes.Add("SRUM ESE parse opened the database but extracted no structured rows.");
                     }
                 }
+            }
+            catch (EseException ex)
+            {
+                result.FallbackUsed = true;
+                result.EseErrorCode = ex.ErrorCode;
+                result.ParserNotes.Add("SRUM ESE export exception: " + Shorten(ex.Message, 220));
             }
             catch (Exception ex)
             {
