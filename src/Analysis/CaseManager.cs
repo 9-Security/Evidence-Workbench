@@ -53,6 +53,8 @@ namespace IR_Collect.Analysis
         public UacEvidenceMetadata UacEvidence { get; set; }
         /// <summary>Windows artifacts under their original paths, copied by another collector; null otherwise.</summary>
         public WindowsTree WindowsTree { get; set; }
+        /// <summary>Windows host OS metadata read from tree hives or live collector registry; null when unavailable.</summary>
+        public WindowsHostInfo WindowsHost { get; set; }
 
         public CaseData()
         {
@@ -262,20 +264,8 @@ namespace IR_Collect.Analysis
              catch (Exception ex) { Logger.Warning("LoadCase UAC derive: " + (ex.Message ?? "")); }
              UacEvidenceIntake.WriteEvidenceIndex(newCase.EvidencePath, newCase.AnalysisPath,
                  newCase.UacEvidence, newCase.EvidenceFiles, newCase.LoadWarnings);
-             
-             string sysInfoPath = ResolveAnalysisOrEvidencePath(newCase, ArtifactNames.SystemInfoTxt);
-             if (File.Exists(sysInfoPath) && new FileInfo(sysInfoPath).Length <= 5L * 1024 * 1024)
-             {
-                 string[] lines = File.ReadAllLines(sysInfoPath, System.Text.Encoding.UTF8);
-                 foreach(var line in lines)
-                 {
-                     if (line.StartsWith("Hostname:")) newCase.Hostname = line.Substring(9).Trim();
-                 }
-             }
-             if (string.IsNullOrEmpty(newCase.Hostname) && newCase.UacEvidence != null)
-                 newCase.Hostname = newCase.UacEvidence.Hostname;
-             if (string.IsNullOrEmpty(newCase.Hostname)) newCase.Hostname = WindowsTreeIntake.ReadHostname(newCase.WindowsTree);
-             if (string.IsNullOrEmpty(newCase.Hostname)) newCase.Hostname = Path.GetFileNameWithoutExtension(zipPath);
+
+             PopulateHostInfoAndHostname(newCase, Path.GetFileNameWithoutExtension(zipPath));
 
                           // 3. Scan extracted files once for MFT/artifacts (reduces repeated full-tree walks)
              int mftMax = GetMftMaxEntries();
@@ -577,16 +567,7 @@ namespace IR_Collect.Analysis
             UacEvidenceIntake.WriteEvidenceIndex(newCase.EvidencePath, newCase.AnalysisPath,
                 newCase.UacEvidence, newCase.EvidenceFiles, newCase.LoadWarnings);
 
-            string sysInfoPath = ResolveAnalysisOrEvidencePath(newCase, ArtifactNames.SystemInfoTxt);
-            if (File.Exists(sysInfoPath) && new FileInfo(sysInfoPath).Length <= 5L * 1024 * 1024)
-            {
-                foreach (var line in File.ReadAllLines(sysInfoPath, System.Text.Encoding.UTF8))
-                    if (line.StartsWith("Hostname:")) newCase.Hostname = line.Substring(9).Trim();
-            }
-            if (string.IsNullOrEmpty(newCase.Hostname) && newCase.UacEvidence != null)
-                newCase.Hostname = newCase.UacEvidence.Hostname;
-            if (string.IsNullOrEmpty(newCase.Hostname)) newCase.Hostname = WindowsTreeIntake.ReadHostname(newCase.WindowsTree);
-            if (string.IsNullOrEmpty(newCase.Hostname)) newCase.Hostname = leaf;
+            PopulateHostInfoAndHostname(newCase, leaf);
 
             int mftMax = GetMftMaxEntries();
             string mftBinPath = newCase.WindowsTree != null ? newCase.WindowsTree.MftPath : null;
@@ -912,6 +893,76 @@ namespace IR_Collect.Analysis
             if (c.MftEntries.Count < mftMax) return;
             c.LoadWarnings.Add("MFT load was capped at " + mftMax + " entries. Increase config.ini MftMaxEntries to load more.");
             Logger.Info("MFT loaded (capped at " + mftMax + "). Set config.ini MftMaxEntries to load more.");
+        }
+
+        private static void PopulateHostInfoAndHostname(CaseData newCase, string fallbackHostname)
+        {
+            if (newCase == null)
+                return;
+
+            bool isUac = newCase.UacEvidence != null && newCase.UacEvidence.IsUac;
+            string sysInfoPath = ResolveAnalysisOrEvidencePath(newCase, ArtifactNames.SystemInfoTxt);
+            string[] sysInfoLines = ReadSmallUtf8Lines(sysInfoPath);
+            if (sysInfoLines != null)
+            {
+                // Windows computer names are at most 63 characters; a Linux/macOS FQDN can be up to 253.
+                newCase.Hostname = ParseHostnameFromSystemInfoLines(sysInfoLines,
+                    isUac ? MaxUacHostnameChars : WindowsHostInfo.MaxComputerNameChars);
+                if (!isUac)
+                    newCase.WindowsHost = WindowsHostInfo.TryParseSystemInfoLines(sysInfoLines);
+            }
+
+            if (newCase.WindowsHost == null && !isUac && newCase.WindowsTree != null)
+                newCase.WindowsHost = TreeWindowsHostInfo.Read(newCase.WindowsTree);
+
+            if (string.IsNullOrEmpty(newCase.Hostname) && newCase.UacEvidence != null)
+                newCase.Hostname = newCase.UacEvidence.Hostname;
+            if (string.IsNullOrEmpty(newCase.Hostname))
+                newCase.Hostname = WindowsTreeIntake.ReadHostname(newCase.WindowsTree);
+            if (string.IsNullOrEmpty(newCase.Hostname) && newCase.WindowsHost != null &&
+                !string.IsNullOrEmpty(newCase.WindowsHost.ComputerName))
+                newCase.Hostname = newCase.WindowsHost.ComputerName;
+            if (string.IsNullOrEmpty(newCase.Hostname))
+                newCase.Hostname = fallbackHostname;
+        }
+
+        internal const int MaxUacHostnameChars = 253;
+
+        internal static string ParseHostnameFromSystemInfoLines(IEnumerable<string> lines)
+        {
+            return ParseHostnameFromSystemInfoLines(lines, WindowsHostInfo.MaxComputerNameChars);
+        }
+
+        internal static string ParseHostnameFromSystemInfoLines(IEnumerable<string> lines, int maxChars)
+        {
+            if (lines == null)
+                return null;
+            foreach (string rawLine in lines)
+            {
+                if (string.IsNullOrEmpty(rawLine))
+                    continue;
+                string line = rawLine[0] == '\uFEFF' ? rawLine.Substring(1) : rawLine;
+                if (line.StartsWith("Hostname:", StringComparison.Ordinal))
+                    return WindowsHostInfo.SanitizeText(line.Substring(9), maxChars);
+            }
+            return null;
+        }
+
+        private static string[] ReadSmallUtf8Lines(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+            try
+            {
+                if (!File.Exists(path) || new FileInfo(path).Length > 5L * 1024 * 1024)
+                    return null;
+                return File.ReadAllLines(path, System.Text.Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning("ReadSmallUtf8Lines: " + (ex.Message ?? ""));
+                return null;
+            }
         }
 
         private static void InspectWindowsTree(CaseData c)

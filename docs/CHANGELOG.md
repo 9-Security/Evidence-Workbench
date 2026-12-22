@@ -15,6 +15,8 @@
 - Tree and ZIP inputs now give UserAssist (programs started from Explorer, with run count and last run time) and ShellBags (folders opened in Explorer, with full paths) facts from the offline NTUSER.DAT and UsrClass.dat hives.
 - Tree and ZIP inputs now give USN facts from the raw NTFS change journal (`$Extend/$J` and collector-encoded `$UsnJrnl:$J` variants, newest 50,000 V2/V3 records within the last 1 GiB), resolving full paths from the same volume's `$MFT` with sequence validation when present.
 - Tree and ZIP inputs now recover dirty-shutdown SRUM databases (`JET_err -550`) by replaying beside-database `SRU` transaction logs with `esentutl` on a private copy in the analysis workspace, leaving evidence files unchanged.
+- Summary output (`summary_v3`) now includes an optional `windows_host` metadata object populated from offline tree `SOFTWARE`/`SYSTEM` hives (with `computer_name` hostname fallback and in-memory log replay) or from live 64-bit HKLM registry keys recorded in `system_info.txt` (which also replaces the unreliable `Environment.OSVersion` `OS:` line).
+- The `Hostname:` line of `system_info.txt` is now read once: the first line wins, control and format characters are removed, and the value is capped at 63 characters (253 for UAC collections). A `system_info.txt` at the root of a third-party tree is never read as collector output. Basic AI redaction masks `windows_host.computer_name` and any host claim that holds a path; Strict removes `windows_host`.
 
 ## [0.31.1] — 2026-12-19
 

@@ -294,12 +294,29 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
+        internal static bool TryOpenHive(
+            string filePath,
+            out RegfHive hive,
+            out RegfOpenStatus status,
+            out string error)
+        {
+            hive = null;
+            status = RegfOpenStatus.Unreadable;
+            error = null;
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                error = "Hive path is empty.";
+                return false;
+            }
+            return RegfHive.TryOpen(filePath, out hive, out status, out error);
+        }
+
         private bool TryOpenHive(string filePath, string origPath, out RegfHive hive)
         {
             hive = null;
             RegfOpenStatus status;
             string error;
-            if (!RegfHive.TryOpen(filePath, out hive, out status, out error))
+            if (!TryOpenHive(filePath, out hive, out status, out error))
             {
                 if (status == RegfOpenStatus.TooLarge) _tooLargeHives++;
                 else if (status == RegfOpenStatus.Corrupt) _corruptHives++;

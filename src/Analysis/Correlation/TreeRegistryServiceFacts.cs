@@ -113,20 +113,32 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
+        internal static string ResolveCurrentControlSet(RegfHive hive, out bool usedFallback)
+        {
+            usedFallback = false;
+            if (hive != null && !hive.IsStopped)
+            {
+                RegfKey selectKey;
+                if (hive.TryOpenKey("Select", out selectKey))
+                {
+                    RegfValue currentVal;
+                    uint num;
+                    if (selectKey.TryFindValue("Current", out currentVal) &&
+                        currentVal.TryGetDword(out num) && num >= 1u && num <= 999u)
+                        return "ControlSet" + num.ToString("000", CultureInfo.InvariantCulture);
+                }
+            }
+            usedFallback = true;
+            return "ControlSet001";
+        }
+
         private string ResolveCurrentControlSet(RegfHive hive, string origPath)
         {
-            RegfKey selectKey;
-            if (hive.TryOpenKey("Select", out selectKey))
-            {
-                RegfValue currentVal;
-                uint num;
-                if (selectKey.TryFindValue("Current", out currentVal) &&
-                    currentVal.TryGetDword(out num) && num >= 1u && num <= 999u)
-                    return "ControlSet" + num.ToString("000", CultureInfo.InvariantCulture);
-            }
-            if (!hive.IsStopped)
+            bool usedFallback;
+            string controlSet = ResolveCurrentControlSet(hive, out usedFallback);
+            if (usedFallback && hive != null && !hive.IsStopped)
                 RecordMissingControlSet(origPath);
-            return "ControlSet001";
+            return controlSet;
         }
 
         private string ReadServiceDll(RegfHive hive, RegfKey svcKey, string origPath)

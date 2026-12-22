@@ -78,6 +78,8 @@ namespace IR_Collect.Analysis
         public string SourceEvidenceSha256 { get; set; }
         [DataMember(Name = "uac")]
         public UacEvidenceMetadata Uac { get; set; }
+        [DataMember(Name = "windows_host", EmitDefaultValue = false)]
+        public WindowsHostInfo WindowsHost { get; set; }
         [DataMember(Name = "analyst_workflow")]
         public AnalystWorkflowState AnalystWorkflow { get; set; }
         [DataMember(Name = "guided_hunt")]
@@ -155,6 +157,7 @@ namespace IR_Collect.Analysis
             copy.SourceFormat = payload.SourceFormat;
             copy.SourceEvidenceSha256 = payload.SourceEvidenceSha256;
             copy.Uac = payload.Uac;
+            copy.WindowsHost = payload.WindowsHost;
             return copy;
         }
 

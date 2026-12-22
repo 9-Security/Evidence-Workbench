@@ -115,7 +115,10 @@ namespace IR_Collect
             
             CreateCollectionOutputDirectory(outputDir);
 
-            File.WriteAllText(Path.Combine(outputDir, ArtifactNames.SystemInfoTxt), "Hostname: " + Environment.MachineName + "\r\nOS: " + Environment.OSVersion, new System.Text.UTF8Encoding(false));
+            File.WriteAllText(
+                Path.Combine(outputDir, ArtifactNames.SystemInfoTxt),
+                IR_Collect.Collectors.LiveWindowsHostReader.BuildSystemInfoText(),
+                new System.Text.UTF8Encoding(false));
 
             lock (_stepTimings) { _stepTimings.Clear(); }
 

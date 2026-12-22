@@ -517,6 +517,14 @@ namespace IR_Collect.Tests
             failed += RunOne("AiRedaction_basic_masks_ipv4_in_highlights", AiRedaction_basic_masks_ipv4_in_highlights, sb) ? 0 : 1;
             failed += RunOne("AiRedaction_none_unchanged_highlight", AiRedaction_none_unchanged_highlight, sb) ? 0 : 1;
             failed += RunOne("FixtureCorpus_committed_files_match_builder_and_parse_as_expected", FixtureCorpus_committed_files_match_builder_and_parse_as_expected, sb) ? 0 : 1;
+            failed += RunOne("WindowsHost_TreeFullFallbacksAndHostileValues", WindowsHost_TreeFullFallbacksAndHostileValues, sb) ? 0 : 1;
+            failed += RunOne("WindowsHost_MissingHivesAndCacheHit", WindowsHost_MissingHivesAndCacheHit, sb) ? 0 : 1;
+            failed += RunOne("WindowsHost_LiveParsingAndPrecedence", WindowsHost_LiveParsingAndPrecedence, sb) ? 0 : 1;
+            failed += RunOne("WindowsHost_CollectorFormattingAndSummaryJson", WindowsHost_CollectorFormattingAndSummaryJson, sb) ? 0 : 1;
+            failed += RunOne("WindowsHost_R2_TreeRootIgnoredAndHostnameParsing", WindowsHost_R2_TreeRootIgnoredAndHostnameParsing, sb) ? 0 : 1;
+            failed += RunOne("WindowsHost_R2_BasicAiRedactionAllTextFields", WindowsHost_R2_BasicAiRedactionAllTextFields, sb) ? 0 : 1;
+            failed += RunOne("WindowsHost_R2_ValueShapesStrictDwordAndLiveNulCut", WindowsHost_R2_ValueShapesStrictDwordAndLiveNulCut, sb) ? 0 : 1;
+            failed += RunOne("WindowsHost_R3_UncSpacesSelectCurrentUacHostname", WindowsHost_R3_UncSpacesSelectCurrentUacHostname, sb) ? 0 : 1;
 
             int cleanupFailures = CaseManager.CleanupAll();
             if (cleanupFailures > 0)

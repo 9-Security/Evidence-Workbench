@@ -15,7 +15,7 @@ Load-time key-event supplements use the existing `EventLogs/*_filtered.csv` sche
 ## 一、基本系統與環境資訊 (Baseline)
 - [v] **主機名稱**: Hostname.
 - [v] **使用者帳號**: 目前登入 User.
-- [v] **作業系統版本**: OS Version, Build, Patch Level（`systeminfo` → `system_info_full.txt`；另以 `Environment.OSVersion` 寫 `system_info.txt`）.
+- [v] **作業系統版本**: OS Version, Build, Patch Level（`systeminfo` → `system_info_full.txt`；另由 64 位元 HKLM 登錄檔寫出 `system_info.txt` 之 `OS:` 列與結構化 `key: value` 欄位，僅於登錄讀取失敗時退回 `Environment.OSVersion`；離線樹狀資料／ZIP 則由 `SOFTWARE`／`SYSTEM` hive 讀取並填入 `summary_v3` 的 `windows_host`）.
 - [v] **系統時間**: Timezone, Current Time.
 - [v] **開機時間**: Uptime.
 - [!] **硬體資訊**: CPU、RAM 由 `systeminfo` 取得；目前不收集磁碟總量／剩餘空間.
@@ -165,3 +165,7 @@ Amcache structured export keeps the rows it parsed and prints every parser note,
 ShimCache formats: structured Windows 7 / Server 2008 R2 and Vista / Server 2008 (x86/x64), plus the existing Win8/Win10 entry format. Legacy layouts require every path to validate against the complete table (maximum 4,096 entries and 2,048 path characters); malformed layouts fall back to heuristic recovery without timestamps. Native path prefixes are removed for display, including UNC paths. EntryIndex preserves cache order (most recent first); the Win7 executed insertion flag is a parser note, not a verdict. Windows XP remains heuristic-only.
 
 Legacy ShimCache layout validation requires zero x64 padding and x86 path offsets after the table. Ambiguous layouts and zero-entry headers fall back with parser notes; blank structured paths are skipped, with heuristic fallback if no rows remain.
+
+### Windows host OS metadata (`system_info.txt` and offline hives)
+
+Live collection writes `system_info.txt` with `Hostname:`, a registry-built `OS:` line (`<ProductName> <DisplayVersion> (build <CurrentBuildNumber>.<UBR>)`, falling back to `Environment.OSVersion` only on failure), and single-line `key: value` lines read from 64-bit HKLM for the allow-listed keys: `computer_name`, `product_name`, `display_version`, `edition_id`, `installation_type`, `current_build`, `ubr`, `install_time_utc`, `architecture`, `time_zone`, and `active_time_bias_minutes` (`last_shutdown_utc` is omitted for live hosts; `RegisteredOwner`, `RegisteredOrganization`, and user names are never read or written). On case load, recognized keys from a non-tree collector's `system_info.txt` populate `CaseData.WindowsHost` (`source = "live_registry"`, unknown keys ignored, first occurrence wins on duplicates; legacy two-line files or files with no valid parsed field leave `WindowsHost` null). For offline Windows trees and ZIPs, root `system_info.txt` files are ignored and `SOFTWARE` and `SYSTEM` hives populate `CaseData.WindowsHost` (`source = "tree_registry"`, including `last_shutdown_utc` from `ShutdownTime`), using `computer_name` as a hostname fallback when `system_info.txt`, UAC, and event logs provide none. `windows_host` is exported only in `summary_v3` as host metadata and does not emit Fact Store facts.

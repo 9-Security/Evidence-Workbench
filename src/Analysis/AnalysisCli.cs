@@ -135,6 +135,7 @@ namespace IR_Collect.Analysis
             p.SourceFormat = c.SourceFormat;
             p.SourceEvidenceSha256 = c.SourceEvidenceSha256;
             p.Uac = c.UacEvidence;
+            p.WindowsHost = c.WindowsHost;
             p.LoadWarnings = c.LoadWarnings != null ? new List<string>(c.LoadWarnings) : new List<string>();
             p.CollectionCoverage = c.CollectionCoverage;
             p.FactStoreStatus = c.FactStore != null ? (c.FactStore.Count > 0 ? "ready" : "empty") : "not built";
