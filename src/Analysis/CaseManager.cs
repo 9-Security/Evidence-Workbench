@@ -1335,6 +1335,16 @@ namespace IR_Collect.Analysis
             {
                 if (!string.IsNullOrEmpty(c.WindowsTree.UsnJournalPath) && seen.Add(c.WindowsTree.UsnJournalPath))
                     yield return c.WindowsTree.UsnJournalPath;
+                if (includeTreeRegistryLogs && !string.IsNullOrEmpty(c.WindowsTree.SrumPath))
+                {
+                    if (seen.Add(c.WindowsTree.SrumPath))
+                        yield return c.WindowsTree.SrumPath;
+                    foreach (string srumLog in TreeSrumRecovery.EnumerateCandidateLogPathsForFingerprint(c.WindowsTree.SrumPath))
+                    {
+                        if (seen.Add(srumLog))
+                            yield return srumLog;
+                    }
+                }
                 foreach (string hiveOrLog in EnumerateTreeHiveAndLogs(c.WindowsTree.SystemHivePath, includeTreeRegistryLogs))
                 {
                     if (seen.Add(hiveOrLog))

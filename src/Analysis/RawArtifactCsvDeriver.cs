@@ -39,13 +39,32 @@ namespace IR_Collect.Analysis
             if (File.Exists(appCsv) || File.Exists(netCsv)) return; // collector CSVs already present
             string db = tree != null ? tree.SrumPath : FindFirst(sourceRoot, "SRUDB.dat");
             if (db == null) return;
-            SrumExportResult export = SrumExporter.Export(db);
-            if (export == null || (export.AppRows.Count == 0 && export.NetworkRows.Count == 0))
+            SrumExportResult export = TreeSrumRecovery.ExportSrum(db);
+            if (export != null && (export.AppRows.Count > 0 || export.NetworkRows.Count > 0))
             {
-                Warn(warnings, "SRUDB.dat present but no SRUM rows parsed" + NoteSuffix(export != null ? export.ParserNotes : null));
+                ExecutionArtifactCsvWriter.WriteSrumCsvs(export, netCsv, appCsv);
                 return;
             }
-            ExecutionArtifactCsvWriter.WriteSrumCsvs(export, netCsv, appCsv);
+            if (export != null && export.IsDirtyShutdown)
+            {
+                TreeSrumRecoveryResult recovery = TreeSrumRecovery.TryRecoverAndExport(db, sourceRoot, outputRoot);
+                if (warnings != null && recovery != null && !string.IsNullOrEmpty(recovery.CleanupWarning))
+                    warnings.Add(recovery.CleanupWarning);
+                if (recovery != null && recovery.Recovered && recovery.Export != null &&
+                    (recovery.Export.AppRows.Count > 0 || recovery.Export.NetworkRows.Count > 0))
+                {
+                    ExecutionArtifactCsvWriter.WriteSrumCsvs(recovery.Export, netCsv, appCsv);
+                    if (warnings != null && !string.IsNullOrEmpty(recovery.Notice))
+                        warnings.Add(recovery.Notice);
+                    return;
+                }
+                string suffix = NoteSuffix(export.ParserNotes);
+                if (recovery != null && !string.IsNullOrEmpty(recovery.FailureReason))
+                    suffix = (suffix == "." ? ": " : suffix + "; ") + recovery.FailureReason;
+                Warn(warnings, "SRUDB.dat present but no SRUM rows parsed" + suffix);
+                return;
+            }
+            Warn(warnings, "SRUDB.dat present but no SRUM rows parsed" + NoteSuffix(export != null ? export.ParserNotes : null));
         }
 
         private static void DeriveAmcache(string sourceRoot, string outputRoot, List<string> warnings, WindowsTree tree)

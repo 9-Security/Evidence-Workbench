@@ -179,6 +179,17 @@ namespace IR_Collect.Collectors
             uint n = IR_Collect.MFT.NativeMethods.GetFinalPathNameByHandleW(handle, b, (uint)b.Capacity, 2);
             return n > 0 && n < b.Capacity ? b.ToString() : null;
         }
+        internal static bool TryGetModuleNtVolumePrefix(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out string volumePrefix)
+        {
+            volumePrefix = null;
+            if (handle == null || handle.IsInvalid) return false;
+            string finalPath = ModuleFinalPath(handle);
+            if (!ValidModuleFinalPath(finalPath)) return false;
+            int thirdSlash = finalPath.IndexOf('\\', 8);
+            if (thirdSlash <= 8) return false;
+            volumePrefix = finalPath.Substring(0, thirdSlash + 1);
+            return true;
+        }
         internal static bool UnsafeWin32Segment(string part)
         {
             if (part == "." || part == "..") return false;
@@ -285,17 +296,17 @@ namespace IR_Collect.Collectors
         }
         private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status)
         { return OpenModuleFile(path, out status, false); }
-        internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status, bool refuseLinks, bool throwOnSharingViolation = false)
+        internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleFile(string path, out string status, bool refuseLinks, bool throwOnSharingViolation = false, bool allowShareWrite = false)
         {
             path = CanonicalizeBinaryPath(path);
             uint result;
-            var handle = OpenModuleHandle(path, false, out status, out result);
+            var handle = OpenModuleHandle(path, false, out status, out result, false, allowShareWrite);
             if (throwOnSharingViolation && result == 0xC0000043) throw new System.IO.IOException("Sharing violation", unchecked((int)0x80070020));
             if (handle != null || !ModuleNeedsWalk(result)) return handle;
             if (refuseLinks) { status = "Redirected-NotRead"; return null; }
             string resolved = ResolveModulePath(path);
             if (resolved == null) { status = "Redirected-NotRead"; return null; }
-            return OpenModuleHandle(resolved, false, out status);
+            return OpenModuleHandle(resolved, false, out status, out result, false, allowShareWrite);
         }
         private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleHandle(string path, bool component, out string status)
         {
@@ -323,7 +334,7 @@ namespace IR_Collect.Collectors
             uint result;
             return OpenModuleHandle(CanonicalizeBinaryPath(path), false, out status, out result, true);
         }
-        private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleHandle(string path, bool component, out string status, out uint result, bool metadataOnly = false)
+        private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleHandle(string path, bool component, out string status, out uint result, bool metadataOnly = false, bool allowShareWrite = false)
         {
             result = 0xC0000001;
             status = "Unreadable";
@@ -339,7 +350,8 @@ namespace IR_Collect.Collectors
                 var a = new IR_Collect.MFT.NativeMethods.ModuleAttributes { Length = System.Runtime.InteropServices.Marshal.SizeOf(typeof(IR_Collect.MFT.NativeMethods.ModuleAttributes)), Name = name, Flags = 0x1040 };
                 IR_Collect.MFT.NativeMethods.ModuleIo io;
                 Microsoft.Win32.SafeHandles.SafeFileHandle h;
-                result = IR_Collect.MFT.NativeMethods.NtCreateFile(out h, (component || metadataOnly) ? 0x100080u : 0x80100000u, ref a, out io, IntPtr.Zero, 0, (component || metadataOnly) ? 7u : 1u, 1, component ? 0x204020u : 0x60u, IntPtr.Zero, 0);
+                uint share = (component || metadataOnly) ? 7u : (allowShareWrite ? 3u : 1u);
+                result = IR_Collect.MFT.NativeMethods.NtCreateFile(out h, (component || metadataOnly) ? 0x100080u : 0x80100000u, ref a, out io, IntPtr.Zero, 0, share, 1, component ? 0x204020u : 0x60u, IntPtr.Zero, 0);
                 if (result != 0) { if (h != null) h.Dispose(); status = ModuleOpenStatus(result); return null; }
                 try { if (h.IsInvalid || !ValidModuleFinalPath(ModuleFinalPath(h) + (component ? @"\" : "")) || (!component && ModuleNameSurrogate(ModuleTag(h).Tag))) { status = "Redirected-NotRead"; h.Dispose(); return null; } }
                 catch { h.Dispose(); throw; }
@@ -359,11 +371,26 @@ namespace IR_Collect.Collectors
         private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out ModuleIdentity info);
         internal static bool TryGetModuleHandleMetadata(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out long size, out DateTime writeUtc)
         {
+            uint attributes;
+            uint numberOfLinks;
+            return TryGetModuleHandleMetadata(handle, out size, out writeUtc, out attributes, out numberOfLinks);
+        }
+        internal static bool TryGetModuleHandleMetadata(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out long size, out DateTime writeUtc, out uint attributes)
+        {
+            uint numberOfLinks;
+            return TryGetModuleHandleMetadata(handle, out size, out writeUtc, out attributes, out numberOfLinks);
+        }
+        internal static bool TryGetModuleHandleMetadata(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out long size, out DateTime writeUtc, out uint attributes, out uint numberOfLinks)
+        {
             size = -1L;
             writeUtc = DateTime.MinValue;
+            attributes = 0u;
+            numberOfLinks = 0u;
             if (handle == null || handle.IsInvalid) return false;
             ModuleIdentity info;
             if (!GetFileInformationByHandle(handle, out info)) return false;
+            attributes = info.Attributes;
+            numberOfLinks = info.Links;
             size = ((long)info.SizeHigh << 32) | (long)info.SizeLow;
             long ft = ((long)(uint)info.Write.dwHighDateTime << 32) | (long)(uint)info.Write.dwLowDateTime;
             if (ft > 0L)

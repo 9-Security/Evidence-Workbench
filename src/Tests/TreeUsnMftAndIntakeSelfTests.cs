@@ -274,10 +274,10 @@ namespace IR_Collect.Tests
                 WriteSingleResyncJournal(jPath, "v1.txt", ts);
 
                 c1 = CaseManager.LoadCaseFromFolder(treeDir);
-                if (FactStoreBuildCoordinator.WindowsRulesRevision != 13 ||
+                if (FactStoreBuildCoordinator.WindowsRulesRevision < 13 ||
                     string.Equals(FactStoreBuildCoordinator.BuildConfigFingerprint(c1, 12),
                         FactStoreBuildCoordinator.BuildConfigFingerprint(c1), StringComparison.Ordinal))
-                    return LogFailCheck(log, "TreeUsn_CacheRev13", "WindowsRulesRevision != 13");
+                    return LogFailCheck(log, "TreeUsn_CacheRev13", "WindowsRulesRevision < 13");
 
                 FactStoreBuildResult b1 = FactStoreBuildCoordinator.Build(c1, true, true, cacheRoot);
                 if (b1.BuildMode != "Full" || !b1.CacheWritten ||

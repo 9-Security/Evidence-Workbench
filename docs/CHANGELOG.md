@@ -14,6 +14,7 @@
 - Tree and ZIP inputs now give Run key, Winlogon and service facts from the offline SOFTWARE, SYSTEM and NTUSER.DAT hives through a built-in read-only hive reader (no administrator rights, no `reg load`); dirty hives are completed in memory from their new-format `.LOG1`/`.LOG2` transaction logs without modifying evidence (old-format logs are not replayed and leave a warning).
 - Tree and ZIP inputs now give UserAssist (programs started from Explorer, with run count and last run time) and ShellBags (folders opened in Explorer, with full paths) facts from the offline NTUSER.DAT and UsrClass.dat hives.
 - Tree and ZIP inputs now give USN facts from the raw NTFS change journal (`$Extend/$J` and collector-encoded `$UsnJrnl:$J` variants, newest 50,000 V2/V3 records within the last 1 GiB), resolving full paths from the same volume's `$MFT` with sequence validation when present.
+- Tree and ZIP inputs now recover dirty-shutdown SRUM databases (`JET_err -550`) by replaying beside-database `SRU` transaction logs with `esentutl` on a private copy in the analysis workspace, leaving evidence files unchanged.
 
 ## [0.31.1] — 2026-12-19
 
