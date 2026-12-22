@@ -357,6 +357,22 @@ namespace IR_Collect.Collectors
         }
         [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out ModuleIdentity info);
+        internal static bool TryGetModuleHandleMetadata(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out long size, out DateTime writeUtc)
+        {
+            size = -1L;
+            writeUtc = DateTime.MinValue;
+            if (handle == null || handle.IsInvalid) return false;
+            ModuleIdentity info;
+            if (!GetFileInformationByHandle(handle, out info)) return false;
+            size = ((long)info.SizeHigh << 32) | (long)info.SizeLow;
+            long ft = ((long)(uint)info.Write.dwHighDateTime << 32) | (long)(uint)info.Write.dwLowDateTime;
+            if (ft > 0L)
+            {
+                try { writeUtc = DateTime.FromFileTimeUtc(ft); }
+                catch (ArgumentOutOfRangeException) { writeUtc = DateTime.MinValue; }
+            }
+            return size >= 0L;
+        }
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         internal struct ModuleFileId { public ulong Volume, Low, High; }
         [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]

@@ -76,6 +76,7 @@ namespace IR_Collect.Analysis.Correlation
     public static class FactStoreBuildCoordinator
     {
         public const string CacheSchema = "fact_store_build_cache_v1";
+        internal const int WindowsRulesRevision = 11;
         private const string CacheFileName = "fact_store_build_cache_v1.json.gz";
         private const long MaxCompressedCacheBytes = 1024L * 1024L * 1024L;
         private const long MaxDecompressedCacheBytes = 4L * 1024L * 1024L * 1024L;
@@ -164,7 +165,12 @@ namespace IR_Collect.Analysis.Correlation
                 result.Detail = fallbackReason;
             }
 
-            if (persistCache && result.Store != null)
+            if (result.Store != null && result.Store.NormalizationIncomplete)
+            {
+                if (persistCache)
+                    result.Detail = AppendDetail(result.Detail, "Persistent cache was not saved because normalization was incomplete.");
+            }
+            else if (persistCache && result.Store != null)
             {
                 try
                 {
@@ -207,10 +213,11 @@ namespace IR_Collect.Analysis.Correlation
         internal static List<FactStoreInputFingerprint> BuildInputManifest(CaseData c)
         {
             var records = new Dictionary<string, FactStoreInputFingerprint>(StringComparer.OrdinalIgnoreCase);
-            foreach (string path in CaseManager.EnumerateFactStoreSourcePaths(c, null, null))
+            foreach (string path in CaseManager.EnumerateFactStoreSourcePaths(c, null, null, false))
             {
                 AddInput(c, records, path, ResolveNormalizerName(path));
             }
+            AddTreeRegistryLogInputs(c, records);
             foreach (var kvp in FactStore.GetEventLogFilteredCsvPaths(c))
             {
                 AddInput(c, records, kvp.Value, Normalizers.EventLogNormalizer.SourcePrefix + ":" + kvp.Key);
@@ -218,6 +225,80 @@ namespace IR_Collect.Analysis.Correlation
             return records.Values
                 .OrderBy(x => x.RelativePath ?? "", StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        private static void AddTreeRegistryLogInputs(
+            CaseData c,
+            Dictionary<string, FactStoreInputFingerprint> records)
+        {
+            if (c == null || c.WindowsTree == null)
+                return;
+            AddTreeHiveLogCandidates(c, records, c.WindowsTree.SystemHivePath);
+            AddTreeHiveLogCandidates(c, records, c.WindowsTree.SoftwareHivePath);
+            if (c.WindowsTree.UserHives != null)
+            {
+                for (int i = 0; i < c.WindowsTree.UserHives.Count; i++)
+                {
+                    TreeUserHive userHive = c.WindowsTree.UserHives[i];
+                    if (userHive != null)
+                        AddTreeHiveLogCandidates(c, records, userHive.FilePath);
+                }
+            }
+        }
+
+        private static void AddTreeHiveLogCandidates(
+            CaseData c,
+            Dictionary<string, FactStoreInputFingerprint> records,
+            string hivePath)
+        {
+            if (string.IsNullOrEmpty(hivePath))
+                return;
+            foreach (IR_Collect.Utils.Regf.RegfLogFingerprintCandidate cand in
+                IR_Collect.Utils.Regf.RegfLogReplay.EnumerateCandidateLogsForFingerprint(hivePath))
+            {
+                if (cand == null || string.IsNullOrEmpty(cand.Path))
+                    continue;
+                string normalizerName = ResolveNormalizerName(cand.Path);
+                string relative = GetStableRelativePath(c, cand.Path);
+                string key = relative + "|" + (normalizerName ?? "");
+                if (records.ContainsKey(key))
+                    continue;
+
+                string sha = cand.StatusToken;
+                long size = cand.Size;
+                string mtimeUtc = cand.MtimeUtc;
+                if (cand.CanHash)
+                {
+                    string computedSha;
+                    long hashedSize;
+                    string hashedMtime;
+                    bool isOversized;
+                    if (IR_Collect.Utils.Regf.RegfLogReplay.TryHashBoundedLogCandidate(
+                        cand.Path, out computedSha, out hashedSize, out hashedMtime, out isOversized))
+                    {
+                        sha = computedSha;
+                        size = hashedSize;
+                        if (!string.IsNullOrEmpty(hashedMtime))
+                            mtimeUtc = hashedMtime;
+                    }
+                    else
+                    {
+                        if (hashedSize >= 0L) size = hashedSize;
+                        if (!string.IsNullOrEmpty(hashedMtime)) mtimeUtc = hashedMtime;
+                        sha = (isOversized ? "OVERSIZED|" : "UNREADABLE:HashFailed|") + (mtimeUtc ?? "");
+                    }
+                }
+
+                records[key] = new FactStoreInputFingerprint
+                {
+                    RelativePath = relative,
+                    Size = size,
+                    MtimeUtc = mtimeUtc ?? "",
+                    Sha256 = sha ?? "",
+                    NormalizerName = normalizerName ?? "",
+                    FullPath = cand.Path
+                };
+            }
         }
 
         private static FactStore BuildEventLogIncremental(
@@ -341,9 +422,17 @@ namespace IR_Collect.Analysis.Correlation
                 !string.Equals(x.NormalizerName, y.NormalizerName, StringComparison.OrdinalIgnoreCase) ||
                 x.Size != y.Size)
                 return false;
+            // A log whose content could not be read says nothing about what replay saw, so it never matches.
+            if (IsUnreadableToken(x.Sha256) || IsUnreadableToken(y.Sha256))
+                return false;
             if (!string.IsNullOrEmpty(x.Sha256) && !string.IsNullOrEmpty(y.Sha256))
                 return string.Equals(x.Sha256, y.Sha256, StringComparison.OrdinalIgnoreCase);
             return string.Equals(x.MtimeUtc, y.MtimeUtc, StringComparison.Ordinal);
+        }
+
+        private static bool IsUnreadableToken(string sha)
+        {
+            return sha != null && sha.StartsWith("UNREADABLE:", StringComparison.Ordinal);
         }
 
         private static string InputKey(FactStoreInputFingerprint x)
@@ -374,10 +463,16 @@ namespace IR_Collect.Analysis.Correlation
             return source.Trim().ToLowerInvariant();
         }
 
-        private static string BuildConfigFingerprint(CaseData c)
+        internal static string BuildConfigFingerprint(CaseData c)
+        {
+            return BuildConfigFingerprint(c, WindowsRulesRevision);
+        }
+
+        internal static string BuildConfigFingerprint(CaseData c, int rulesRevision)
         {
             var cfg = new ConfigManager();
-            string value = "windows_rules=8|tool=" + BuildInfo.Version +
+            string value = "windows_rules=" + rulesRevision.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "|tool=" + BuildInfo.Version +
                 "|mft=" + cfg.Get("MftMaxEntries") +
                 "|event_days=" + cfg.Get("EventLogDays") +
                 "|event_max=" + cfg.Get("EventLogMaxEvents") +
@@ -509,24 +604,45 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private static void ApplyNormalizationWarnings(
+        internal static void ApplyNormalizationWarnings(
             CaseData c,
             IEnumerable<string> warnings,
             IEnumerable<FactStoreInputFingerprint> changedInputs)
         {
             if (c == null || c.LoadWarnings == null || warnings == null) return;
-            List<string> changedNames = (changedInputs ?? Enumerable.Empty<FactStoreInputFingerprint>())
+            List<FactStoreInputFingerprint> changedList = (changedInputs ?? Enumerable.Empty<FactStoreInputFingerprint>())
                 .Where(x => x != null && !string.IsNullOrEmpty(x.RelativePath))
-                .Select(x => Path.GetFileName((x.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)))
-                .Where(x => !string.IsNullOrEmpty(x))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+
+            var changedTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool registryChanged = false;
+            bool treeTaskChanged = false;
+            bool jumpListChanged = false;
+            bool lnkChanged = false;
+            for (int i = 0; i < changedList.Count; i++)
+            {
+                FactStoreInputFingerprint item = changedList[i];
+                string stripped = StripRootPrefix(item.RelativePath);
+                if (!string.IsNullOrEmpty(stripped))
+                    changedTokens.Add(stripped);
+                string fileName = Path.GetFileName((item.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar));
+                if (!string.IsNullOrEmpty(fileName))
+                    changedTokens.Add(fileName);
+                if (IsRegistryHiveInput(item)) registryChanged = true;
+                if (IsTreeScheduledTaskInput(item)) treeTaskChanged = true;
+                if (IsJumpListInput(item)) jumpListChanged = true;
+                if (IsLnkInput(item)) lnkChanged = true;
+            }
 
             lock (c.LoadWarnings)
             {
                 foreach (string warning in warnings.Where(IsNormalizationWarning))
                 {
-                    if (changedNames.Any(x => warning.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0))
+                    if (registryChanged && IsRegistryWarning(warning)) continue;
+                    if (treeTaskChanged && IsTreeScheduledTaskWarning(warning)) continue;
+                    if (jumpListChanged && IsJumpListWarning(warning)) continue;
+                    if (lnkChanged && IsLnkWarning(warning)) continue;
+                    if (changedTokens.Any(x => warning.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0))
                         continue;
                     if (!c.LoadWarnings.Any(x => string.Equals(x, warning, StringComparison.OrdinalIgnoreCase)))
                         c.LoadWarnings.Add(warning);
@@ -534,10 +650,91 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private static bool IsNormalizationWarning(string warning)
+        internal static bool IsNormalizationWarning(string warning)
         {
-            return !string.IsNullOrEmpty(warning) &&
-                warning.StartsWith("CSV normalization ", StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(warning)) return false;
+            return warning.StartsWith("CSV normalization ", StringComparison.OrdinalIgnoreCase) ||
+                IsRegistryWarning(warning) ||
+                IsTreeScheduledTaskWarning(warning) ||
+                IsJumpListWarning(warning) ||
+                IsLnkWarning(warning) ||
+                warning.StartsWith("Scheduled task XML (", StringComparison.OrdinalIgnoreCase) ||
+                warning.StartsWith(ArtifactNames.ScheduledTasksXml + ": text budget reached;", StringComparison.OrdinalIgnoreCase) ||
+                warning.StartsWith(ArtifactNames.ScheduledTasksXml + " could not be read;", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsRegistryWarning(string warning)
+        {
+            return TreeRegistryFacts.IsLoaderWarning(warning);
+        }
+
+        private static bool IsTreeScheduledTaskWarning(string warning)
+        {
+            return warning.StartsWith(TreeScheduledTaskFacts.SkipsWarningPrefix, StringComparison.OrdinalIgnoreCase) ||
+                StartsWithCountThen(warning, TreeScheduledTaskFacts.NonExecSingleSuffix) ||
+                StartsWithCountThen(warning, TreeScheduledTaskFacts.NonExecPluralSuffix);
+        }
+
+        private static bool IsJumpListWarning(string warning)
+        {
+            return warning.StartsWith(TreeJumpListFacts.SkipsWarningPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsLnkWarning(string warning)
+        {
+            return warning.StartsWith(FactStore.TreeLnkWarningPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool StartsWithCountThen(string text, string marker)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(marker)) return false;
+            int i = 0;
+            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
+            if (i == 0 || text.Length - i < marker.Length) return false;
+            return string.Compare(text, i, marker, 0, marker.Length, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
+        private static string StripRootPrefix(string relativePath)
+        {
+            string norm = (relativePath ?? "").Replace('\\', '/');
+            if (norm.StartsWith("evidence/", StringComparison.OrdinalIgnoreCase))
+                return norm.Substring("evidence/".Length);
+            if (norm.StartsWith("analysis/", StringComparison.OrdinalIgnoreCase))
+                return norm.Substring("analysis/".Length);
+            if (norm.StartsWith("external/", StringComparison.OrdinalIgnoreCase))
+                return norm.Substring("external/".Length);
+            return norm;
+        }
+
+        private static bool IsRegistryHiveInput(FactStoreInputFingerprint input)
+        {
+            string name = Path.GetFileName((input.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
+            if (name.EndsWith(".LOG1", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".LOG2", StringComparison.OrdinalIgnoreCase))
+                name = name.Substring(0, name.Length - 5);
+            return string.Equals(name, "SYSTEM", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "SOFTWARE", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "NTUSER.DAT", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsTreeScheduledTaskInput(FactStoreInputFingerprint input)
+        {
+            string rel = StripRootPrefix(input.RelativePath);
+            return rel.IndexOf("/Windows/System32/Tasks/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                rel.StartsWith("Windows/System32/Tasks/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsJumpListInput(FactStoreInputFingerprint input)
+        {
+            string name = Path.GetFileName((input.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
+            return name.EndsWith(".automaticDestinations-ms", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".customDestinations-ms", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsLnkInput(FactStoreInputFingerprint input)
+        {
+            string name = Path.GetFileName((input.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
+            return name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string FormatInputSample(IEnumerable<FactStoreInputFingerprint> inputs)

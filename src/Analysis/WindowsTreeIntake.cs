@@ -15,6 +15,13 @@ namespace IR_Collect.Analysis
         internal string RelativePath;
     }
 
+    internal sealed class TreeUserHive
+    {
+        internal string FilePath;
+        internal string OriginalPath;
+        internal string ProfileName;
+    }
+
     /// <summary>
     /// The artifacts of one Windows installation that another collector copied with their original paths. Only
     /// these files are read for facts: anything else in the evidence can belong to another host or a shadow copy.
@@ -27,8 +34,13 @@ namespace IR_Collect.Analysis
         internal List<TreeLnkFile> JumpListFiles = new List<TreeLnkFile>();
         internal List<TreeLnkFile> LnkFiles = new List<TreeLnkFile>();
         internal List<TreeTaskFile> ScheduledTaskFiles = new List<TreeTaskFile>();
+        internal List<TreeUserHive> UserHives = new List<TreeUserHive>();
         public string MftPath { get; set; }
         public string SystemHivePath { get; set; }
+        internal string SystemHiveOriginalPath { get; set; }
+        public string SoftwareHivePath { get; set; }
+        internal string SoftwareHiveOriginalPath { get; set; }
+        internal string DriveLetter { get; set; }
         public string AmcachePath { get; set; }
         public string SrumPath { get; set; }
 
@@ -74,11 +86,12 @@ namespace IR_Collect.Analysis
             "Partition_Diagnostic", "Kernel-PnP_Configuration", "GroupPolicy_Operational", "OpenSSH_Operational"
         };
 
-        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask }
+        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, SoftwareHive, UserHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask }
 
         private static bool IsSecondary(ArtifactKind kind)
         {
-            return kind == ArtifactKind.Lnk || kind == ArtifactKind.JumpList || kind == ArtifactKind.ScheduledTask;
+            return kind == ArtifactKind.Lnk || kind == ArtifactKind.JumpList || kind == ArtifactKind.ScheduledTask ||
+                kind == ArtifactKind.SoftwareHive || kind == ArtifactKind.UserHive;
         }
 
         private sealed class Artifact
@@ -100,7 +113,16 @@ namespace IR_Collect.Analysis
             public bool IsShadowCopy;
             public readonly List<Artifact> Artifacts = new List<Artifact>();
 
-            public bool OnlyJumpListsOrTasks { get { return Artifacts.All(item => item.Kind == ArtifactKind.JumpList || item.Kind == ArtifactKind.ScheduledTask); } }
+            public bool OnlyJumpListsOrTasks
+            {
+                get
+                {
+                    return Artifacts.All(item => item.Kind == ArtifactKind.JumpList ||
+                        item.Kind == ArtifactKind.ScheduledTask ||
+                        item.Kind == ArtifactKind.SoftwareHive ||
+                        item.Kind == ArtifactKind.UserHive);
+                }
+            }
 
             /// <summary>Artifacts that identify a Windows tree; profile shortcuts, Jump Lists and scheduled tasks do not.</summary>
             public int PrimaryCount { get { return Artifacts.Count(item => !IsSecondary(item.Kind)); } }
@@ -149,6 +171,8 @@ namespace IR_Collect.Analysis
             if (otherLists > 0) warnings.Add("Jump Lists on other volumes skipped: " + otherLists);
             int otherTasks = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item => item.Kind == ArtifactKind.ScheduledTask));
             if (otherTasks > 0) warnings.Add("Scheduled tasks on other volumes skipped: " + otherTasks);
+            int otherHives = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item => item.Kind == ArtifactKind.SoftwareHive || item.Kind == ArtifactKind.UserHive));
+            if (otherHives > 0) warnings.Add("Registry hives on other volumes skipped: " + otherHives);
             List<Volume> others = ordered.Skip(1).Where(v => v.IsInstallation).ToList();
             int otherLinks = ordered.Skip(1).Sum(v => v.Artifacts.Count(a => a.Kind == ArtifactKind.Lnk));
             if (others.Count > 0)
@@ -232,6 +256,7 @@ namespace IR_Collect.Analysis
                         folders.Add(root + system + "/winevt/" + logs + "/");
                     folders.Add(root + system + "/Tasks/");
                     folders.Add(root + system + "/tasks/");
+                    folders.Add(root + system + "/config/");
                 }
             }
         }
@@ -320,9 +345,15 @@ namespace IR_Collect.Analysis
             if (EndsWithFolders(parts, "Windows", "System32", "winevt", "Logs") && name.EndsWith(".evtx", StringComparison.OrdinalIgnoreCase)) return ArtifactKind.EventLog;
             start = last - 3;
             if (EndsWithFolders(parts, "Windows", "System32", "config") && Same(name, "SYSTEM")) return ArtifactKind.SystemHive;
+            if (EndsWithFolders(parts, "Windows", "System32", "config") && Same(name, "SOFTWARE")) return ArtifactKind.SoftwareHive;
+            if (start >= 0 && Same(parts[start], "Windows") && Same(parts[start + 1], "ServiceProfiles") &&
+                parts[start + 2].Length > 0 && Same(name, "NTUSER.DAT"))
+                return ArtifactKind.UserHive;
             if (EndsWithFolders(parts, "Windows", "System32", "sru") && Same(name, "SRUDB.dat")) return ArtifactKind.Srum;
             if (EndsWithFolders(parts, "Windows", "AppCompat", "Programs") && Same(name, "Amcache.hve")) return ArtifactKind.Amcache;
             start = last - 2;
+            if (start >= 0 && Same(parts[start], "Users") && parts[start + 1].Length > 0 && Same(name, "NTUSER.DAT"))
+                return ArtifactKind.UserHive;
             if (EndsWithFolders(parts, "Windows", "Prefetch") && name.EndsWith(".pf", StringComparison.OrdinalIgnoreCase)) return ArtifactKind.Prefetch;
             start = last;
             if (Same(name, MftName) && (last == 0 || IsVolumeSegment(parts[last - 1]))) return ArtifactKind.Mft;
@@ -382,18 +413,29 @@ namespace IR_Collect.Analysis
         {
             var copies = new List<string>();
             Func<Artifact, string> locate = a => Path.Combine(evidenceRoot, a.File.RelPath.Replace('/', '\\'));
-            Func<IEnumerable<Artifact>, string> choose = delegate(IEnumerable<Artifact> candidates)
+            Func<IEnumerable<Artifact>, Artifact> chooseArtifact = delegate(IEnumerable<Artifact> candidates)
             {
                 List<Artifact> sorted = candidates.OrderByDescending(a => a.File.SizeBytes).ThenBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase).ToList();
                 if (sorted.Count == 0) return null;
                 copies.AddRange(sorted.Skip(1).Where(a => string.IsNullOrEmpty(a.File.Sha256) || !Same(a.File.Sha256, sorted[0].File.Sha256)).Select(a => a.OriginalPath));
-                return locate(sorted[0]);
+                return sorted[0];
+            };
+            Func<IEnumerable<Artifact>, string> choose = candidates =>
+            {
+                Artifact selected = chooseArtifact(candidates);
+                return selected == null ? null : locate(selected);
             };
             ILookup<ArtifactKind, Artifact> byKind = volume.Artifacts.ToLookup(a => a.Kind);
+            Artifact systemHive = chooseArtifact(byKind[ArtifactKind.SystemHive]);
+            Artifact softwareHive = chooseArtifact(byKind[ArtifactKind.SoftwareHive]);
             var tree = new WindowsTree
             {
                 MftPath = choose(byKind[ArtifactKind.Mft]),
-                SystemHivePath = choose(byKind[ArtifactKind.SystemHive]),
+                SystemHivePath = systemHive == null ? null : locate(systemHive),
+                SystemHiveOriginalPath = systemHive == null ? null : systemHive.OriginalPath,
+                SoftwareHivePath = softwareHive == null ? null : locate(softwareHive),
+                SoftwareHiveOriginalPath = softwareHive == null ? null : softwareHive.OriginalPath,
+                DriveLetter = volume.Drive != null && volume.Drive.Length == 1 && volume.Drive[0] >= 'A' && volume.Drive[0] <= 'Z' ? volume.Drive : "",
                 AmcachePath = choose(byKind[ArtifactKind.Amcache]),
                 SrumPath = choose(byKind[ArtifactKind.Srum])
             };
@@ -424,6 +466,7 @@ namespace IR_Collect.Analysis
             }
             if (skipped > 0) warnings.Add("LNK intake skipped " + skipped + " files (limit: 5,000 files).");
             AddScheduledTasks(tree, byKind[ArtifactKind.ScheduledTask], locate, warnings);
+            AddUserHives(tree, byKind[ArtifactKind.UserHive], chooseArtifact, locate, warnings);
             Dictionary<string, List<Artifact>> logs = byKind[ArtifactKind.EventLog].GroupBy(a => GetLogLabel(a.Name), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
             foreach (string label in LogLabels)
@@ -460,6 +503,45 @@ namespace IR_Collect.Analysis
                 });
             }
             if (skipped > 0) warnings.Add("Scheduled task intake skipped " + skipped + " files (limit: 5,000 files).");
+        }
+
+        private static void AddUserHives(WindowsTree tree, IEnumerable<Artifact> hives,
+            Func<IEnumerable<Artifact>, Artifact> chooseArtifact, Func<Artifact, string> locate, List<string> warnings)
+        {
+            var selected = new List<Artifact>();
+            foreach (IGrouping<string, Artifact> group in hives.GroupBy(UserHiveRelativeKey, StringComparer.OrdinalIgnoreCase))
+            {
+                Artifact chosen = chooseArtifact(group);
+                if (chosen != null) selected.Add(chosen);
+            }
+            int skipped = 0;
+            foreach (Artifact item in selected.OrderBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase))
+            {
+                if (tree.UserHives.Count >= 256) { skipped++; continue; }
+                string rawProfile = item.Parts.Length >= 2 ? item.Parts[item.Parts.Length - 2] : "";
+                tree.UserHives.Add(new TreeUserHive
+                {
+                    FilePath = locate(item),
+                    OriginalPath = item.OriginalPath,
+                    ProfileName = DecodeProfileName(rawProfile)
+                });
+            }
+            if (skipped > 0) warnings.Add("User hive intake skipped " + skipped + " files (limit: 256 files).");
+        }
+
+        private static string UserHiveRelativeKey(Artifact artifact)
+        {
+            int start;
+            Classify(artifact.Parts, out start);
+            return string.Join("/", artifact.Parts.Skip(start).ToArray());
+        }
+
+        private static string DecodeProfileName(string rawSegment)
+        {
+            if (string.IsNullOrEmpty(rawSegment)) return "";
+            string decoded;
+            return IR_Collect.Analysis.Correlation.Normalizers.TreeTaskPath.TryDecodeVelociraptorEscapes(rawSegment, out decoded)
+                ? decoded : rawSegment;
         }
 
         private static string DescribeVolumes(IEnumerable<Volume> volumes)
