@@ -206,8 +206,9 @@ namespace IR_Collect.Analysis
             return BuildTree(evidenceRoot, chosen, warnings, unwrappedFolderName);
         }
 
-        // Extraction moves files with long paths to __longpath__/<hash of the original path>/. Without an index
-        // (another extractor), the hash shows which folder of the other artifacts a file came from.
+        // Extraction moves files with long paths to __longpath__/<hash of the original path>/ (or the hash of the
+        // companion base for hive/SRUM companion groups). Without an index (another extractor), the hash shows which
+        // folder of the other artifacts a file came from.
         private static List<KeyValuePair<string, EvidenceFile>> RestoreOriginalPaths(IEnumerable<EvidenceFile> files,
             Dictionary<string, string> relocated, List<string> warnings)
         {
@@ -237,7 +238,9 @@ namespace IR_Collect.Analysis
             {
                 string[] parts = item.Key.Split('/');
                 string name = parts[parts.Length - 1].Replace("%0025", "%");
-                string folder = parts.Length == 3 ? folders.FirstOrDefault(f => ArchiveIntake.RelocationKey(f.Replace("%0025", "%") + name) == parts[1]) : null;
+                string folder = parts.Length == 3
+                    ? folders.FirstOrDefault(f => MatchesRelocatedCandidate(f.Replace("%0025", "%") + name, parts[1]))
+                    : null;
                 // ReadRelocatedPaths returns DiskPath(original), retaining extraction encoding.
                 // Keep that encoding here too. Decoding here and again
                 // in GetLogLabel would consume a literal percent escape in the original name.
@@ -261,6 +264,14 @@ namespace IR_Collect.Analysis
             return result;
         }
 
+        private static bool MatchesRelocatedCandidate(string candidatePath, string key)
+        {
+            if (ArchiveIntake.RelocationKey(candidatePath) == key)
+                return true;
+            string companionBase = ArchiveIntake.CompanionBase(candidatePath);
+            return companionBase != null && ArchiveIntake.RelocationKey(companionBase) == key;
+        }
+
         // Long names move first, so the Prefetch folder can be known only from the logs next to it.
         private static void AddSiblingFolders(HashSet<string> folders)
         {
@@ -274,6 +285,7 @@ namespace IR_Collect.Analysis
                 folders.Add(volumePrefix + "$Extend/$UsnJrnl/");
                 folders.Add(root + "Prefetch/");
                 folders.Add(root + "prefetch/");
+                folders.Add(root + "AppCompat/Programs/");
                 foreach (string system in new[] { "System32", "system32" })
                 {
                     foreach (string logs in new[] { "Logs", "logs" })
@@ -281,6 +293,7 @@ namespace IR_Collect.Analysis
                     folders.Add(root + system + "/Tasks/");
                     folders.Add(root + system + "/tasks/");
                     folders.Add(root + system + "/config/");
+                    folders.Add(root + system + "/sru/");
                 }
             }
         }

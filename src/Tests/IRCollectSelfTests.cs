@@ -525,6 +525,16 @@ namespace IR_Collect.Tests
             failed += RunOne("WindowsHost_R2_BasicAiRedactionAllTextFields", WindowsHost_R2_BasicAiRedactionAllTextFields, sb) ? 0 : 1;
             failed += RunOne("WindowsHost_R2_ValueShapesStrictDwordAndLiveNulCut", WindowsHost_R2_ValueShapesStrictDwordAndLiveNulCut, sb) ? 0 : 1;
             failed += RunOne("WindowsHost_R3_UncSpacesSelectCurrentUacHostname", WindowsHost_R3_UncSpacesSelectCurrentUacHostname, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_CompanionGroupAllRelocatedShareOneFolder", ArchiveLongPath_CompanionGroupAllRelocatedShareOneFolder, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_MixedFitAndTooLongRegroupsCompanionsAndKeepsOthers", ArchiveLongPath_MixedFitAndTooLongRegroupsCompanionsAndKeepsOthers, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_DirtyUsrClassHiveInTreeZipReplaysLogs", ArchiveLongPath_DirtyUsrClassHiveInTreeZipReplaysLogs, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_ReadRelocatedPathsAndNoIndexGuesses", ArchiveLongPath_ReadRelocatedPathsAndNoIndexGuesses, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_ReservedLongPathNamespaceBlocked", ArchiveLongPath_ReservedLongPathNamespaceBlocked, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_CaseCollisionAndFailedRegroupNoOverwrite", ArchiveLongPath_CaseCollisionAndFailedRegroupNoOverwrite, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_R3_FileNameBindingLegacyAndDotSlash", ArchiveLongPath_R3_FileNameBindingLegacyAndDotSlash, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_R3_CaseInsensitiveCompanionGroups", ArchiveLongPath_R3_CaseInsensitiveCompanionGroups, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_R3_WindowsContextForCompanions", ArchiveLongPath_R3_WindowsContextForCompanions, sb) ? 0 : 1;
+            failed += RunOne("ArchiveLongPath_R3_WrapperOnlyLongPathReservation", ArchiveLongPath_R3_WrapperOnlyLongPathReservation, sb) ? 0 : 1;
 
             int cleanupFailures = CaseManager.CleanupAll();
             if (cleanupFailures > 0)

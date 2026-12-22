@@ -7,6 +7,7 @@
 
 ## [Unreleased]
 
+- Fix: Windows registry hive/log companion groups (with `config`/`RegBack` context for system hives, any non-`[root]` folder for user/Amcache hives) and `sru` SRUM sets stay together case-insensitively when long paths are moved to `__longpath__` (other files and UAC `[root]` folders keep their paths or per-file keys, and archive entries cannot occupy `__longpath__` at the root or below an unwrapped lone wrapper), so hive logs and SRUM logs are found; seen as missing ShellBags with a usual TEMP.
 - Windows folder trees and third-party ZIPs (KAPE, Velociraptor, CyLR) now give shortcut facts: `.lnk` files in each profile's Recent and Desktop folders are read for target path, network share, drive type, volume label and serial, and target times.
 - Windows folder trees and third-party ZIPs now report automatic and custom Jump List destinations with individual DestList access times where available.
 - Windows folder trees and third-party ZIPs now give scheduled task facts: each `Exec` action of the task files under `Windows\System32\Tasks` becomes a `ScheduledTask` fact like the live collection's, so `GH-TASK-001` applies; a task URI that does not match its file name is flagged.
