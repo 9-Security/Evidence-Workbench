@@ -279,6 +279,7 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_dupvalue", () => CheckOfflineAmcache("dupvalue"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_dupchild", () => CheckOfflineAmcache("dupchild"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_mountthrow", () => CheckOfflineAmcache("mountthrow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_failurecap", () => CheckOfflineAmcache("failurecap"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_badsibling", () => CheckOfflineAmcache("badsibling"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_programthrow", () => CheckOfflineAmcache("programthrow"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_offdup", () => CheckOfflineAmcache("offdup"), sb) ? 0 : 1;
@@ -2273,12 +2274,21 @@ namespace IR_Collect.Tests
                     builder.Root.EnsurePath(program + @"\parent\leaf").AddValue(SyntheticRegfValue.Sz("NAME", "Last"));
                 if (scenario == "offdup")
                     builder.Root.EnsurePath(file).AddSubkey("ITEM").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "bad.exe"));
+                if (scenario == "failurecap")
+                {
+                    var group = builder.Root.EnsurePath(file + @"\group");
+                    for (int i = 0; i < 80; i++) group.AddSubkey("bad" + i);
+                    builder.Root.EnsurePath(file + @"\after").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "after.exe"));
+                }
                 var damaged = scenario == "badsibling" ? builder.Root.EnsurePath(file + @"\broken") :
                     scenario == "programthrow" ? builder.Root.EnsurePath(program + @"\parent") :
                     scenario == "samebranch" ? builder.Root.EnsurePath(file + @"\item\broken") : null;
                 if (scenario == "badsibling")
                     builder.Root.EnsurePath(file + @"\after").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "after.exe"));
                 var bytes = builder.Build();
+                if (scenario == "failurecap")
+                    for (int i = 0; i < 80; i++)
+                        bytes[4100 + (int)builder.Root.EnsurePath(file + @"\group\bad" + i).WrittenOffset] = 0;
                 if (damaged != null) bytes[4100 + (int)damaged.WrittenOffset] = 0;
                 if (broken) bytes[4100 + (int)builder.Root.EnsurePath(file + @"\item").WrittenOffset] = 0;
                 if (scenario == "corrupt")
@@ -2307,13 +2317,15 @@ namespace IR_Collect.Tests
                 if (scenario == "cap" || scenario == "dirtycap") AmcacheParser.KeyLimitForTest = 1;
                 var result = AmcacheParser.ParseHive(path);
                 if (invalidChild) return attempts == 0 && result.Incomplete && result.Files.Count == 1;
-                if (scenario == "dupvalue") return attempts == 0 && result.Incomplete && result.Programs.Single().ProgramName == "Tool";
+                if (scenario == "dupvalue") return result.Files.Count == 1 && attempts == 0 && result.Incomplete && result.Programs.Single().ProgramName == "Tool";
                 if (scenario == "offdup") return attempts == 0 && result.Incomplete && result.Files.Single().RegistryKey == file + @"\item";
                 if (scenario == "mountthrow") return result.Incomplete && result.Programs.Count == 2 &&
                     result.Files.Single().RegistryKey == file + @"\item" &&
                     result.ParserNotes.Any(n => n.Contains("child open failed"));
-                if (scenario == "dupchild") return attempts == 2 && result.Incomplete &&
-                    result.Programs.Single().RegistryKey == program + @"\item" && result.ParserNotes.Any(n => n.Contains("limit"));
+                if (scenario == "failurecap") return result.Incomplete && result.RecoveryFailed && attempts == 1 &&
+                    result.Files.Single().RegistryKey == file + @"\item" && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey"));
+                if (scenario == "dupchild") return attempts == 4 && result.Files.Single().RegistryKey == file + @"\item" && result.Incomplete &&
+                    result.Programs.Single().RegistryKey == program + @"\item" && result.ParserNotes.Any(n => n.Contains("duplicate"));
                 if (damaged != null) return result.Files.Count == (scenario == "badsibling" ? 2 : 1) && result.Incomplete && attempts == 1 &&
                     result.RecoveryFailed && !result.DirtyReplayFailed && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey"));
                 if (broken) return result.Programs.Single().ProgramName == "Tool" && result.Incomplete &&
@@ -2344,10 +2356,12 @@ namespace IR_Collect.Tests
                 if (scenario == "emptyquery") return attempts == 2 && result.RecoveryFailed &&
                     result.ParserNotes.Any(n => n.StartsWith("reg load recovery failed: Amcache branch present but empty"));
                 if (scenario == "missing") return attempts == 1 && !result.RecoveryFailed && result.Programs.Single().ProgramName == "Mounted";
-                if (queryTest) return !enumerated && attempts == (scenario == "duplicate" ? 1 : 2) && result.Failed &&
+                if (queryTest) return !enumerated && attempts == (scenario == "duplicate" ? 3 : 2) && result.Failed &&
                     IR_Collect.Collectors.ExecutionArtifactCollector.ReportAmcacheNotes(result, n => { }, n => { }) &&
                     result.RecoveryFailed && result.Files.Count == 1 &&
-                    result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains(scenario == "link" ? "symbolic link keys skipped: 1" : blocked || scenario == "overflow" ? "limit" : "Access denied"));
+                    result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains(scenario == "link" ? "symbolic link keys skipped: 1" :
+                        scenario == "duplicate" || scenario == "badchild" || scenario == "badvalue" ? "Invalid or duplicate" :
+                        blocked || scenario == "overflow" ? "limit" : "Access denied"));
                 if (scenario == "partial" || scenario == "skipped") return attempts == (scenario == "skipped" ? 2 : 1) && result.RecoveryFailed &&
                     result.Programs.Single().ProgramName == "Tool" && result.Files.Count == 1 && !result.ParserNotes.Contains("branch present but empty") &&
                     result.ParserNotes.Count(n => n.StartsWith("reg load recovery failed:")) == 1 &&

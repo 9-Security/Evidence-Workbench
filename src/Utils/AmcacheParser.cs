@@ -78,6 +78,7 @@ namespace IR_Collect.Utils
             try { failure = ReadOffline(hivePath, reader, out recover); }
             catch (Exception ex)
             {
+                if (IsCritical(ex)) throw;
                 recover = false;
                 failure = "failed: " + Shorten(ex.Message, 200);
             }
@@ -158,13 +159,15 @@ namespace IR_Collect.Utils
                         try { return ReadBranch(hive, branch, result, budget, map); }
                         catch (Exception ex)
                         {
+                            if (IsCritical(ex)) throw;
                             budget.RecordFailure(ex);
                             return map;
                         }
-                    }, () => budget.Failure != null);
+                    }, () => budget.InvalidNames || budget.Failure != null);
                 }
                 catch (Exception ex)
                 {
+                    if (IsCritical(ex)) throw;
                     budget.RecordFailure(ex);
                 }
                 ReportDepth(result, budget);
@@ -197,6 +200,15 @@ namespace IR_Collect.Utils
                 hive.ValueDataLimitKeys != 0 || hive.OversizedValuesSkipped != 0;
         }
 
+        private const int MaxBranchFailures = 64;
+
+        private static bool IsCritical(Exception ex)
+        {
+            return ex is OutOfMemoryException || ex is StackOverflowException ||
+                ex is AccessViolationException || ex is System.Threading.ThreadAbortException ||
+                ex is AppDomainUnloadedException || ex is System.Runtime.InteropServices.SEHException;
+        }
+
         private sealed class ReadBudget
         {
             // Conservative cumulative charges include popped frames and both branch maps.
@@ -213,6 +225,7 @@ namespace IR_Collect.Utils
             public long Skipped, Links;
 
             // Bound diagnostics even when every sibling is unreadable.
+            public bool InvalidNames;
             public string Failure;
             public void RecordFailure(Exception ex)
             {
@@ -243,10 +256,12 @@ namespace IR_Collect.Utils
 #endif
             var pending = new Stack<Frame>();
             var seen = new HashSet<uint>();
+            int failures = 0;
             if ((budget.Paths -= branch.Length) < 0) return Limited(result, map);
             pending.Push(new Frame { Key = root, Name = branch, Length = branch.Length });
             while (pending.Count != 0 && !hive.IsStopped)
             {
+                if (!budget.Charge(0)) return Limited(result, map);
                 var item = pending.Pop();
                 try
                 {
@@ -258,7 +273,7 @@ namespace IR_Collect.Utils
                     foreach (var value in key.EnumerateValues())
                     {
                         if ((budget.Paths -= value.Name.Length) < 0) return Limited(result, map);
-                        if (value.Name.IndexOf('\0') >= 0 || !names.Add(value.Name)) { Limited(result, map); continue; }
+                        if (value.Name.IndexOf('\0') >= 0 || !names.Add(value.Name)) { budget.InvalidNames = true; continue; }
                         switch (value.Type)
                         {
                             case RegfValueType.Sz:
@@ -292,25 +307,38 @@ namespace IR_Collect.Utils
                     var retained = new List<Frame>();
                     for (int i = 0; i < Math.Min(offsets.Length, available); ++i)
                     {
+                        if (!budget.Charge(1)) return Limited(result, map);
                         try
                         {
                             RegfKey child;
                             if (!key.TryOpenChildByOffset(offsets[i], out child))
                             {
                                 if (ReaderLimited(hive)) return Limited(result, map);
-                                throw new InvalidDataException("Unreadable Amcache subkey");
+                                if (budget.Failure == null) budget.Failure = "Unreadable Amcache subkey";
+                                if (++failures >= MaxBranchFailures) return map;
+                                continue;
                             }
-                            if (!ValidChildName(child.Name) || !siblings.Add(child.Name)) { Limited(result, map); continue; }
+                            if (!ValidChildName(child.Name) || !siblings.Add(child.Name)) { budget.InvalidNames = true; continue; }
                             if (!FitsChildPath(item.Length, child.Name.Length) ||
                                 (budget.Paths -= child.Name.Length) < 0) return Limited(result, map);
                             retained.Add(new Frame { Key = child, Parent = item, Name = child.Name,
                                 Depth = item.Depth + 1, Length = item.Length + 1 + child.Name.Length });
                         }
-                        catch (Exception ex) { budget.RecordFailure(ex); }
+                        catch (Exception ex)
+                        {
+                            if (IsCritical(ex)) throw;
+                            budget.RecordFailure(ex);
+                            if (++failures >= MaxBranchFailures) return map;
+                        }
                     }
                     for (int i = retained.Count - 1; i >= 0; --i) pending.Push(retained[i]);
                 }
-                catch (Exception ex) { budget.RecordFailure(ex); }
+                catch (Exception ex)
+                {
+                    if (IsCritical(ex)) throw;
+                    budget.RecordFailure(ex);
+                    if (++failures >= MaxBranchFailures) return map;
+                }
             }
             return map;
         }
@@ -436,10 +464,11 @@ namespace IR_Collect.Utils
                     try { return ReadMountedBranch(mount, branch, result, budget, map); }
                     catch (Exception ex)
                     {
+                        if (IsCritical(ex)) throw;
                         budget.RecordFailure(ex);
                         return map;
                     }
-                }, () => budget.Failure != null);
+                }, () => budget.InvalidNames || budget.Failure != null);
                 if (budget.Failure != null)
                 {
                     result.Incomplete = true;
@@ -450,6 +479,7 @@ namespace IR_Collect.Utils
             }
             catch (Exception ex)
             {
+                if (IsCritical(ex)) throw;
                 result.FallbackUsed = true;
                 result.Incomplete = true;
                 result.ParserNotes.Insert(0, "Amcache parser exception: " + Shorten(ex.Message, 220));
@@ -567,6 +597,11 @@ namespace IR_Collect.Utils
 
         private static void ReportDepth(AmcacheParseResult result, ReadBudget budget)
         {
+            if (budget.InvalidNames)
+            {
+                result.Incomplete = true;
+                result.ParserNotes.Add("Invalid or duplicate Amcache registry names skipped.");
+            }
             if (budget.Links > 0)
             {
                 result.Incomplete = true;
@@ -733,7 +768,7 @@ namespace IR_Collect.Utils
                             string name = key.NameAt(i, capacity);
                             if (name == null || name.Length >= capacity) return Limited(result, map);
                             budget.Paths -= name.Length;
-                            if (name.IndexOf('\0') >= 0 || !names.Add(name)) { Limited(result, map); continue; }
+                            if (name.IndexOf('\0') >= 0 || !names.Add(name)) { budget.InvalidNames = true; continue; }
                             var info = key.Query(name);
                             if (info.Size > RegfValueReader.MaxValueDataBytes ||
                                 (bytes += info.Size) > RegfKey.MaxValueDataBytesPerKey) return Limited(result, map);
@@ -770,7 +805,7 @@ namespace IR_Collect.Utils
                             string child = children[i];
                             if (!ValidChildName(child) || !siblings.Add(child))
                             {
-                                Limited(result, map);
+                                budget.InvalidNames = true;
                                 continue;
                             }
                             if (!FitsChildPath(item.Length, child.Length) || (budget.Paths -= child.Length) < 0)
@@ -785,7 +820,7 @@ namespace IR_Collect.Utils
                         }
                     }
                 }
-                catch (Exception ex) { budget.RecordFailure(ex); }
+                catch (Exception ex) { if (IsCritical(ex)) throw; budget.RecordFailure(ex); }
             }
             return map;
         }
