@@ -262,6 +262,12 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_queryfail", () => CheckOfflineAmcache("queryfail"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_emptyquery", () => CheckOfflineAmcache("emptyquery"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_parity", () => CheckOfflineAmcache("parity"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_bigdata", () => CheckOfflineAmcache("bigdata"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_manyvalues", () => CheckOfflineAmcache("manyvalues"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_manykeys", () => CheckOfflineAmcache("manykeys"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_totaldata", () => CheckOfflineAmcache("totaldata"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_longnames", () => CheckOfflineAmcache("longnames"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_link", () => CheckOfflineAmcache("link"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_overflow", () => CheckOfflineAmcache("overflow"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_missing", () => CheckOfflineAmcache("missing"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_partial", () => CheckOfflineAmcache("partial"), sb) ? 0 : 1;
@@ -2043,7 +2049,7 @@ namespace IR_Collect.Tests
                 string file = legacy ? @"Root\File" : @"Root\InventoryApplicationFile";
                 string hash = new string('a', 40);
                 const string multiline = "Tool\r\nHKEY_USERS\\Test\\Root\\InventoryApplication\\fake\r\n    Name    REG_SZ    x";
-                var name = SyntheticRegfValue.Sz("Name", scenario == "parity" ? multiline : "Tool");
+                var name = SyntheticRegfValue.Sz("Name", scenario == "parity" ? multiline + "\0Hidden" : "Tool");
                 if (scenario == "cleanup")
                 {
                     var parsed = new AmcacheParseResult();
@@ -2072,7 +2078,9 @@ namespace IR_Collect.Tests
                     AmcacheParser.OutputForTest = 3;
                 }
                 if (scenario == "names") AmcacheParser.PathsForTest = program.Length + 9;
-                bool queryTest = scenario == "emptyquery" || scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
+                bool blocked = new[] { "bigdata", "manyvalues", "manykeys", "totaldata", "longnames", "link" }.Contains(scenario);
+                bool enumerated = false;
+                bool queryTest = blocked || scenario == "emptyquery" || scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
                 if (queryTest || scenario == "parity")
                 {
                     ShimCacheParser.FailRegForTest = null;
@@ -2088,8 +2096,8 @@ namespace IR_Collect.Tests
                             else if (key == program + @"\parent") children = new[] { "leaf" };
                             else if (key == program + @"\parent\leaf")
                             {
-                                values.Add("Name", multiline);
-                                values.Add("Publisher", "%TEMP%");
+                                values.Add("Name", multiline + "\0Hidden");
+                                values.Add("Publisher", "%TEMP%\0Hidden");
                                 values.Add("ProductName", new[] { "one", "two" });
                                 values.Add("Version", 15);
                                 values.Add("InstallDate", 0x100000001L);
@@ -2106,10 +2114,24 @@ namespace IR_Collect.Tests
                         else if (scenario != "emptyquery")
                         {
                             if (attempts == 1) values.Add("Name", "Mounted");
+                            else if (blocked)
+                            {
+                                Func<string[]> forbidden = () => { enumerated = true; throw new IOException(); };
+                                return new AmcacheParser.MountedKey {
+                                    Link = scenario == "link", Children = forbidden, Names = forbidden,
+                                    Read = n => forbidden(),
+                                    Values = scenario == "manyvalues" ? 16385u : scenario == "totaldata" ? 9u : 1u,
+                                    MaxData = scenario == "bigdata" ? 1048577u : 1048576u,
+                                    SubKeys = scenario == "manykeys" ? 100001u : 0u,
+                                    MaxName = scenario == "longnames" ? 20000000u : 0u
+                                };
+                            }
                             else if (scenario == "overflow") children = new[] { new string('x', 1024) };
                             else throw new IOException("Access denied");
                         }
                         return new AmcacheParser.MountedKey {
+                            SubKeys = (uint)children.Length, Values = (uint)values.Count,
+                            MaxChild = (uint)children.Select(c => c.Length).DefaultIfEmpty().Max(),
                             Children = () => children, Names = () => values.Keys.ToArray(),
                             Read = n => values[n],
                             Kind = n => n == "Publisher" ? RegistryValueKind.ExpandString :
@@ -2145,7 +2167,7 @@ namespace IR_Collect.Tests
                 {
                     var leaf = builder.Root.EnsurePath(program + @"\parent\leaf");
                     leaf.AddValue(name);
-                    leaf.AddValue(SyntheticRegfValue.ExpandSz("Publisher", "%TEMP%"));
+                    leaf.AddValue(SyntheticRegfValue.ExpandSz("Publisher", "%TEMP%\0Hidden"));
                     leaf.AddValue(SyntheticRegfValue.MultiSz("ProductName", "one", "two"));
                     leaf.AddValue(SyntheticRegfValue.Dword("Version", 15));
                     leaf.AddValue(SyntheticRegfValue.Qword("InstallDate", 0x100000001UL));
@@ -2215,10 +2237,10 @@ namespace IR_Collect.Tests
                 if (scenario == "emptyquery") return attempts == 2 && result.RecoveryFailed &&
                     result.ParserNotes.Any(n => n.StartsWith("reg load recovery failed: Amcache branch present but empty"));
                 if (scenario == "missing") return attempts == 1 && !result.RecoveryFailed && result.Programs.Single().ProgramName == "Mounted";
-                if (queryTest) return attempts == 2 && result.Failed &&
+                if (queryTest) return !enumerated && attempts == 2 && result.Failed &&
                     IR_Collect.Collectors.ExecutionArtifactCollector.ReportAmcacheNotes(result, n => { }, n => { }) &&
                     result.RecoveryFailed && result.Files.Count == 1 &&
-                    result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains(scenario == "overflow" ? "limit" : "Access denied"));
+                    result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains(scenario == "link" ? "symbolic link keys skipped: 1" : blocked || scenario == "overflow" ? "limit" : "Access denied"));
                 if (scenario == "partial" || scenario == "skipped") return attempts == (scenario == "skipped" ? 2 : 1) && result.RecoveryFailed &&
                     result.Programs.Single().ProgramName == "Tool" && result.Files.Count == 1 && !result.ParserNotes.Contains("branch present but empty") &&
                     result.ParserNotes.Count(n => n.StartsWith("reg load recovery failed:")) == 1 &&

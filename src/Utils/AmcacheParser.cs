@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using IR_Collect.Utils.Regf;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
 using BranchMap = System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<string, string>>;
 using System.IO;
 using System.Linq;
@@ -161,7 +163,7 @@ namespace IR_Collect.Utils
             // Conservative cumulative charges include popped frames and both branch maps.
             public int Paths = 16 * 1024 * 1024;
             public int Output = 32 * 1024 * 1024;
-            public long Skipped;
+            public long Skipped, Links;
         }
 
         private sealed class Frame
@@ -283,7 +285,12 @@ namespace IR_Collect.Utils
 
         private static string FormatValue(object value, int available)
         {
-            if (value is string) return (string)value;
+            if (value is string)
+            {
+                string text = (string)value;
+                int end = text.IndexOf('\0');
+                return end < 0 ? text : text.Substring(0, end);
+            }
             if (value is int) return "0x" + ((int)value).ToString("x");
             if (value is long) return "0x" + ((long)value).ToString("x");
             if (value is string[]) return string.Join(@"\0", (string[])value);
@@ -462,6 +469,11 @@ namespace IR_Collect.Utils
 
         private static void ReportDepth(AmcacheParseResult result, ReadBudget budget)
         {
+            if (budget.Links > 0)
+            {
+                result.Incomplete = true;
+                result.ParserNotes.Add("Amcache symbolic link keys skipped: " + budget.Links);
+            }
             if (budget.Skipped > 0)
             {
                 result.Incomplete = true;
@@ -472,24 +484,71 @@ namespace IR_Collect.Utils
         internal sealed class MountedKey : IDisposable
         {
             public RegistryKey Handle;
+            public uint SubKeys, MaxChild, Values, MaxName, MaxData;
+            public bool Link;
             public Func<string[]> Children, Names;
             public Func<string, RegistryValueKind> Kind;
             public Func<string, object> Read;
             public void Dispose() { if (Handle != null) Handle.Dispose(); }
         }
 
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegOpenKeyEx(SafeRegistryHandle parent, string name, int options,
+            int access, out SafeRegistryHandle key);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegQueryValueEx(SafeRegistryHandle key, string name, IntPtr reserved,
+            IntPtr type, IntPtr data, out uint size);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegQueryInfoKey(SafeRegistryHandle key, IntPtr cls, IntPtr length,
+            IntPtr reserved, out uint children, out uint maxChild, IntPtr maxClass, out uint values,
+            out uint maxName, out uint maxData, IntPtr security, IntPtr written);
+
         private static MountedKey OpenMounted(string mount, string path)
         {
 #if INCLUDE_TESTS
             if (OpenForTest != null) return OpenForTest(path);
 #endif
-            var key = Registry.Users.OpenSubKey(mount + "\\" + path);
-            if (key == null) return null;
-            return new MountedKey {
-                Handle = key, Children = key.GetSubKeyNames, Names = key.GetValueNames,
-                Kind = key.GetValueKind,
-                Read = name => key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames)
-            };
+            // OPEN_LINK protects only the last component of each open.
+            using (var root = Registry.Users.Handle)
+                return OpenComponent(root, (mount + "\\" + path).Split('\\'), 0);
+        }
+
+        private static MountedKey OpenComponent(SafeRegistryHandle parent, string[] parts, int index)
+        {
+            const int OpenLink = 8, KeyRead = 0x20019;
+            SafeRegistryHandle handle;
+            int error = RegOpenKeyEx(parent, parts[index], OpenLink, KeyRead, out handle);
+            var result = new MountedKey();
+            bool transferred = false;
+            try
+            {
+                if (error == 2) return null;
+                if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+                uint size;
+                error = RegQueryValueEx(handle, "SymbolicLinkValue", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out size);
+                if (error == 0) return new MountedKey { Link = true };
+                if (error != 2) throw new System.ComponentModel.Win32Exception(error);
+                if (index + 1 < parts.Length) return OpenComponent(handle, parts, index + 1);
+
+                error = RegQueryInfoKey(handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
+                    out result.SubKeys, out result.MaxChild, IntPtr.Zero, out result.Values,
+                    out result.MaxName, out result.MaxData, IntPtr.Zero, IntPtr.Zero);
+                if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+                var key = RegistryKey.FromHandle(handle);
+                result.Handle = key;
+                result.Children = key.GetSubKeyNames;
+                result.Names = key.GetValueNames;
+                result.Kind = key.GetValueKind;
+                result.Read = name => key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                transferred = true;
+                return result;
+            }
+            finally
+            {
+                if (!transferred && handle != null) handle.Dispose();
+            }
         }
 
         private static BranchMap ReadMountedBranch(string mount, string branch, AmcacheParseResult result, ReadBudget budget)
@@ -511,6 +570,17 @@ namespace IR_Collect.Utils
                     if (key == null) throw new IOException("Unreadable mounted Amcache subkey");
                     if (item.Parent == null && (budget.Paths -= branch.Length) < 0) return Limited(result, map);
                     remaining--;
+                    if (key.Link) { budget.Links++; continue; }
+                    // Conservative upper bounds before bulk registry API allocations.
+                    long names = (long)key.Values * key.MaxName;
+                    if (key.Values > RegfKey.MaxValuesPerKey ||
+                        key.MaxData > RegfValueReader.MaxValueDataBytes ||
+                        (long)key.Values * key.MaxData > RegfKey.MaxValueDataBytesPerKey ||
+                        key.MaxName > RegfValueReader.MaxValueNameChars || names > budget.Paths ||
+                        (item.Depth < 3 && (key.SubKeys > remaining - pending.Count ||
+                            key.MaxChild > 1024 || !FitsChildPath(item.Length, (int)key.MaxChild) && key.SubKeys > 0 ||
+                            (long)key.SubKeys * key.MaxChild > budget.Paths - names)))
+                        return Limited(result, map);
                     var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (string name in key.Names())
                     {
@@ -528,12 +598,13 @@ namespace IR_Collect.Utils
                         if ((budget.Paths -= path.Length) < 0) return Limited(result, map);
                         map.Add(path, values);
                     }
-                    var children = key.Children();
                     if (item.Depth == 3)
                     {
-                        budget.Skipped += children.Length;
+                        budget.Skipped += key.SubKeys;
                         continue;
                     }
+                    if ((long)key.SubKeys * key.MaxChild > budget.Paths) return Limited(result, map);
+                    var children = key.Children();
                     int available = remaining - pending.Count;
                     if (children.Length > available) Limited(result, map);
                     for (int i = Math.Min(available, children.Length) - 1; i >= 0; i--)
