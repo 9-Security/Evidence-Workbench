@@ -21,6 +21,7 @@ namespace IR_Collect.Analysis.Correlation
 
 #if INCLUDE_TESTS
         internal static long? MaxEmittedPathCharsForTest;
+        internal static int? ThrowAtNewestIndexForTest;
         internal static int? ThrowAtOlderIndexForTest;
 #endif
 
@@ -116,36 +117,34 @@ namespace IR_Collect.Analysis.Correlation
                 var recent = split == 0 ? store.Facts : new List<Fact>(scan.Records.Count - split);
                 bool pathCharBudgetHit = false;
                 long emittedPathChars = 0;
-                int recentLost = EmitFacts(scan.Records, split, scan.Records.Count, "TreeUsn_", origPath, hasMft,
-                    resolver, recent, ref emittedPathChars, ref pathCharBudgetHit);
-                if (pathCharBudgetHit)
-                {
-                    AddWarning(data, WarningPrefix + recentLost.ToString("N0", CultureInfo.InvariantCulture) +
-                        " newest record(s) have FileName only due to the 64 Mi character Path limit or $MFT read limits.");
-                }
-                if (resolver != null)
-                {
-                    if (resolver.RecordReadBudgetHit)
-                    {
-                        AddWarning(data, WarningPrefix + "stopped resolving paths from $MFT after reaching the 1,000,000 record read limit; remaining facts have FileName only.");
-                    }
-                    else if (resolver.ByteReadBudgetHit)
-                    {
-                        AddWarning(data, WarningPrefix + "stopped resolving paths from $MFT after reaching the 1 GiB MFT read limit; remaining facts have FileName only.");
-                    }
-                }
+                int recentLost = 0, lost = 0;
+                int recentStart = recent.Count;
+                int olderStart = store.Facts.Count;
+                Exception newestError = null, olderError = null;
                 if (split > 0)
                 {
-                    int lost = 0;
-                    Exception olderError = null;
+                    int required = store.Facts.Count + scan.Records.Count;
+                    if (store.Facts.Capacity < required)
+                        store.Facts.Capacity = required;
+                }
+                try
+                {
+                    EmitFacts(scan.Records, split, scan.Records.Count, "TreeUsn_", origPath, hasMft,
+                        resolver, recent, ref emittedPathChars, ref pathCharBudgetHit, ref recentLost);
+                }
+                catch (Exception ex)
+                {
+                    store.NormalizationIncomplete = true;
+                    newestError = ex;
+                }
+                bool recordLimit = resolver != null && resolver.RecordReadBudgetHit;
+                bool byteLimit = resolver != null && resolver.ByteReadBudgetHit;
+                if (split > 0)
+                {
                     try
                     {
-                        // Reserve the append before allocating older facts.
-                        int required = store.Facts.Count + scan.Records.Count;
-                        if (store.Facts.Capacity < required)
-                            store.Facts.Capacity = required;
-                        lost = EmitFacts(scan.Records, 0, split, "TreeUsnOld_", origPath, hasMft,
-                            resolver, store.Facts, ref emittedPathChars, ref pathCharBudgetHit);
+                        EmitFacts(scan.Records, 0, split, "TreeUsnOld_", origPath, hasMft,
+                            resolver, store.Facts, ref emittedPathChars, ref pathCharBudgetHit, ref lost);
                     }
                     catch (Exception ex)
                     {
@@ -156,14 +155,30 @@ namespace IR_Collect.Analysis.Correlation
                     {
                         store.Facts.AddRange(recent);
                     }
-                    if (olderError != null)
+                }
+                int newestCount = recent.Count - recentStart;
+                if (newestError != null)
+                    ReportFailure(data, "newest", scan.Records.Count - split - newestCount, newestError);
+                if (olderError != null)
+                    ReportFailure(data, "older", split - (store.Facts.Count - olderStart - newestCount), olderError);
+                if (lost > 0)
+                    AddWarning(data, WarningPrefix + lost.ToString("N0", CultureInfo.InvariantCulture) +
+                        " older create/delete/rename record(s) have FileName only due to Path or $MFT read limits.");
+                if (recentLost > 0)
+                {
+                    AddWarning(data, WarningPrefix + recentLost.ToString("N0", CultureInfo.InvariantCulture) +
+                        " newest record(s) have FileName only due to the 64 Mi character Path limit or $MFT read limits.");
+                }
+                if (recordLimit || byteLimit)
+                {
+                    if (recordLimit)
                     {
-                        AddWarning(data, WarningPrefix + "some older records were lost during normalization.");
-                        Logger.Warning("TreeUsnFacts older records: " + olderError.GetType().Name);
+                        AddWarning(data, WarningPrefix + "stopped resolving paths from $MFT after reaching the 1,000,000 record read limit; remaining facts have FileName only.");
                     }
-                    if (lost > 0)
-                        AddWarning(data, WarningPrefix + lost.ToString("N0", CultureInfo.InvariantCulture) +
-                            " older create/delete/rename record(s) have FileName only due to Path or $MFT read limits.");
+                    else
+                    {
+                        AddWarning(data, WarningPrefix + "stopped resolving paths from $MFT after reaching the 1 GiB MFT read limit; remaining facts have FileName only.");
+                    }
                 }
                 if (resolver != null)
                 {
@@ -187,15 +202,21 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private static int EmitFacts(
+        private static void ReportFailure(CaseData data, string window, int missing, Exception error)
+        {
+            AddWarning(data, WarningPrefix + missing.ToString("N0", CultureInfo.InvariantCulture) +
+                " " + window + " record(s) were not emitted due to a normalization error.");
+            Logger.Warning("TreeUsnFacts " + window + " records: " + error.GetType().Name);
+        }
+
+        private static void EmitFacts(
             List<TreeUsnRecord> records, int start, int end, string idPrefix,
             string origPath,
             bool hasMft,
             TreeUsnMftPathResolver resolver,
             List<Fact> destination,
-            ref long emittedPathChars, ref bool pathCharBudgetHit)
+            ref long emittedPathChars, ref bool pathCharBudgetHit, ref int lost)
         {
-            int lost = 0;
             long maxEmittedPathChars = MaxEmittedPathChars;
 #if INCLUDE_TESTS
             if (MaxEmittedPathCharsForTest.HasValue && MaxEmittedPathCharsForTest.Value >= 0L)
@@ -206,6 +227,8 @@ namespace IR_Collect.Analysis.Correlation
             for (int i = start; i < end; i++)
             {
 #if INCLUDE_TESTS
+                if (idPrefix == "TreeUsn_" && ThrowAtNewestIndexForTest == i - start)
+                    throw new InvalidOperationException("Injected newest pass failure");
                 if (idPrefix == "TreeUsnOld_" && ThrowAtOlderIndexForTest == i)
                     throw new InvalidOperationException("Injected older pass failure");
 #endif
@@ -222,7 +245,7 @@ namespace IR_Collect.Analysis.Correlation
                 string fullPath = "";
                 string parentPathNote = null;
                 bool resolvedWithoutDrive = false;
-                bool stoppedByPathCharBudget = false;
+                bool limited = false;
                 if (hasMft)
                 {
                     if (!rec.IsCleanPathName || resolver == null)
@@ -231,8 +254,7 @@ namespace IR_Collect.Analysis.Correlation
                     }
                     else if (pathCharBudgetHit)
                     {
-                        stoppedByPathCharBudget = true;
-                        if (resolver.HasDriveLetter) parentPathNote = "<unknown>";
+                        limited = true;
                     }
                     else
                     {
@@ -250,7 +272,7 @@ namespace IR_Collect.Analysis.Correlation
                                 else
                                 {
                                     pathCharBudgetHit = true;
-                                    stoppedByPathCharBudget = true;
+                                    limited = true;
                                 }
                             }
                             else if (parentDir.Length + 1 + fileName.Length <= TreeUsnMftPathResolver.MaxResolvedPathChars)
@@ -265,7 +287,7 @@ namespace IR_Collect.Analysis.Correlation
                                 else
                                 {
                                     pathCharBudgetHit = true;
-                                    stoppedByPathCharBudget = true;
+                                    limited = true;
                                     parentPathNote = "<unknown>";
                                 }
                             }
@@ -276,14 +298,13 @@ namespace IR_Collect.Analysis.Correlation
                         }
                         else
                         {
-                            if (resolver.LastLookupBlockedByBudget)
-                                lost++;
+                            limited = resolver.LastLookupBlockedByBudget;
                             parentPathNote = "<unknown>";
                         }
                     }
                 }
-                if (stoppedByPathCharBudget)
-                    lost++;
+                if (limited)
+                    parentPathNote = "<unknown>";
 
                 var fact = new Fact(
                     idPrefix + (i - start).ToString(CultureInfo.InvariantCulture),
@@ -325,7 +346,7 @@ namespace IR_Collect.Analysis.Correlation
                     fact.FallbackUsed = true;
                     fact.ParserNote = "Parent folder path is its location in $MFT when the evidence was collected, but the volume drive letter is unknown; no Path entity was emitted.";
                 }
-                else if (stoppedByPathCharBudget)
+                else if (limited && pathCharBudgetHit)
                 {
                     fact.FallbackUsed = true;
                     fact.ParserNote = "USN emitted path text limit was reached; this fact is linked at FileName level.";
@@ -345,8 +366,8 @@ namespace IR_Collect.Analysis.Correlation
                 fact.AddEntity("FileReference", fileRef);
 
                 destination.Add(fact);
+                if (limited) lost++;
             }
-            return lost;
         }
 
         private static string EscapeDetailsValue(string value)

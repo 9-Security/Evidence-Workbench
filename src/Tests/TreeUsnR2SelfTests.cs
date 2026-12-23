@@ -535,23 +535,36 @@ namespace IR_Collect.Tests
                         { MftPath = mftPath, UsnJournalPath = priorityJ, DriveLetter = "" } };
                     var limited = FactStore.BuildFromCase(unknown).Facts.Where(f => f.Source == UsnNormalizer.SourceName).ToList();
                     if (limited.Count != 4 || !limited[2].Details.Contains(@"ParentPath=\a | ") ||
-                        limited.Where((f, index) => index != 2).Any(f => f.Details.Contains("ParentPath=")) ||
+                        limited.Where((f, index) => index != 2).Any(f => !f.Details.Contains("ParentPath=<unknown>")) ||
                         !unknown.LoadWarnings.Any(w => w.Contains("1 newest record")) ||
                         !unknown.LoadWarnings.Any(w => w.Contains("2 older create/delete/rename")))
                         return LogFailCheck(log, "TreeUsn_RelativeBudget", string.Join(" / ", limited.Select(f => f.Details)));
 
-                    TreeUsnFacts.ThrowAtOlderIndexForTest = 1;
-                    var failure = new CaseData { ExtractPath = root, WindowsTree = new WindowsTree
-                        { UsnJournalPath = priorityJ } };
-                    var partial = FactStore.BuildFromCase(failure);
-                    if (!partial.NormalizationIncomplete ||
-                        !partial.Facts.Where(f => f.Source == UsnNormalizer.SourceName).Select(f => TaskEntity(f, "FileName"))
-                            .SequenceEqual(new[] { "f0", "f2", "f3" }) ||
-                        !failure.LoadWarnings.Any(w => w.Contains("older records were lost")))
-                        return LogFailCheck(log, "TreeUsn_OlderFailure", string.Join(" / ", failure.LoadWarnings));
+                    TreeUsnFacts.MaxEmittedPathCharsForTest = 100;
+                    TreeUsnMftPathResolver.MaxMftRecordReadsForTest = 0;
+                    FactStore.BuildFromCase(unknown);
+                    if (!unknown.LoadWarnings.Any(w => w.Contains("2 newest record(s) have FileName only")))
+                        return LogFailCheck(log, "TreeUsn_NewestReadLimit", string.Join(" / ", unknown.LoadWarnings));
+
+                    TreeUsnFacts.MaxEmittedPathCharsForTest = 0;
+                    foreach (bool newest in new[] { false, true })
+                    {
+                        TreeUsnFacts.ThrowAtOlderIndexForTest = newest ? (int?)null : 1;
+                        TreeUsnFacts.ThrowAtNewestIndexForTest = newest ? 1 : (int?)null;
+                        var partial = FactStore.BuildFromCase(unknown);
+                        string window = newest ? "newest" : "older";
+                        if (!partial.NormalizationIncomplete ||
+                            !partial.Facts.Where(f => f.Source == UsnNormalizer.SourceName).Select(f => TaskEntity(f, "FileName"))
+                                .SequenceEqual(newest ? new[] { "f0", "f1", "f2" } : new[] { "f0", "f2", "f3" }) ||
+                            !unknown.LoadWarnings.Any(w => w.Contains("1 " + window + " record(s) were not emitted")) ||
+                            !unknown.LoadWarnings.Any(w => w.Contains(newest ? "1 newest record(s) have FileName only" :
+                                "1 older create/delete/rename record(s) have FileName only")))
+                            return LogFailCheck(log, "TreeUsn_Partial_" + window, string.Join(" / ", unknown.LoadWarnings));
+                    }
                 }
                 finally
                 {
+                    TreeUsnFacts.ThrowAtNewestIndexForTest = null;
                     TreeUsnFacts.ThrowAtOlderIndexForTest = null;
                     TreeUsnJournalReader.MaxKeptRecordsForTest = null;
                     TreeUsnMftPathResolver.MaxCachedDirectoriesForTest = null;
