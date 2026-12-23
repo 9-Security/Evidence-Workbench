@@ -11,6 +11,7 @@ namespace IR_Collect.Analysis.Correlation
     internal sealed partial class TreeRegistryFacts
     {
         private const string SamWarning = "SAM: invalid or incomplete records encountered; facts may be incomplete.";
+        private const string AccountPath = @"SAM\Domains\Account";
         private const string UsersPath = @"SAM\Domains\Account\Users";
         private const string AliasesPath = @"SAM\Domains\Builtin\Aliases";
         private bool _samIncomplete;
@@ -31,6 +32,7 @@ namespace IR_Collect.Analysis.Correlation
 #endif
             RegfValue value;
             uint rid;
+            if (path == AccountPath && name == "V" && key.TryFindValue(name, out value)) return value;
             if (key != null && key.Name.Length == 8 &&
                 uint.TryParse(key.Name, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rid) &&
                 ((path == UsersPath + "\\" + key.Name && (name == "F" || name == "V")) ||
@@ -90,7 +92,7 @@ namespace IR_Collect.Analysis.Correlation
             string action, string details, string user, bool approximate, string group = null, string sid = null)
         {
             bool untimed = !FactTimeMetadata.HasUsableTime(time);
-            if (untimed && action != "Account" && sid == null) return;
+            if (untimed && action != "Account" && action != "GroupMembership") return;
             if (untimed) { time = DateTime.MinValue; _samIncomplete = true; }
             var fact = new Fact("TreeSAM_" + (++_samSeq), time, "SAM", action);
             FactTimeMetadata.Apply(fact, FactTimeMetadata.MetadataTimeKind,
@@ -114,7 +116,7 @@ namespace IR_Collect.Analysis.Correlation
         }
 
         private void ReadAlias(RegfKey key, string path, uint alias, ref int members,
-            FactStore store, string file)
+            FactStore store, string file, Dictionary<string, string> accounts)
         {
             var c = SamValue(key, path, "C");
             byte[] table = c == null ? null : c.ReadRange(0x28, 12);
@@ -146,8 +148,10 @@ namespace IR_Collect.Analysis.Correlation
                 pos += 8 + n;
                 size -= 8 + n;
                 members++;
+                string member;
+                accounts.TryGetValue(sid, out member);
                 SamFact(store, file, path, key.LastWritten, "GroupMembership",
-                    "Group=" + group + "; GroupRID=" + alias + "; MemberSID=" + sid, null, true, group, sid);
+                    "Group=" + group + "; GroupRID=" + alias + "; MemberSID=" + sid, member, true, group, sid);
                 if (SamStop(file)) return;
             }
             if (size != 0) _samIncomplete = true;
@@ -159,6 +163,21 @@ namespace IR_Collect.Analysis.Correlation
             ACCOUNTDISABLE = 1, PWNOTREQ = 4, NORMAL = 16, DONT_EXPIRE_PASSWORD = 512, AUTOLOCK = 1024
         }
 
+        private string ReadAccountSid(RegfHive hive)
+        {
+            RegfKey key;
+            if (!hive.TryOpenKey(AccountPath, out key)) return null;
+            var v = SamValue(key, AccountPath, "V");
+            if (v == null || v.DataLength < 24) return null;
+            // Only accept a terminal S-1-5-21-a-b-c. Never scan for candidate prefixes.
+            byte[] tail = v.ReadRange(v.DataLength - 24, 24);
+            if (tail == null || tail[0] != 1 || tail[1] != 4 ||
+                BitConverter.ToUInt32(tail, 2) != 0 || tail[6] != 0 || tail[7] != 5 ||
+                BitConverter.ToUInt32(tail, 8) != 21) return null;
+            return "S-1-5-21-" + BitConverter.ToUInt32(tail, 12) + "-" +
+                BitConverter.ToUInt32(tail, 16) + "-" + BitConverter.ToUInt32(tail, 20);
+        }
+
         private void LoadSam(string file, string original, FactStore store)
         {
             RegfHive hive;
@@ -167,16 +186,19 @@ namespace IR_Collect.Analysis.Correlation
             {
                 int members = 0;
                 RegfKey key;
+                var accounts = new Dictionary<string, string>(StringComparer.Ordinal);
+                string domain = ReadAccountSid(hive);
+                if (domain == null) _samIncomplete = true;
+                if (!SamStop(original))
+                {
+                    if (hive.TryOpenKey(UsersPath, out key)) ReadUsers(key, original, store, domain, accounts);
+                    else _samIncomplete = true;
+                }
                 foreach (uint alias in new uint[] { 0x220, 0x22b, 0x227, 0x221 })
                 {
                     if (SamStop(original)) break;
                     string path = AliasesPath + "\\" + alias.ToString("X8");
-                    if (hive.TryOpenKey(path, out key)) ReadAlias(key, path, alias, ref members, store, original);
-                }
-                if (!SamStop(original))
-                {
-                    if (hive.TryOpenKey(UsersPath, out key)) ReadUsers(key, original, store);
-                    else _samIncomplete = true;
+                    if (hive.TryOpenKey(path, out key)) ReadAlias(key, path, alias, ref members, store, original, accounts);
                 }
                 if (hive.IsStopped || hive.DiagnosticsTruncated || hive.CorruptEntriesSkipped != 0 || hive.OversizedValuesSkipped != 0 ||
                     hive.SubkeyLimitKeys != 0 || hive.ValueLimitKeys != 0 || hive.ValueDataLimitKeys != 0)
@@ -199,7 +221,8 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private void ReadUsers(RegfKey users, string file, FactStore store)
+        private void ReadUsers(RegfKey users, string file, FactStore store,
+            string domain, Dictionary<string, string> accounts)
         {
             RegfKey names;
             var times = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
@@ -226,16 +249,18 @@ namespace IR_Collect.Analysis.Correlation
                     _samIncomplete = true;
                 }
                 string user = fields[0];
+                string sid = domain == null ? null : domain + "-" + rid;
+                if (sid != null && user.Length != 0) accounts[sid] = user;
                 ushort flags = BitConverter.ToUInt16(f, 56);
                 string details = "User=" + user + "; FullName=" + fields[1] +
-                    "; Comment=" + fields[2] + "; RID=" + rid + "; SID=...-" + rid +
+                    "; Comment=" + fields[2] + "; RID=" + rid + "; SID=" + (sid ?? "...-" + rid) +
                     "; ACB=0x" + flags.ToString("X4") + " " + (SamFlags)(flags & 0x615) +
                     "; LogonCount=" + BitConverter.ToUInt16(f, 66) + "; FailedLogonCount=" + BitConverter.ToUInt16(f, 64);
                 int before = _samSeq;
                 DateTime created;
                 if (user.Length != 0 && times.TryGetValue(user, out created))
                 {
-                    SamFact(store, file, UsersPath + "\\Names\\" + user, created, "AccountCreated", details, user, true);
+                    SamFact(store, file, UsersPath + "\\Names\\" + user, created, "AccountCreated", details, user, true, sid: sid);
                     if (SamStop(file)) return;
                 }
                 string[] actions = { "LastLogon", "PasswordLastSet", "AccountExpires", "LastFailedLogon" };
@@ -246,13 +271,13 @@ namespace IR_Collect.Analysis.Correlation
                     string action = actions[index++];
                     if (ticks > 0 && ticks < DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc).ToFileTimeUtc())
                     {
-                        SamFact(store, file, path + "\\F", DateTime.FromFileTimeUtc(ticks), action, details, user, false);
+                        SamFact(store, file, path + "\\F", DateTime.FromFileTimeUtc(ticks), action, details, user, false, sid: sid);
                         if (SamStop(file)) return;
                     }
                 }
                 if (_samSeq == before)
                 {
-                    SamFact(store, file, path, DateTime.MinValue, "Account", details, user, false);
+                    SamFact(store, file, path, DateTime.MinValue, "Account", details, user, false, sid: sid);
                     if (SamStop(file)) return;
                 }
             }

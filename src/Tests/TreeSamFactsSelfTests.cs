@@ -12,13 +12,19 @@ namespace IR_Collect.Tests
 {
     public static partial class IRCollectSelfTests
     {
-        private static byte[] SamFixture(bool dirty, bool corrupt, bool untimed = false, bool redirect = false)
+        private static byte[] SamFixture(bool dirty, bool corrupt, bool untimed = false, bool redirect = false, bool invalidSid = false)
         {
             var b = new SyntheticRegfBuilder { PrimarySequence = 11u, SecondarySequence = dirty ? 10u : 11u };
             var time = new DateTime(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
             const string account = @"SAM\Domains\Account";
             const string marker = "NEVER_EXPORT";
             b.Root.EnsurePath(account, time).AddValue(SyntheticRegfValue.Sz("F", marker));
+            var domain = new byte[40];
+            domain[16] = 1;
+            domain[17] = (byte)(invalidSid ? 3 : 4);
+            domain[23] = 5;
+            domain[24] = 21;
+            b.Root.EnsurePath(account, time).AddValue(SyntheticRegfValue.Binary("V", domain));
             for (int i = 0; i < 2; i++)
             {
                 string user = i == 0 ? (dirty ? "carol" : "alice") : "guest";
@@ -85,13 +91,13 @@ namespace IR_Collect.Tests
                 var manifest = FactStoreBuildCoordinator.BuildInputManifest(data);
                 foreach (string suffix in new[] { "", ".LOG", ".LOG1", ".LOG2" })
                     if (!manifest.Any(m => m.FullPath == file + suffix)) throw new Exception("SAM cache " + suffix);
-                if (FactStoreBuildCoordinator.BuildConfigFingerprint(data, 14) ==
+                if (FactStoreBuildCoordinator.BuildConfigFingerprint(data, 15) ==
                     FactStoreBuildCoordinator.BuildConfigFingerprint(data)) throw new Exception("SAM cache revision");
                 var limited = new FactStore();
                 var touched = new List<string>();
                 TreeRegistryFacts.SamLookup = (path, name) => touched.Add(name);
                 TreeRegistryFacts.LoadSamWithBudgetForTest(file, limited, 2);
-                if (limited.Facts.Count != 2 || !touched.SequenceEqual(new[] { "C", "F", "V" }))
+                if (limited.Facts.Count != 2 || !touched.SequenceEqual(new[] { "V", "F", "V" }))
                     throw new Exception("SAM budget");
                 var ranges = new List<string>();
                 RegfValue.RangeRead = (name, start, count) => ranges.Add(name + start + "/" + count);
@@ -100,10 +106,10 @@ namespace IR_Collect.Tests
                 var store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
                 const string accountReads = ",F0/80,V0/8,V12/8,V24/8,V36/8,V216/10,V228/18,V248/8";
-                if (string.Join(",", ranges) != "C40/12,C16/8,C52/28,C80/8,C88/20" + accountReads + accountReads)
+                if (string.Join(",", ranges) != "V16/24" + accountReads + accountReads + ",C40/12,C16/8,C52/28,C80/8,C88/20")
                     throw new Exception(string.Join(",", ranges));
-                if (reads.Count != 5 || reads.Any(r => !System.Text.RegularExpressions.Regex.IsMatch(r,
-                    @"^SAM\\Domains\\(Account\\Users\\000003E[89]:[FV]|Builtin\\Aliases\\00000220:C)$")))
+                if (reads.Count != 6 || reads.Any(r => !System.Text.RegularExpressions.Regex.IsMatch(r,
+                    @"^SAM\\Domains\\(Account:V|Account\\Users\\000003E[89]:[FV]|Builtin\\Aliases\\00000220:C)$")))
                     throw new Exception("SAM allowlist " + reads.Count);
                 if (store.Facts.Count != 10 || store.NormalizationIncomplete ||
                     !store.Facts.Any(f => f.Action == "GroupMembership" && f.Details.Contains("S-1-5-21-0-0-0-1000")) ||
@@ -118,12 +124,15 @@ namespace IR_Collect.Tests
                     if (!store.Facts.Any(f => f.Action == actions[i] && f.Time == expected.AddDays(days[i]) &&
                         f.Details.Contains("User=alice"))) throw new Exception("SAM timestamp " + actions[i]);
                 var logon = store.Facts.Single(f => f.Action == "LastLogon");
-                foreach (string field in new[] { "alice", "Full Name", "memo", "...-1000", "LogonCount=9", "FailedLogonCount=3", "NORMAL", "AUTOLOCK" })
+                foreach (string field in new[] { "alice", "Full Name", "memo", "SID=S-1-5-21-0-0-0-1000", "LogonCount=9", "FailedLogonCount=3", "NORMAL", "AUTOLOCK" })
                     if (!logon.Details.Contains(field)) throw new Exception("SAM missing " + field);
-                if (logon.Details.Contains("Administrators") || logon.EntityRefs.Any(e => e.Type == "UserSid"))
+                if (logon.Details.Contains("Administrators"))
                     throw new Exception("RID collision");
                 var member = store.Facts.Single(f => f.Action == "GroupMembership");
                 const string sid = "S-1-5-21-0-0-0-1000";
+                if (!member.EntityRefs.Any(e => e.Type == "User" && e.Value == "alice") ||
+                    !logon.EntityRefs.Any(e => e.Type == "UserSid" && e.Value == sid))
+                    throw new Exception("SAM account link");
                 var observed = CreateFact("Observed", expected, "EventLog:Security", "Logon", "User", @"DOMAIN\other", "UserSid", sid);
                 var cases = new[] { CreateSyntheticCase("Host", logon, member, observed) };
                 var options = new SharedEntityPivotOptions { MaxResults = 10 };
@@ -136,6 +145,13 @@ namespace IR_Collect.Tests
                 var json = new StringWriter();
                 if (ParserCli.Run("sam", file, json) != 0 || !json.ToString().Contains("alice") ||
                     json.ToString().Contains("NEVER_EXPORT")) throw new Exception("SAM CLI " + json);
+                File.WriteAllBytes(file, SamFixture(false, false, invalidSid: true));
+                store = new FactStore();
+                TreeRegistryFacts.Load(data, store);
+                if (!store.NormalizationIncomplete || data.LoadWarnings.Count(w => w.StartsWith("SAM:")) != 1 ||
+                    store.Facts.Count != 10 || store.Facts.Any(f => f.EntityRefs.Any(e =>
+                        e.Type == (f.Action == "GroupMembership" ? "User" : "UserSid"))))
+                    throw new Exception("SAM invalid domain");
                 File.WriteAllBytes(file, SamFixture(false, false, true));
                 store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
@@ -147,7 +163,7 @@ namespace IR_Collect.Tests
                 store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
                 if (!store.NormalizationIncomplete || data.LoadWarnings.Count(w => w.StartsWith("SAM:")) != 1 ||
-                    ranges.Any(r => r.StartsWith("V") && r != "V0/8" && r != "V12/8") ||
+                    ranges.Any(r => r.StartsWith("V") && r != "V16/24" && r != "V0/8" && r != "V12/8") ||
                     store.Facts.Any(f => f.Details.Contains("NEVER"))) throw new Exception("SAM redirect");
                 foreach (string suffix in new[] { "", ".LOG", ".LOG1", ".LOG2" })
                 {
