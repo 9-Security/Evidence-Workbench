@@ -232,6 +232,61 @@ namespace IR_Collect.Tests
             finally { TryDeleteDir(root); }
         }
 
+        private static bool TreeUsn_OlderKeys(StringBuilder log)
+        {
+            string root = CreateTempDir("IRCollectTreeUsnKeys_");
+            try
+            {
+                string path = Path.Combine(root, "$J");
+                uint[] reasons = { 0x80000100u, 0x80000000u, 0x100u, 0x80000201u,
+                    0x80001000u, 0x80002000u, 0x80000100u, 1u };
+                using (var stream = new MemoryStream())
+                {
+                    for (int i = 0; i < reasons.Length; i++)
+                        TreeUsnTestHelpers.WritePageAligned(stream, TreeUsnTestHelpers.BuildV2Record(
+                            (ulong)(100 + i), 5UL, i + 1, new DateTime(2024, 1, 1, 0, 0, i, DateTimeKind.Utc).ToFileTimeUtc(),
+                            reasons[i], 0x20u, "file" + i));
+                    TreeUsnTestHelpers.PadToPageBoundary(stream);
+                    File.WriteAllBytes(path, stream.ToArray());
+                }
+                Func<CaseData> newCase = () => new CaseData { ExtractPath = root,
+                    WindowsTree = new WindowsTree { UsnJournalPath = path, UsnJournalOriginalPath = "C/$Extend/$J" } };
+                Func<CaseData, List<Fact>> read = data => FactStore.BuildFromCase(data).Facts
+                    .Where(f => f.Source == UsnNormalizer.SourceName).ToList();
+                var full = read(newCase());
+                TreeUsnJournalReader.MaxKeptRecordsForTest = 2;
+                var mixed = newCase();
+                var kept = read(mixed);
+                const string prefix = "USN journal: 6 older record(s) beyond the newest 2; ";
+                const string suffix = " older create/delete/rename record(s) were kept and 3 other older record(s) were not retained.";
+                if (full.Count != 8 || kept.Count != 5 || !mixed.LoadWarnings.Contains(prefix + "3" + suffix))
+                    return LogFailCheck(log, "TreeUsn_OlderKeys", string.Join(" | ", mixed.LoadWarnings.ToArray()));
+                int[] indices = { 0, 3, 5, 6, 7 };
+                for (int i = 0; i < indices.Length; i++)
+                {
+                    Fact expected = full[indices[i]];
+                    Fact actual = kept[i];
+                    if (expected.RawRef != actual.RawRef || expected.Action != actual.Action ||
+                        expected.Details != actual.Details || TaskEntity(expected, "FileName") != TaskEntity(actual, "FileName"))
+                        return LogFailCheck(log, "TreeUsn_KeyShape", actual.RawRef);
+                }
+                TreeUsnJournalReader.MaxOlderKeyRecordsForTest = 2;
+                var overflow = newCase();
+                var limited = read(overflow);
+                if (!limited.Select(f => f.RawRef).SequenceEqual(kept.Skip(1).Select(f => f.RawRef)) ||
+                    !overflow.LoadWarnings.Contains(prefix + "2" + suffix +
+                        " 1 older create/delete/rename record(s) were dropped due to the limit."))
+                    return LogFailCheck(log, "TreeUsn_KeyOverflow", string.Join(" | ", overflow.LoadWarnings.ToArray()));
+                return true;
+            }
+            finally
+            {
+                TreeUsnJournalReader.MaxKeptRecordsForTest = null;
+                TreeUsnJournalReader.MaxOlderKeyRecordsForTest = null;
+                TryDeleteDir(root);
+            }
+        }
+
         private static bool TreeUsn_RingBufferTailWindowAndBudget(StringBuilder log)
         {
             string root = CreateTempDir("IRCollectTreeUsnRing_");
@@ -253,7 +308,7 @@ namespace IR_Collect.Tests
                             parentFrn,
                             (long)(i + 1) * 80L,
                             baseTime.AddSeconds(i).ToFileTimeUtc(),
-                            0x80000100u,
+                            i < 5 ? 0x100u : 0x80000100u,
                             0x20u,
                             "f_" + i.ToString("00000", CultureInfo.InvariantCulture) + ".txt");
                         if (pos + rec.Length > 4096)
@@ -288,7 +343,7 @@ namespace IR_Collect.Tests
                 FactStore store = FactStore.BuildFromCase(data);
                 List<Fact> usnFacts = store.Facts.Where(f => f.Source == UsnNormalizer.SourceName).ToList();
                 int autorunCount = store.Facts.Count(f => f.Source == AutorunNormalizer.SourceName);
-                const string expectedNotice = "USN journal: 5 older record(s) were not read; the newest 50,000 were kept.";
+                const string expectedNotice = "USN journal: 5 older record(s) beyond the newest 50,000; 0 older create/delete/rename record(s) were kept and 5 other older record(s) were not retained.";
 
                 bool ringOk = usnFacts.Count == 50000 &&
                     autorunCount == 1 &&
