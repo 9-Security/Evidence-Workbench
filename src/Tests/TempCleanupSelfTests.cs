@@ -1,6 +1,8 @@
 #if INCLUDE_TESTS
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using IR_Collect.Utils;
 using System.Linq;
 using System.IO.Compression;
 using System.Collections.Generic;
@@ -10,6 +12,158 @@ namespace IR_Collect.Tests
 {
     public static partial class IRCollectSelfTests
     {
+        [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool MakeLongDirectory(string path, IntPtr security);
+        [DllImport("kernel32.dll", EntryPoint = "CopyFileW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool CopyLongFile(string source, string destination, bool exclusive);
+        [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool MakeCleanupLink(string link, string target, IntPtr security);
+
+        private static bool TempCleanup_long_paths()
+        {
+            string root = CreateTempDir("Case_");
+            try
+            {
+                string source = Path.Combine(root, "seed.txt");
+                File.WriteAllText(source, "synthetic");
+                string path = @"\\?\" + root;
+                while (path.Length < 410)
+                {
+                    path += "\\" + new string('a', 80);
+                    if (!MakeLongDirectory(path, IntPtr.Zero)) return false;
+                }
+                if (!CopyLongFile(source, path + @"\deep.txt", true)) return false;
+                CaseManager.DeleteOwnedTempDirectory(root);
+                return !Directory.Exists(root);
+            }
+            finally { CaseManager.DeleteOwnedTempDirectory(root); }
+        }
+
+        private static bool TempCleanup_hardlink_readonly()
+        {
+            string root = CreateTempDir("Case_");
+            string outside = CreateTempDir("Other_");
+            string file = Path.Combine(outside, "keep.txt");
+            string link = Path.Combine(root, "link.txt");
+            try
+            {
+                File.WriteAllText(file, "synthetic");
+                File.SetAttributes(file, FileAttributes.ReadOnly);
+                if (!MakeCleanupLink(link, file, IntPtr.Zero))
+                {
+                    Console.WriteLine("SKIP hard link creation failed");
+                    return true;
+                }
+                try
+                {
+                    CaseManager.DeleteOwnedTempDirectory(root);
+                    if (Directory.Exists(root)) return false;
+                }
+                catch (IOException ex)
+                {
+                    if (!ex.Message.Contains("refusing to change read-only hard link") || !File.Exists(link))
+                        return false;
+                }
+                return File.Exists(file) && File.ReadAllText(file) == "synthetic" &&
+                    (File.GetAttributes(file) & FileAttributes.ReadOnly) != 0;
+            }
+            finally
+            {
+                if (File.Exists(file)) File.SetAttributes(file, FileAttributes.Normal);
+                CaseManager.DeleteOwnedTempDirectory(root);
+                Directory.Delete(outside, true);
+            }
+        }
+
+        private static bool MakeCleanupJunction(string link, string target)
+        {
+            var start = new ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + link + "\" \"" + target + "\"")
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            using (var process = Process.Start(start))
+            {
+                process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode == 0) return true;
+                Console.WriteLine("SKIP junction creation failed");
+                return false;
+            }
+        }
+
+        private static bool TempCleanup_root_junction()
+        {
+            string root = CreateTempDir("Case_");
+            string target = CreateTempDir("Other_");
+            string file = Path.Combine(target, "keep.txt");
+            try
+            {
+                File.WriteAllText(file, "synthetic");
+                Directory.Delete(root, false);
+                if (!MakeCleanupJunction(root, target)) return true;
+                return !CaseManager.RemoveCase(new CaseData { CachePath = root }) &&
+                    Directory.Exists(root) && Directory.Exists(target) && File.ReadAllText(file) == "synthetic";
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, false);
+                Directory.Delete(target, true);
+            }
+        }
+
+        private static bool TempCleanup_race_swap()
+        {
+            string root = CreateTempDir("Case_");
+            string sub = Path.Combine(root, "sub");
+            string target = CreateTempDir("Other_");
+            string file = Path.Combine(target, "keep.txt");
+            bool swapped = false, skipped = false;
+            try
+            {
+                File.WriteAllText(file, "synthetic");
+                Directory.CreateDirectory(sub);
+                File.WriteAllText(Path.Combine(sub, "item.txt"), "synthetic");
+                HandleTreeDelete.BeforeOpenChildForTest = delegate(string path)
+                {
+                    if (path != sub) return;
+                    Directory.Move(sub, Path.Combine(root, "moved"));
+                    swapped = MakeCleanupJunction(sub, target);
+                    skipped = !swapped;
+                };
+                try { CaseManager.DeleteOwnedTempDirectory(root); }
+                catch (IOException ex)
+                {
+                    return skipped || (swapped && ex.Message.Contains("reparse point") &&
+                        Directory.Exists(sub) && File.ReadAllText(file) == "synthetic");
+                }
+                return skipped;
+            }
+            finally
+            {
+                HandleTreeDelete.BeforeOpenChildForTest = null;
+                if (swapped && Directory.Exists(sub)) Directory.Delete(sub, false);
+                CaseManager.DeleteOwnedTempDirectory(root);
+                Directory.Delete(target, true);
+            }
+        }
+
+        private static bool TempCleanup_many_entries()
+        {
+            string root = CreateTempDir("Case_");
+            try
+            {
+                for (int i = 0; i < 3000; i++)
+                    File.WriteAllText(Path.Combine(root, i + ".txt"), "synthetic");
+                string sub = Path.Combine(root, "sub");
+                Directory.CreateDirectory(sub);
+                string file = Path.Combine(sub, "readonly.txt");
+                File.WriteAllText(file, "synthetic");
+                File.SetAttributes(file, FileAttributes.ReadOnly);
+                File.SetAttributes(sub, FileAttributes.ReadOnly);
+                CaseManager.DeleteOwnedTempDirectory(root);
+                return !Directory.Exists(root);
+            }
+            finally { CaseManager.DeleteOwnedTempDirectory(root); }
+        }
+
         private static bool TempCleanup_boundaries()
         {
             string root = CreateTempDir("Case_");

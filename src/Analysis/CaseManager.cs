@@ -207,7 +207,7 @@ namespace IR_Collect.Analysis
              // The archive name is unbounded; a short folder name leaves room for the paths inside it.
              string cacheDir = Path.Combine(Path.GetTempPath(), "Case_" + Guid.NewGuid().ToString("N"));
              
-             if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, true);
+             HandleTreeDelete.DeleteTree(cacheDir);
 
              ArchiveExtractionResult extraction;
              try
@@ -1790,47 +1790,7 @@ namespace IR_Collect.Analysis
                 tempRoot, StringComparison.OrdinalIgnoreCase)) return;
             if (!name.StartsWith("Case_", StringComparison.Ordinal) &&
                 !name.StartsWith("Analysis_", StringComparison.Ordinal)) return;
-            DeleteTreeStopOnReparsePoint(fullCandidate);
-        }
-
-        private static void DeleteTreeStopOnReparsePoint(string path)
-        {
-            // Full race-free deletion needs handle-based deletion, planned as a follow-up.
-            var directory = new DirectoryInfo(path);
-            directory.Refresh();
-            StopOnReparsePoint(directory);
-            foreach (FileSystemInfo entry in directory.EnumerateFileSystemInfos())
-            {
-                StopOnReparsePoint(entry);
-                if ((entry.Attributes & FileAttributes.Directory) != 0)
-                    DeleteTreeStopOnReparsePoint(entry.FullName);
-                else
-                {
-                    ClearListedReadOnly(entry);
-                    File.Delete(entry.FullName);
-                }
-            }
-            directory = new DirectoryInfo(path);
-            directory.Refresh();
-            StopOnReparsePoint(directory);
-            ClearListedReadOnly(directory);
-            Directory.Delete(path, false);
-        }
-
-        private static void StopOnReparsePoint(FileSystemInfo entry)
-        {
-            if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) return;
-            string warning = entry.FullName +
-                ": reparse point in temporary case folder; cleanup stopped, delete it by hand";
-            Logger.Warning(warning);
-            throw new IOException(warning);
-        }
-
-        private static void ClearListedReadOnly(FileSystemInfo entry)
-        {
-            if ((entry.Attributes & FileAttributes.ReparsePoint) == 0 &&
-                (entry.Attributes & FileAttributes.ReadOnly) != 0)
-                File.SetAttributes(entry.FullName, entry.Attributes & ~FileAttributes.ReadOnly);
+            HandleTreeDelete.DeleteTree(fullCandidate);
         }
 
         internal static CaseData LoadHeadless(string path, List<CaseData> loaded)
@@ -1860,8 +1820,8 @@ namespace IR_Collect.Analysis
         {
             try
             {
-                if (!string.IsNullOrEmpty(path) && Directory.Exists(path))
-                    Directory.Delete(path, true);
+                if (!string.IsNullOrEmpty(path))
+                    HandleTreeDelete.DeleteTree(path);
             }
             catch (Exception ex)
             {

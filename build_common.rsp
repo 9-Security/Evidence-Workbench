@@ -178,6 +178,7 @@ src\Utils\ShimCacheParser.cs
 src\Utils\PrefetchParser.cs
 src\Utils\SrumExporter.cs
 src\Utils\EseReader.cs
+src\Utils\HandleTreeDelete.cs
 src\Utils\TreeSrumRecovery.cs
 src\Utils\TreeSrumRecovery.Selection.cs
 src\Utils\TreeSrumRecovery.Files.cs

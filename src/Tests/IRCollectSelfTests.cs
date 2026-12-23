@@ -341,6 +341,11 @@ namespace IR_Collect.Tests
             failed += RunOne("JsonText_roundtrip", JsonText_roundtrip, sb) ? 0 : 1;
             failed += RunOne("JsonText_contract", JsonText_contract, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_boundaries", TempCleanup_boundaries, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_long_paths", TempCleanup_long_paths, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_hardlink_readonly", TempCleanup_hardlink_readonly, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_root_junction", TempCleanup_root_junction, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_race_swap", TempCleanup_race_swap, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_many_entries", TempCleanup_many_entries, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_junction", TempCleanup_junction, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_analysis", TempCleanup_analysis, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_locked_workspace", TempCleanup_locked_workspace, sb) ? 0 : 1;
