@@ -87,7 +87,7 @@ namespace IR_Collect.Utils
             else
 #endif
                 result = ReadMounted(hivePath, result);
-            if (!recover || (!result.Incomplete && result.Programs.Count + result.Files.Count > 0)) return result;
+            if (!recover || (!result.Failed && !result.RegLoadFailed && !result.RecoveryFailed && result.Programs.Count + result.Files.Count > 0)) return result;
 
             reader.RecoveryFailed = true;
             reader.RegLoadFailed = result.RegLoadFailed;
@@ -96,7 +96,7 @@ namespace IR_Collect.Utils
             reader.ParserNotes.Add("reg load recovery failed: " +
                 (result.ParserNotes.Count > 0 ? Shorten(result.ParserNotes[0], 300) : "no entries"));
             foreach (string note in result.ParserNotes)
-                if (!reader.ParserNotes.Contains(note))
+                if (note.StartsWith(OfflineHiveCopy.LogSkippedPrefix, StringComparison.Ordinal) && !reader.ParserNotes.Contains(note))
                     reader.ParserNotes.Add(note);
             return reader;
         }
@@ -226,13 +226,14 @@ namespace IR_Collect.Utils
                     budget.Skipped += (long)offsets.Length + skipped;
                     continue;
                 }
-                if (skipped != 0) return Limited(result, map);
-                for (int i = offsets.Length - 1; i >= 0; --i)
+                int available = limit - seen.Count - pending.Count;
+                if (skipped != 0 || offsets.Length > available) Limited(result, map);
+                for (int i = Math.Min(offsets.Length, available) - 1; i >= 0; --i)
                 {
                     RegfKey child;
                     if (!key.TryOpenChildByOffset(offsets[i], out child))
                         throw new InvalidDataException("Unreadable Amcache subkey");
-                    if (seen.Count + pending.Count >= limit || !FitsChildPath(item.Length, child.Name.Length) ||
+                    if (!FitsChildPath(item.Length, child.Name.Length) ||
                         (budget.Paths -= child.Name.Length) < 0) return Limited(result, map);
                     pending.Push(new Frame { Key = child, Parent = item, Name = child.Name,
                         Depth = item.Depth + 1, Length = item.Length + 1 + child.Name.Length });
@@ -249,7 +250,8 @@ namespace IR_Collect.Utils
         private static BranchMap Limited(AmcacheParseResult result, BranchMap map)
         {
             result.Incomplete = true;
-            result.ParserNotes.Add("Amcache key, path or value character limit reached; results incomplete.");
+            const string note = "Amcache key, path or value character limit reached; results incomplete.";
+            if (!result.ParserNotes.Contains(note)) result.ParserNotes.Add(note);
             return map;
         }
 
@@ -331,16 +333,18 @@ namespace IR_Collect.Utils
                     bool timeout;
                     if (ShimCacheParser.RunReg("query \"" + mountFull + "\\" + branch + "\" /s", out error, out timeout, out output))
                         return ParseRegQueryMap(output);
-                    if (timeout || error.StartsWith(ShimCacheParser.RunFailure, StringComparison.Ordinal))
-                        throw new IOException(error);
-                    return null;
+                    // Only an explicit missing key permits trying the legacy branch.
+                    if (!timeout && output.Length == 0 && string.Equals(error.Trim(),
+                        "ERROR: The system was unable to find the specified registry key or value.",
+                        StringComparison.OrdinalIgnoreCase)) return null;
+                    throw new IOException("reg query failed for " + branch + ": " + error);
                 });
             }
             catch (Exception ex)
             {
                 result.FallbackUsed = true;
                 result.Incomplete = true;
-                result.ParserNotes.Add("Amcache parser exception: " + Shorten(ex.Message, 220));
+                result.ParserNotes.Insert(0, "Amcache parser exception: " + Shorten(ex.Message, 220));
             }
             finally
             {
@@ -460,10 +464,10 @@ namespace IR_Collect.Utils
                 return result;
 
             string currentKey = null;
-            var lines = output.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
-            foreach (string raw in lines)
+            string line;
+            using (var lines = new StringReader(output))
+            while ((line = lines.ReadLine()) != null)
             {
-                string line = raw ?? "";
                 if (line.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase))
                 {
                     int root = line.IndexOf(@"\Root\", StringComparison.OrdinalIgnoreCase);

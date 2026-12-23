@@ -256,6 +256,11 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_path", () => CheckOfflineAmcache("path"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_names", () => CheckOfflineAmcache("names"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_hex", () => CheckOfflineAmcache("hex"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_siblings", () => CheckOfflineAmcache("siblings"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_skipped", () => CheckOfflineAmcache("skipped"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_queryfail", () => CheckOfflineAmcache("queryfail"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_overflow", () => CheckOfflineAmcache("overflow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_missing", () => CheckOfflineAmcache("missing"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_partial", () => CheckOfflineAmcache("partial"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_types", () => CheckOfflineAmcache("types"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_cleanup", () => CheckOfflineAmcache("cleanup"), sb) ? 0 : 1;
@@ -2063,15 +2068,44 @@ namespace IR_Collect.Tests
                     AmcacheParser.OutputForTest = 3;
                 }
                 if (scenario == "names") AmcacheParser.PathsForTest = program.Length + 9;
-                if (scenario == "partial") AmcacheParser.MountForTest = mounted =>
+                bool queryTest = scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
+                if (queryTest)
+                {
+                    ShimCacheParser.FailRegForTest = null;
+                    if (scenario == "overflow") ShimCacheParser.QueryLimitForTest = 80;
+                    ShimCacheParser.ConfigureRegForTest = psi =>
+                    {
+                        psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                        string action = "exit /b 0";
+                        if (psi.Arguments.StartsWith("query "))
+                        {
+                            attempts++;
+                            action = attempts == 1 ? @"echo HKEY_USERS\Test\Root\InventoryApplication\x & echo Name REG_SZ Mounted"
+                                : scenario == "overflow" ? "echo " + new string('x', 100)
+                                : scenario == "missing" ? "echo ERROR: The system was unable to find the specified registry key or value. >&2 & exit /b 1"
+                                : "echo Access denied >&2 & exit /b 1";
+                        }
+                        psi.Arguments = "/d /c " + action;
+                        return 5000;
+                    };
+                }
+                if (scenario == "siblings")
+                {
+                    AmcacheParser.KeyLimitForTest = 3;
+                    for (int i = 0; i < 3; i++)
+                        builder.Root.EnsurePath(program + "\\s" + i).AddValue(SyntheticRegfValue.Sz("Name", "Sibling" + i));
+                }
+                if (scenario == "partial" || scenario == "skipped") AmcacheParser.MountForTest = mounted =>
                 {
                     attempts++;
                     mounted.Programs.Add(new AmcacheProgramRecord { ProgramName = "Partial" });
-                    mounted.Incomplete = true;
-                    mounted.ParserNotes.Add("query timeout");
+                    mounted.Incomplete = scenario == "partial";
+                    mounted.LogsSkipped = scenario == "skipped";
+                    mounted.ParserNotes.Add("branch present but empty");
+                    if (mounted.LogsSkipped) mounted.ParserNotes.Add(OfflineHiveCopy.LogSkippedPrefix + "test");
                     return mounted;
                 };
-                if (scenario != "absent")
+                if (scenario != "absent" && scenario != "siblings")
                 {
                     var leaf = builder.Root.EnsurePath(program + @"\parent\leaf");
                     leaf.AddValue(name);
@@ -2084,7 +2118,7 @@ namespace IR_Collect.Tests
                     item.AddValue(SyntheticRegfValue.Sz("FileId", "0000" + hash));
                     item.AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", @"c:\tool.exe"));
                 }
-                if (scenario == "replay" || scenario == "recovery" || scenario == "partial" || scenario == "dirtycap")
+                if (scenario == "replay" || scenario == "recovery" || scenario == "partial" || scenario == "skipped" || queryTest || scenario == "dirtycap")
                 {
                     builder.PrimarySequence = 11;
                     builder.SecondarySequence = 10;
@@ -2123,8 +2157,14 @@ namespace IR_Collect.Tests
                 }
                 if (scenario == "cap" || scenario == "dirtycap") AmcacheParser.KeyLimitForTest = 1;
                 var result = AmcacheParser.ParseHive(path);
-                if (scenario == "partial") return attempts == 1 && result.RecoveryFailed &&
-                    result.Programs.Single().ProgramName == "Tool" && result.Files.Count == 1 && result.ParserNotes.Contains("query timeout");
+                if (scenario == "siblings") return result.Incomplete && result.Programs.Count == 2 && result.ParserNotes.Single().Contains("limit");
+                if (scenario == "missing") return attempts == 3 && !result.RecoveryFailed && result.Programs.Single().ProgramName == "Mounted";
+                if (queryTest) return attempts == 2 && result.RecoveryFailed && result.Files.Count == 1 &&
+                    result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains(scenario == "overflow" ? "stdout" : "Access denied"));
+                if (scenario == "partial" || scenario == "skipped") return attempts == 1 && result.RecoveryFailed &&
+                    result.Programs.Single().ProgramName == "Tool" && result.Files.Count == 1 && !result.ParserNotes.Contains("branch present but empty") &&
+                    result.ParserNotes.Count(n => n.StartsWith("reg load recovery failed:")) == 1 &&
+                    result.ParserNotes.Contains(OfflineHiveCopy.LogSkippedPrefix + "test") == (scenario == "skipped");
                 if (scenario == "dirtycap") return attempts == 0 && result.Incomplete && result.ParserNotes.Any(n => n.Contains("Dirty Amcache"));
                 if (scenario == "depth") return attempts == 0 && result.Incomplete && result.ParserNotes.Single().EndsWith("subtrees: 2")
                     && result.Programs.Count == 1 && result.Files.Count == 1;
@@ -2152,6 +2192,8 @@ namespace IR_Collect.Tests
             finally
             {
                 AmcacheParser.MountForTest = null;
+                ShimCacheParser.ConfigureRegForTest = null;
+                ShimCacheParser.QueryLimitForTest = 0;
                 AmcacheParser.PathsForTest = AmcacheParser.OutputForTest = 0;
                 AmcacheParser.KeyLimitForTest = 0;
                 ShimCacheParser.FailRegForTest = null;
