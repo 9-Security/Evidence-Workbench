@@ -16,7 +16,7 @@ namespace IR_Collect.Utils
             internal HiveReadException(string status) : base(status) { Status = status; }
         }
 
-        internal static OfflineHiveCopy Create(string source, IList<string> notes, long limit = 1073741824L)
+        internal static OfflineHiveCopy Create(string source, IList<string> notes, long limit = 1073741824L, IList<string> cleanupNotes = null)
         {
             if (string.IsNullOrEmpty(source) || source.EndsWith(".") || source.EndsWith(" ")) { notes.Add("Hive not read: unsafe name"); return null; }
             try { source = Path.GetFullPath(source); }
@@ -37,37 +37,74 @@ namespace IR_Collect.Utils
             {
                 notes.Add("Hive not read: " + (ex.Status == "copy size limit" ? "Unreadable" : ex.Status) + " " + Path.GetFileName(source));
                 if (ex.Status == "copy size limit") notes.Add("Hive and logs exceed total copy size limit (default 1 GiB).");
-                copy.Cleanup(false, notes);
+                copy.Cleanup(false, cleanupNotes ?? notes);
                 return null;
             }
             catch (Exception ex)
             {
                 notes.Add("Hive not read: temporary copy failed (" + ex.Message + ") " + Path.GetFileName(source));
-                copy.Cleanup(false, notes);
+                copy.Cleanup(false, cleanupNotes ?? notes);
                 return null;
             }
         }
 
         // Transaction logs and the Velociraptor index are optional: a refused or unreadable one is skipped
         // with a note so that one planted sidecar cannot suppress the whole hive.
+        internal const string SparseNote = "Velociraptor sparse index present; hive was read as stored";
+        internal const string LogSkippedPrefix = "Hive log skipped: ";
+
+        internal static bool CheckSource(string source, out string status)
+        {
+            long unused = 0;
+            status = "unsafe name";
+            if (source.EndsWith(".") || source.EndsWith(" ")) return false;
+            try { return Probe(Path.GetFullPath(source), null, false, ref unused); }
+            catch (HiveReadException ex) { status = ex.Status; }
+            catch (Exception) { status = "Unreadable"; }
+            return false;
+        }
+
+        internal static bool HasCompanion(string source, string suffix)
+        {
+            // A refused companion (reparse point, remote, non-regular) counts as present for logs and is never
+            // opened again: following it with File.Exists could reach a remote share.
+            try
+            {
+                string lower = suffix.ToLowerInvariant();
+                return ProbeCompanion(source, suffix) || (lower != suffix && ProbeCompanion(source, lower));
+            }
+            catch (HiveReadException) { return suffix != ".idx"; }
+            catch (Exception) { return false; }
+        }
+
+        private static bool ProbeCompanion(string source, string suffix)
+        {
+            long unused = 0;
+            return Probe(source + suffix, null, true, ref unused);
+        }
+
         private void CopySidecar(string source, string hiveCopy, string suffix, IList<string> notes, ref long remaining)
         {
-            string destination = suffix == ".idx" ? null : hiveCopy + suffix;
+            string destination = hiveCopy + suffix;
             string current = source + suffix;
             try
             {
+                if (suffix == ".idx")
+                {
+                    if (ProbeCompanion(source, suffix)) notes.Add(SparseNote);
+                    return;
+                }
                 bool found = Probe(current, destination, true, ref remaining);
                 if (!found)
                 {
                     current = source + suffix.ToLowerInvariant();
                     found = Probe(current, destination, true, ref remaining);
                 }
-                if (found && suffix == ".idx") notes.Add("Velociraptor sparse index present; hive was read as stored");
             }
             catch (HiveReadException ex)
             {
                 LogsSkipped = true;
-                notes.Add("Hive log skipped: " + (ex.Status == "copy size limit" ? "over copy size limit" : ex.Status) + " " + Path.GetFileName(current));
+                notes.Add(LogSkippedPrefix + (ex.Status == "copy size limit" ? "over copy size limit" : ex.Status) + " " + Path.GetFileName(current));
             }
         }
 

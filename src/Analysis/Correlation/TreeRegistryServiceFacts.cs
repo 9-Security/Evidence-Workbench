@@ -113,7 +113,13 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        internal static string ResolveCurrentControlSet(RegfHive hive, out bool usedFallback)
+        internal static string ControlSetName(uint number, out bool usedFallback)
+        {
+            usedFallback = number < 1 || number > 999;
+            return usedFallback ? "ControlSet001" : "ControlSet" + number.ToString("000", CultureInfo.InvariantCulture);
+        }
+
+        internal static string ResolveCurrentControlSet(RegfHive hive, out bool usedFallback, bool requireRegDword = false)
         {
             usedFallback = false;
             if (hive != null && !hive.IsStopped)
@@ -124,8 +130,8 @@ namespace IR_Collect.Analysis.Correlation
                     RegfValue currentVal;
                     uint num;
                     if (selectKey.TryFindValue("Current", out currentVal) &&
-                        currentVal.TryGetDword(out num) && num >= 1u && num <= 999u)
-                        return "ControlSet" + num.ToString("000", CultureInfo.InvariantCulture);
+                        (!requireRegDword || (currentVal.Type == RegfValueType.Dword && currentVal.DataLength == 4)) && currentVal.TryGetDword(out num))
+                        return ControlSetName(num, out usedFallback);
                 }
             }
             usedFallback = true;

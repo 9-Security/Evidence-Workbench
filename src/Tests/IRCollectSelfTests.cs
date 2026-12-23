@@ -179,6 +179,51 @@ namespace IR_Collect.Tests
             failed += RunOne("MftFixup_restores_bytes_at_sector_boundaries", MftFixup_restores_bytes_at_sector_boundaries, sb) ? 0 : 1;
             failed += RunOne("MftParser_prefers_win32_long_name_over_dos_short_name", MftParser_prefers_win32_long_name_over_dos_short_name, sb) ? 0 : 1;
             failed += RunOne("MftParser_follows_resident_attribute_list_file_name_extension", MftParser_follows_resident_attribute_list_file_name_extension, sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_corrupt_values", () => CheckOfflineShim("corrupt_values"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_corrupt_subkeys", () => CheckOfflineShim("corrupt_subkeys"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_corrupt_select", () => CheckOfflineShim("corrupt_select"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_isolation", () => CheckOfflineShim("isolation"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_big_endian", () => CheckOfflineShim("big_endian"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_zero", () => CheckOfflineShim("zero"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_thousand", () => CheckOfflineShim("thousand"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_none", () => CheckOfflineShim("none"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_unknown", () => CheckOfflineShim("unknown"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_string", () => CheckOfflineShim("string"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_log", () => CheckOfflineShim("old_log"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_string", () => CheckOfflineShim("old_string"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_missing", () => CheckOfflineShim("old_missing"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_key", () => CheckOfflineShim("old_key"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_success", () => CheckOfflineShim("old_success"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_placeholder", () => CheckOfflineShim("old_placeholder"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_cleanup", () => CheckOfflineShim("old_cleanup"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_sparse", () => CheckOfflineShim("sparse"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_short_dword", () => CheckOfflineShim("short_dword"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_long_dword", () => CheckOfflineShim("long_dword"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_finish", () => CheckOfflineShim("finish"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_junction", () => CheckOfflineShim("junction"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_single", () => CheckOfflineShim("old_single"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_warning", () => CheckOfflineShim("old_warning"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_start_failure", () => CheckOfflineShim("start_failure"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_pressure", () => CheckOfflineShim("pressure"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_timeout", () => CheckOfflineShim("timeout"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_rows_warning", () => CheckOfflineShim("old_rows_warning"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_refused_log", () => CheckOfflineShim("old_refused_log"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_after_start", () => CheckOfflineShim("old_after_start"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_missing_warning", () => CheckOfflineShim("old_missing_warning"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_checksum", () => CheckOfflineShim("checksum"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_copy_failure", () => CheckOfflineShim("copy_failure"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_stopped", () => CheckOfflineShim("stopped"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_current2", () => CheckOfflineShim("current2"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_missing_select", () => CheckOfflineShim("missing_select"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_missing_key", () => CheckOfflineShim("missing_key"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_missing_value", () => CheckOfflineShim("missing_value"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_empty", () => CheckOfflineShim("empty"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_big_data", () => CheckOfflineShim("big_data"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_garbage", () => CheckOfflineShim("garbage"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_dirty", () => CheckOfflineShim("dirty"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_replay", () => CheckOfflineShim("replay"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_oversize", () => CheckOfflineShim("oversize"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_reader_throws", () => CheckOfflineShim("throws"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_legacy_layouts_and_bounds", ShimCache_legacy_layouts_and_bounds, sb) ? 0 : 1;
             failed += RunOne("ShimCache_structured_win10_entry_recovers_path_and_filetime", ShimCache_structured_win10_entry_recovers_path_and_filetime, sb) ? 0 : 1;
             failed += RunOne("AnalyzeFolder_ingests_artifacts_and_builds_summary", AnalyzeFolder_ingests_artifacts_and_builds_summary, sb) ? 0 : 1;
@@ -1312,6 +1357,335 @@ namespace IR_Collect.Tests
                     writer.Write(i == 0 ? 2u : 0u);
                 }
                 return stream.ToArray();
+            }
+        }
+
+        private static string ShimEvidenceHashes(string path)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return string.Join("|", new[] { path, path + ".LOG1" }.Where(File.Exists)
+                    .Select(file => BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(file)))));
+        }
+
+        private static bool CheckShimRecovery(string scenario, string path, SyntheticRegfBuilder builder)
+        {
+            builder.PrimarySequence = 11;
+            builder.SecondarySequence = 10;
+            builder.WriteTo(path);
+            if (scenario == "old_refused_log")
+                Directory.CreateDirectory(path + ".LOG"); // refused by the companion probe, never followed
+            else
+                File.WriteAllBytes(path + (scenario == "old_single" ? ".LOG" : ".LOG1"), SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));
+            string copyDir = null;
+            int attempts = 0;
+            const string label = @"HKLM\SYSTEM\ControlSet002\Control\Session Manager\AppCompatCache";
+            ShimCacheParser.FailRegForTest = () => attempts++;
+            if (scenario == "old_after_start")
+            {
+                // reg.exe starts, then the wait throws: the outcome is unknown, so unload is attempted and the copy kept.
+                ShimCacheParser.FailRegForTest = null;
+                ShimCacheParser.ThrowAfterStartForTest = true;
+                ShimCacheParser.ConfigureRegForTest = psi =>
+                {
+                    bool load = psi.Arguments.StartsWith("load ");
+                    if (load) copyDir = Path.GetDirectoryName(psi.Arguments.Split('"')[3]);
+                    attempts += load ? 1 : 10;
+                    psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                    psi.Arguments = "/d /c exit 0";
+                    return 5000;
+                };
+            }
+            if (scenario == "timeout")
+            {
+                ShimCacheParser.FailRegForTest = null;
+                ShimCacheParser.ConfigureRegForTest = psi =>
+                {
+                    bool load = psi.Arguments.StartsWith("load ");
+                    if (load) copyDir = Path.GetDirectoryName(psi.Arguments.Split('"')[3]);
+                    attempts += load ? 1 : 10;
+                    psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                    psi.Arguments = load ? "/d /c for /L %i in (1,1,2147483647) do @rem wait" : "/d /c exit 0";
+                    return load ? 50 : 5000;
+                };
+            }
+            if (scenario == "old_warning" || scenario == "old_success" || scenario == "old_placeholder" || scenario == "old_cleanup")
+                ShimCacheParser.MountForTest = mounted =>
+                {
+                    attempts++;
+                    if (scenario == "old_success")
+                    {
+                        foreach (string file in new[] { @"C:\one.exe", @"C:\two.exe" })
+                            mounted.Entries.Add(new ShimCacheEntryRecord { Path = file, RegistryPath = label });
+                    }
+                    else
+                    {
+                        mounted.FallbackUsed = true;
+                        mounted.ParserNotes.Add("mounted parser detail");
+                        if (scenario == "old_placeholder")
+                            mounted.Entries.Add(new ShimCacheEntryRecord { Path = "" });
+                        else
+                            mounted.OperationalNotes.Add("reg unload failed; test");
+                    }
+                    return mounted;
+                };
+            ShimCacheParseResult result;
+            try { result = ShimCacheParser.ParseFromHiveFile(path); }
+            finally { ShimCacheParser.ThrowAfterStartForTest = false; }
+            string notes = string.Join(" ", result.ParserNotes);
+            if (scenario == "old_after_start")
+            {
+                bool kept = copyDir != null && Directory.Exists(copyDir);
+                if (copyDir != null) TryDeleteDir(copyDir);
+                return attempts == 11 && kept && !result.RegLoadFailed && result.RecoveryFailed &&
+                    notes.Contains("reg load outcome unknown") && notes.Contains("reg unload failed") &&
+                    result.Entries.Single().Path == @"C:\Temp\shim.exe";
+            }
+            if (scenario == "old_missing_warning")
+            {
+                var warnings = new List<string>();
+                RawArtifactCsvDeriver.DeriveInto(Path.GetDirectoryName(path), warnings);
+                return result.Entries.Count == 0 && result.RecoveryFailed &&
+                    warnings.Any(w => w.Contains("no ShimCache entries parsed") && w.Contains("value missing or empty") && w.Contains("reg load recovery failed"));
+            }
+            if (scenario == "timeout")
+                return attempts == 1 && copyDir != null && !Directory.Exists(copyDir) && !result.RegLoadFailed &&
+                    notes.Contains("reg load timed out") && !notes.Contains("reg unload failed") && !notes.Contains("(admin?)");
+            if (scenario == "old_single" || scenario == "old_refused_log")
+                return attempts == 1 && result.RegLoadFailed && result.RecoveryFailed && result.Entries.Single().Path == @"C:\Temp\shim.exe";
+            if (scenario == "old_rows_warning")
+            {
+                var warnings = new List<string>();
+                RawArtifactCsvDeriver.DeriveInto(Path.GetDirectoryName(path), warnings);
+                return result.Entries.Count == 1 && result.RecoveryFailed &&
+                    warnings.Any(w => w.Contains("ShimCache rows come from the offline SYSTEM reader after incomplete transaction-log replay") && w.Contains("elevation may be required"));
+            }
+            if (scenario == "old_warning")
+            {
+                var warnings = new List<string>();
+                RawArtifactCsvDeriver.DeriveInto(Path.GetDirectoryName(path), warnings);
+                return result.Entries.Count == 0 && warnings.Contains("Raw-artifact derive: reg unload failed; test");
+            }
+            if (attempts != 1) return false;
+            if (scenario == "old_success")
+                return !result.FallbackUsed && result.Entries.Count == 2 && result.Entries.All(e => e.RegistryPath == label) &&
+                    result.ParserNotes.Count == 1 && notes.StartsWith("Offline SYSTEM reader") && !notes.Contains("assumed") && !notes.Contains("Dirty SYSTEM hive");
+            if (!notes.Contains("reg load recovery failed") || notes.Contains("mounted parser detail")) return false;
+            if (scenario == "old_cleanup" || scenario == "old_placeholder")
+                return !result.RegLoadFailed && !result.FallbackUsed && result.Entries.Single().Path == @"C:\Temp\shim.exe" &&
+                    (scenario != "old_cleanup" || notes.Contains("reg unload failed"));
+            return result.RegLoadFailed && result.ParserNotes[0].Contains(scenario == "old_string" ? "unexpected type" :
+                scenario == "old_key" ? "key not found" : "value missing or empty");
+        }
+
+        private static bool CheckOfflineShim(string scenario)
+        {
+            string dir = CreateTempDir("IRCollectShim_");
+            int calls = 0;
+            ShimCacheParser.FailRegForTest = () => calls++;
+            try
+            {
+                string path = Path.Combine(dir, "SYSTEM");
+                var builder = new SyntheticRegfBuilder();
+                if (scenario == "pressure")
+                {
+                    ShimCacheParser.FailRegForTest = null;
+                    ShimCacheParser.ConfigureRegForTest = psi =>
+                    {
+                        psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                        psi.Arguments = "/d /c for /L %i in (1,1,5000) do @(echo 01234567890123456789 & echo 01234567890123456789 1>&2)";
+                        return 15000;
+                    };
+                    string error;
+                    bool timeout;
+                    return ShimCacheParser.RunReg("load", out error, out timeout) && !timeout && error.Length > 65536;
+                }
+                if (scenario == "start_failure")
+                {
+                    File.WriteAllText(path, "garbage");
+                    ShimCacheParser.FailRegForTest = null;
+                    ShimCacheParser.ConfigureRegForTest = psi => { psi.FileName = path + ".missing.exe"; return 5000; };
+                    var failed = ShimCacheParser.ParseFromHiveFile(path);
+                    var warnings = new List<string>();
+                    RawArtifactCsvDeriver.DeriveInto(dir, warnings);
+                    return !failed.RegLoadFailed && failed.ParserNotes[0].StartsWith("reg.exe could not be run:") &&
+                        warnings.Any(w => w.Contains("reg.exe could not be run") && !w.Contains("elevation"));
+                }
+                if (scenario == "finish")
+                {
+                    var empty = new ShimCacheParseResult();
+                    empty.ParserNotes.Add("specific");
+                    return ShimCacheParser.FinishHiveParse(empty).ParserNotes.SequenceEqual(
+                        new[] { "specific", "ShimCache hive parse produced no entry-level rows." });
+                }
+                if (scenario == "sparse") File.WriteAllBytes(path + ".idx", new byte[0]);
+                if (scenario == "short_dword" || scenario == "long_dword")
+                {
+                    var current = SyntheticRegfValue.Dword("Current", 2);
+                    current.Data = new byte[scenario == "short_dword" ? 3 : 8];
+                    current.Data[0] = 2;
+                    builder.Root.AddSubkey("Select").AddValue(current);
+                }
+                bool second = scenario == "sparse" || scenario == "current2" || scenario == "dirty";
+                if (scenario == "zero" || scenario == "thousand" || scenario == "isolation")
+                    builder.Root.AddSubkey("Select").AddValue(SyntheticRegfValue.Dword("Current", scenario == "thousand" ? 1000u : 0u));
+                if (scenario == "big_endian")
+                    builder.Root.AddSubkey("Select").AddValue(SyntheticRegfValue.DwordBE("Current", 2));
+                builder.CorruptChecksum = scenario == "checksum";
+                SyntheticRegfValue cache = null;
+                if (second) builder.Root.AddSubkey("Select").AddValue(SyntheticRegfValue.Dword("Current", 2));
+                string key = (second ? "ControlSet002" : "ControlSet001") + @"\Control\Session Manager\AppCompatCache";
+                bool legacy = scenario == "missing_select";
+                byte[] bytes = legacy ? BuildLegacyShimValue(true, true) :
+                    BuildWin10ShimValue(@"C:\Temp\shim.exe", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+                if (scenario == "big_data")
+                {
+                    // Path begins at 16334, crossing the segment boundary at 16344.
+                    var segmented = new byte[16320 + bytes.Length - 48];
+                    BitConverter.GetBytes(16320).CopyTo(segmented, 0);
+                    Array.Copy(bytes, 48, segmented, 16320, bytes.Length - 48);
+                    bytes = segmented;
+                }
+                if (scenario == "oversize" || scenario == "isolation") bytes = new byte[1048577];
+                if (scenario == "empty") bytes = new byte[0];
+                if (scenario == "dirty" || scenario == "replay" || scenario == "old_log")
+                {
+                    builder.PrimarySequence = 11;
+                    builder.SecondarySequence = 10;
+                }
+                if (scenario != "missing_key" && scenario != "old_key")
+                {
+                    var leaf = builder.Root.EnsurePath(key);
+                    if (scenario != "missing_value" && scenario != "old_missing" && scenario != "old_warning" && scenario != "old_missing_warning")
+                    {
+                        cache = SyntheticRegfValue.Binary("AppCompatCache", bytes);
+                        if (scenario == "none") cache.Type = IR_Collect.Utils.Regf.RegfValueType.None;
+                        if (scenario == "unknown") cache.Type = (IR_Collect.Utils.Regf.RegfValueType)99;
+                        if (scenario == "string" || scenario == "old_string") cache.Type = IR_Collect.Utils.Regf.RegfValueType.Sz;
+                        leaf.AddValue(cache);
+                        if (scenario == "replay")
+                        {
+                            var after = builder.Build();
+                            cache.Data = new byte[bytes.Length];
+                            var entry = SyntheticRegfLogBuilder.DiffHivesToEntry(10, builder.Build(), after);
+                            File.WriteAllBytes(path + ".LOG1", SyntheticRegfLogBuilder.BuildNewFormatLog(10, entry));
+                        }
+                    }
+                }
+                if (scenario == "timeout" || (scenario.StartsWith("old_") && scenario != "old_log"))
+                    return CheckShimRecovery(scenario, path, builder);
+                if (scenario == "garbage") File.WriteAllText(path, "garbage");
+                else if (scenario.StartsWith("corrupt_", StringComparison.Ordinal))
+                {
+                    bool values = scenario == "corrupt_values";
+                    var target = values ? builder.Root.EnsurePath(key) :
+                        scenario == "corrupt_select" ? builder.Root : builder.Root.EnsurePath("ControlSet001");
+                    var hive = builder.Build();
+                    int offset = 4100 + (int)target.WrittenOffset + (values ? 0x28 : 0x1c);
+                    BitConverter.GetBytes(uint.MaxValue).CopyTo(hive, offset);
+                    File.WriteAllBytes(path, hive);
+                }
+                else builder.WriteTo(path);
+                if (scenario == "junction")
+                {
+                    string link = dir + "_link";
+                    if (!TryRunMklink("/J \"" + link + "\" \"" + dir + "\"")) return false;
+                    try
+                    {
+                        var refused = ShimCacheParser.ParseFromHiveFile(Path.Combine(link, "SYSTEM"));
+                        return calls == 0 && refused.FallbackUsed && !refused.RegLoadFailed && refused.Entries.Count == 0 &&
+                            refused.ParserNotes[0].StartsWith("Hive not read: ") && refused.ParserNotes[0].EndsWith(" SYSTEM");
+                    }
+                    finally { Directory.Delete(link); }
+                }
+
+                if (scenario == "copy_failure")
+                {
+                    var warnings = new List<string>();
+                    using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                        RawArtifactCsvDeriver.DeriveInto(dir, warnings);
+                    return calls == 0 && warnings.Any(w => w.Contains("ShimCache") &&
+                        w.Contains("Hive not read: ") && w.Contains("SYSTEM") && !w.Contains("elevation") && !w.Contains("trying reg load"));
+                }
+                if (scenario == "old_log")
+                    File.WriteAllBytes(path + ".LOG1", SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));
+                string before = ShimEvidenceHashes(path);
+                if (scenario == "stopped")
+                    IR_Collect.Utils.Regf.RegfStorage.OnBeforeReadRawForTest = (file, offset, count) =>
+                    {
+                        if (offset == 4100L + cache.WrittenDataOffset) throw new IOException("test read error");
+                    };
+
+                if (scenario == "throws") IR_Collect.Utils.Regf.RegfHive.OnTryOpenForTest = p => { throw new InvalidOperationException("test fault"); };
+                ShimCacheParseResult result;
+                try { result = ShimCacheParser.ParseFromHiveFile(path); }
+                finally
+                {
+                    IR_Collect.Utils.Regf.RegfHive.OnTryOpenForTest = null;
+                    IR_Collect.Utils.Regf.RegfStorage.OnBeforeReadRawForTest = null;
+                }
+                if (before != ShimEvidenceHashes(path)) return false;
+                string notes = string.Join(" ", result.ParserNotes);
+                if (scenario == "throws")
+                    return calls == 1 && result.RegLoadFailed && result.Entries.Count == 0 &&
+                        notes.Contains("failed (InvalidOperationException): test fault") && notes.Contains("reg load failed");
+                if (scenario == "garbage" || scenario == "oversize")
+                    return calls == 1 && result.RegLoadFailed && notes.Contains("reg load failed") &&
+                        notes.Contains(scenario == "garbage" ? "open failed" : "could not read");
+                if (scenario.StartsWith("corrupt_", StringComparison.Ordinal))
+                    return calls == 1 && result.RegLoadFailed && notes.Contains("lookup incomplete");
+                if (scenario == "isolation")
+                    return calls == 1 && result.RegLoadFailed && result.ParserNotes.Count == 2 &&
+                        !notes.Contains("assumed") && notes.Contains("could not read") && notes.Contains("reg load failed");
+                if (scenario == "stopped")
+                    return calls == 1 && result.RegLoadFailed && notes.Contains("hit read error");
+                if (scenario == "old_log")
+                {
+                    if (calls != 1 || !result.RegLoadFailed || !notes.Contains("logs not applied") ||
+                        !notes.Contains("reg load recovery failed")) return false;
+                }
+                else if (calls != 0) return false;
+                if (scenario == "string")
+                    return result.FallbackUsed && result.Entries.Count == 0 && notes.Contains("unexpected type Sz");
+                if (scenario == "checksum" && !notes.Contains("checksum mismatch")) return false;
+                if ((scenario == "zero" || scenario == "thousand" || scenario == "big_endian" || scenario == "short_dword" || scenario == "long_dword") && !notes.Contains("assumed ControlSet001")) return false;
+                if (scenario == "sparse" && !result.ParserNotes.SequenceEqual(new[] { OfflineHiveCopy.SparseNote })) return false;
+                if (scenario == "dirty" || scenario == "sparse")
+                {
+                    string csv = Path.Combine(dir, "shim.csv");
+                    IR_Collect.Collectors.ExecutionArtifactCsvWriter.WriteShimCacheEntriesCsv(result, csv);
+                    var rows = File.ReadAllLines(csv).Skip(1 + result.Entries.Count).ToArray();
+                    if (scenario == "sparse" && !rows.Single().Contains(OfflineHiveCopy.SparseNote)) return false;
+                    if (rows.Length == 0 || !rows.All(row => row.Contains(@"HKLM\SYSTEM\" + key))) return false;
+                }
+                if (scenario == "missing_value")
+                {
+                    var warnings = new List<string>();
+                    RawArtifactCsvDeriver.DeriveInto(dir, warnings);
+                    if (calls != 0 || !warnings.Any(w => w.Contains("ShimCache") && w.Contains("value missing or empty"))) return false;
+                }
+                if (scenario == "current2" && result.ParserNotes.Count != 0) return false;
+                if (scenario == "missing_key")
+                {
+                    var warnings = new List<string>();
+                    RawArtifactCsvDeriver.DeriveInto(dir, warnings);
+                    return result.FallbackUsed && notes.Contains("key not found") && calls == 0 &&
+                        warnings.Any(w => w.Contains("ShimCache") && w.Contains("key not found") && !w.Contains("elevation"));
+                }
+                if (scenario == "missing_value" || scenario == "empty")
+                    return result.FallbackUsed && notes.Contains("value missing or empty");
+                if (legacy && !notes.Contains("assumed ControlSet001")) return false;
+                if (scenario == "dirty" && !notes.Contains("logs not applied")) return false;
+                if (scenario == "replay" && !notes.Contains("logs applied")) return false;
+                return !result.FallbackUsed && result.Entries.Count == (legacy ? 3 : 1) &&
+                    result.Entries.All(e => e.RegistryPath == @"HKLM\SYSTEM\" + key) &&
+                    (legacy || result.Entries[0].LastModifiedTime == "2025-01-01T00:00:00.0000000Z" && result.Entries[0].Path == @"C:\Temp\shim.exe");
+            }
+            finally
+            {
+                ShimCacheParser.FailRegForTest = null;
+                ShimCacheParser.ConfigureRegForTest = null;
+                ShimCacheParser.MountForTest = null;
+                TryDeleteDir(dir);
             }
         }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using IR_Collect.Collectors;
 using IR_Collect.Utils;
 
@@ -12,7 +13,7 @@ namespace IR_Collect.Analysis
     /// parsers and write canonical collector CSVs to the requested analysis output root (via the shared
     /// ExecutionArtifactCsvWriter, so the format cannot drift). This is what lets `-analyze` produce
     /// Amcache/ShimCache/SRUM facts from a foreign triage package. Existing output CSVs are never overwritten. Best-effort: a parser that falls back
-    /// (Amcache/ShimCache need 'reg load' = admin) writes nothing and records a warning so the caller can
+    /// (Amcache and the ShimCache mount fallback need 'reg load' = admin) writes nothing and records a warning so the caller can
     /// re-run elevated. SRUM uses the native ESE reader and needs no elevation.
     /// </summary>
     public static class RawArtifactCsvDeriver
@@ -90,12 +91,29 @@ namespace IR_Collect.Analysis
             string sys = tree != null ? tree.SystemHivePath : FindFirst(sourceRoot, "SYSTEM");
             if (sys == null) return;
             ShimCacheParseResult parsed = ShimCacheParser.ParseFromHiveFile(sys);
+            // A still-mounted hive or a left-behind copy needs attention whether or not rows are written, and even
+            // if writing the CSV fails below.
+            if (parsed != null)
+                for (int i = 0; i < Math.Min(3, parsed.OperationalNotes.Count); i++)
+                {
+                    string note = parsed.OperationalNotes[i];
+                    Warn(warnings, note.Length <= 300 ? note : note.Substring(0, 297) + "...");
+                }
             if (parsed == null || parsed.Entries.Count == 0)
             {
-                Warn(warnings, "SYSTEM hive present but no ShimCache entries parsed (ShimCache uses 'reg load' = elevation; re-run -analyze elevated for ShimCache facts)" + NoteSuffix(parsed != null ? parsed.ParserNotes : null));
-                return;
+                string recovery = parsed != null && parsed.RecoveryFailed
+                    ? parsed.ParserNotes.FirstOrDefault(n => n.StartsWith("reg load recovery failed", StringComparison.Ordinal)) : null;
+                Warn(warnings, "SYSTEM hive present but no ShimCache entries parsed" +
+                    (parsed != null && parsed.RegLoadFailed ? " (reg load fallback failed; elevation may be required)" : "") + NoteSuffix(parsed != null ? parsed.ParserNotes : null) +
+                    (recovery == null || recovery == parsed.ParserNotes[0] ? "" : "; " + (recovery.Length <= 300 ? recovery : recovery.Substring(0, 297) + "...")));
             }
-            ExecutionArtifactCsvWriter.WriteShimCacheEntriesCsv(parsed, entriesCsv);
+            else
+            {
+                ExecutionArtifactCsvWriter.WriteShimCacheEntriesCsv(parsed, entriesCsv);
+                if (parsed.RecoveryFailed)
+                    Warn(warnings, "ShimCache rows come from the offline SYSTEM reader after incomplete transaction-log replay (reg load recovery failed" +
+                        (parsed.RegLoadFailed ? "; elevation may be required" : "") + "); recent entries may be missing.");
+            }
         }
 
         // Find a file by exact name (case-insensitive) under root; null if absent. Files under a
