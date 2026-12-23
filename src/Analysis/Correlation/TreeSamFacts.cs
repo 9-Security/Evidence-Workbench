@@ -50,7 +50,7 @@ namespace IR_Collect.Analysis.Correlation
             return ShellItemHelpers.BoundAndSanitize(text, 256).Replace(';', ',');
         }
 
-        private bool SamStrings(RegfValue value, bool account, out string[] fields)
+        private bool SamStrings(RegfValue value, bool account, out string[] fields, int memberStart = int.MaxValue)
         {
             int origin = account ? 0xcc : 0x34;
             fields = account ? new[] { "", "", "" } : new[] { "" };
@@ -76,6 +76,7 @@ namespace IR_Collect.Analysis.Correlation
                     start > value.DataLength - origin - len ||
                     (account && start != ((end + 3) & ~3))) return false;
                 end = start + len;
+                if (!account && end > memberStart) return false;
             }
             if (account)
             {
@@ -147,9 +148,10 @@ namespace IR_Collect.Analysis.Correlation
             if (!TryEmitFact(file, fact, store, false)) _samIncomplete = true;
         }
 
-        private void ReadAlias(RegfKey key, string path, uint alias, ref int members,
+        private void ReadAlias(RegfKey key, string path, uint alias, HashSet<uint> accepted, ref int members,
             FactStore store, string file, Dictionary<string, string> accounts)
         {
+            if (accepted.Contains(alias)) { _samIncomplete = true; return; }
             var c = SamValue(key, path, "C");
             byte[] table = c == null ? null : c.ReadRange(0x28, 12);
             if (table == null) { _samIncomplete = true; return; }
@@ -160,7 +162,9 @@ namespace IR_Collect.Analysis.Correlation
                 count < 0 || count > size / 8)
             { _samIncomplete = true; return; }
             string[] fields;
-            if (!SamStrings(c, false, out fields) || fields[0].Length == 0) _samIncomplete = true;
+            if (!SamStrings(c, false, out fields, start) || fields[0].Length == 0)
+            { _samIncomplete = true; return; }
+            accepted.Add(alias);
             string group = fields[0];
             int pos = start + 0x34;
             for (int i = 0; i < count; i++)
@@ -227,15 +231,20 @@ namespace IR_Collect.Analysis.Correlation
                     if (hive.TryOpenKey(UsersPath, out key)) ReadUsers(key, original, store, domain, accounts);
                     else _samIncomplete = true;
                 }
-                if (!SamStop(original) && hive.TryOpenKey(AliasesPath, out key))
+                if (SamStop(original) || !hive.TryOpenKey(AliasesPath, out key)) _samIncomplete = true;
+                else
                 {
+                    var accepted = new HashSet<uint>();
                     foreach (var child in SamChildren(key, 10000, original))
                     {
                         uint alias;
-                        if (child.Name.Length != 8 || !uint.TryParse(child.Name, NumberStyles.AllowHexSpecifier,
-                            CultureInfo.InvariantCulture, out alias)) continue;
+                        if (child.Name.Length != 8) continue;
+                        if (!uint.TryParse(child.Name, NumberStyles.AllowHexSpecifier,
+                            CultureInfo.InvariantCulture, out alias) ||
+                            !string.Equals(child.Name, alias.ToString("X8"), StringComparison.OrdinalIgnoreCase))
+                        { _samIncomplete = true; continue; }
                         string path = AliasesPath + "\\" + alias.ToString("X8");
-                        ReadAlias(child, path, alias, ref members, store, original, accounts);
+                        ReadAlias(child, path, alias, accepted, ref members, store, original, accounts);
                     }
                 }
                 if (hive.IsStopped || hive.DiagnosticsTruncated || hive.CorruptEntriesSkipped != 0 || hive.OversizedValuesSkipped != 0 ||

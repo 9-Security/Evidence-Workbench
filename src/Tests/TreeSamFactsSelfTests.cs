@@ -80,8 +80,12 @@ namespace IR_Collect.Tests
                 if (!untimed && fault != "missing") b.Root.EnsurePath(account + @"\Users\Names\" + user.Replace(';', ','), time)
                     .AddValue(new SyntheticRegfValue { Name = fault == "literal" ? "(Default)" : "", Type = (RegfValueType)(fault == "rid" ? 42 : 1000 + i), Data = new byte[0] });
             }
+            if (fault == "noAliases") return b.Build();
+            var rootAliases = b.Root.EnsurePath(@"SAM\Domains\Builtin\Aliases");
+            if (fault == "emptyAliases") return b.Build();
             var c = new byte[108];
             c[20] = c[40] = c[44] = 28;
+            if (fault == "overlap") c[20] = 30;
             c[48] = 1;
             Encoding.Unicode.GetBytes("Administrators").CopyTo(c, 52);
             c[80] = 1;
@@ -89,12 +93,15 @@ namespace IR_Collect.Tests
             c[88] = 21;
             BitConverter.GetBytes(1000).CopyTo(c, 104);
             b.Root.EnsurePath(@"SAM\Domains\Builtin\Aliases\0000022b", time).AddValue(SyntheticRegfValue.Binary("C", c));
+            if (fault == "duplicate" || fault == "badHex")
+                rootAliases.AddSubkey(fault == "duplicate" ? "0000022B" : "000002ZZ", lastWritten: time)
+                    .AddValue(SyntheticRegfValue.Binary("C", c));
             if (fault == "extra" || fault == "cap")
             {
                 var aliases = b.Root.EnsurePath(@"SAM\Domains\Builtin\Aliases");
                 aliases.AddSubkey("Members");
                 aliases.AddSubkey("Names");
-                aliases.AddSubkey("000002ZZ");
+                aliases.AddSubkey("Other");
                 if (fault == "cap")
                     for (int j = 4; j < 10000; j++) aliases.AddSubkey("skip" + j);
                 aliases.AddSubkey("0000023D", lastWritten: time).AddValue(SyntheticRegfValue.Binary("C", c));
@@ -200,6 +207,22 @@ namespace IR_Collect.Tests
                             f.EntityRefs.Any(e => e.Type == "User" && e.Value == "alice"))) throw new Exception("SAM " + fault);
                     if (store.Facts.Count != 10 ||
                         store.Facts.Count(f => f.Action == "LastLogon") != 1) throw new Exception("SAM duplicate RID");
+                }
+                foreach (string scenario in new[] { "overlap", "noAliases", "emptyAliases", "duplicate", "badHex" })
+                {
+                    File.WriteAllBytes(file, SamFixture(false, false, fault: scenario));
+                    store = new FactStore();
+                    ranges.Clear();
+                    reads.Clear();
+                    data.LoadWarnings.Clear();
+                    TreeRegistryFacts.Load(data, store);
+                    bool incomplete = scenario != "emptyAliases";
+                    if (store.NormalizationIncomplete != incomplete ||
+                        data.LoadWarnings.Any(w => w.StartsWith("SAM:")) != incomplete ||
+                        store.Facts.Count(f => f.Action == "GroupMembership") !=
+                            (scenario == "duplicate" || scenario == "badHex" ? 1 : 0) ||
+                        ranges.Contains("C52/30") || reads.Any(r => r.Contains("000002ZZ")))
+                        throw new Exception("SAM alias " + scenario);
                 }
                 foreach (string scenario in new[] { "extra", "cap" })
                 {
