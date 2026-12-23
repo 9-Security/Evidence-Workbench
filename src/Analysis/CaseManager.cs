@@ -1591,7 +1591,7 @@ namespace IR_Collect.Analysis
             }
             catch (Exception ex)
             {
-                Logger.Warning("RemoveCase cleanup failed: " + HandleTreeDelete.SafeText(ex.Message));
+                Logger.Warning("RemoveCase cleanup failed: " + CleanupMessage(ex));
                 return false;
             }
         }
@@ -1611,7 +1611,7 @@ namespace IR_Collect.Analysis
                 catch (Exception ex)
                 {
                     failedDeletes++;
-                    Logger.Warning("Cleanup extract path: " + HandleTreeDelete.SafeText(c.ExtractPath) + " - " + HandleTreeDelete.SafeText(ex.Message));
+                    Logger.Warning("Cleanup extract path: " + HandleTreeDelete.SafeText(c.ExtractPath) + " - " + CleanupMessage(ex));
                 }
             }
             lock (_lock) { _cases.Clear(); }
@@ -1764,6 +1764,14 @@ namespace IR_Collect.Analysis
             return null;
         }
 
+        private static string CleanupMessage(Exception ex)
+        {
+            // .NET Framework omits the individual failures from AggregateException.Message.
+            var aggregate = ex as AggregateException;
+            if (aggregate == null) return HandleTreeDelete.SafeMessage(ex);
+            return string.Join("; ", aggregate.InnerExceptions.Select(HandleTreeDelete.SafeMessage));
+        }
+
         private static void DeleteTempCaseDirectory(CaseData c)
         {
             if (c == null) return;
@@ -1780,7 +1788,7 @@ namespace IR_Collect.Analysis
 
         internal static void DeleteOwnedTempDirectory(string candidate)
         {
-            if (string.IsNullOrEmpty(candidate) || !Directory.Exists(candidate)) return;
+            if (string.IsNullOrEmpty(candidate)) return;
             string tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, '/', '\\') + Path.DirectorySeparatorChar;
             string fullCandidate = Path.GetFullPath(candidate);
             if (!fullCandidate.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase)) return;
@@ -1825,7 +1833,7 @@ namespace IR_Collect.Analysis
             }
             catch (Exception ex)
             {
-                Logger.Warning("TryDeleteDirectory " + HandleTreeDelete.SafeText(path) + ": " + HandleTreeDelete.SafeText(ex.Message));
+                Logger.Warning("TryDeleteDirectory " + HandleTreeDelete.SafeText(path) + ": " + HandleTreeDelete.SafeMessage(ex));
             }
         }
     }

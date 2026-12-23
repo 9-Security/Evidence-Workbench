@@ -129,7 +129,7 @@ namespace IR_Collect.Utils
                 {
                     var unsafeEntry = ex as UnsafeTreeEntryException;
                     if (unsafeEntry == null && attempt < 3) { System.Threading.Thread.Sleep(200); continue; }
-                    string note = "Temporary hive cleanup failed: " + HandleTreeDelete.SafeText(DirectoryPath) + ": " + HandleTreeDelete.SafeText(ex.Message);
+                    string note = "Temporary hive cleanup failed: " + HandleTreeDelete.SafeText(DirectoryPath) + ": " + HandleTreeDelete.SafeMessage(ex);
                     notes.Add(note);
                     if (unsafeEntry == null || !unsafeEntry.Logged) Logger.Warning(note);
                     return;

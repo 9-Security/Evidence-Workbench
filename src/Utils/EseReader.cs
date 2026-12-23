@@ -295,7 +295,7 @@ namespace IR_Collect.Utils
             try { if (!string.IsNullOrEmpty(_tempPath)) HandleTreeDelete.DeleteTree(_tempPath); }
             catch (Exception ex)
             {
-                try { Logger.Warning("EseReader temp cleanup: " + HandleTreeDelete.SafeText(ex.Message)); }
+                try { Logger.Warning("EseReader temp cleanup: " + HandleTreeDelete.SafeMessage(ex)); }
                 catch { } // Dispose must remain non-throwing.
             }
         }

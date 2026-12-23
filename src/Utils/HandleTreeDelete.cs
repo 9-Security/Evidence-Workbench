@@ -22,6 +22,7 @@ namespace IR_Collect.Utils
         private const uint Access = 0x10000 | 1 | 0x80 | 0x100 | 0x100000;
         private const uint Share = 3; // read and write, never delete
 #if INCLUDE_TESTS
+        internal static Func<string, string> FinalPathForTest;
         internal static bool ForceLegacyDispositionForTest;
         internal static Action<string> BeforeOpenChildForTest;
 #endif
@@ -84,7 +85,13 @@ namespace IR_Collect.Utils
 
         internal static string SafeText(string text)
         {
+            if (text != null && text.Length > 400) text = "..." + text.Substring(text.Length - 400);
             return TreeSrumRecovery.SanitizeWarningText(text, 520);
+        }
+
+        internal static string SafeMessage(Exception ex)
+        {
+            return TreeSrumRecovery.SanitizeWarningText(ex.Message, 1200);
         }
 
         private static string Extended(string path)
@@ -93,16 +100,23 @@ namespace IR_Collect.Utils
                 path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
         }
 
-        private static string FinalPath(SafeFileHandle handle, string path)
+        private static string FinalPath(SafeFileHandle handle, uint flags, bool isRoot)
         {
             var buffer = new System.Text.StringBuilder(32768);
-            uint length = Native.GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
-            if (length == 0 || length >= buffer.Capacity)
-                throw new UnsafeTreeEntryException(SafeText(path) + ": cannot resolve final path");
+            uint length = Native.GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, flags);
+            if (length == 0 || length >= buffer.Capacity) return null;
             string value = buffer.ToString().TrimEnd('\\');
-            if (value.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
-                return @"\\" + value.Substring(8);
-            return value.StartsWith(@"\\?\", StringComparison.Ordinal) ? value.Substring(4) : value;
+            if (flags == 0)
+            {
+                if (value.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+                    value = @"\\" + value.Substring(8);
+                else if (value.StartsWith(@"\\?\", StringComparison.Ordinal))
+                    value = value.Substring(4);
+            }
+#if INCLUDE_TESTS
+            if (isRoot && FinalPathForTest != null) return FinalPathForTest(value);
+#endif
+            return value;
         }
 
         private static void VerifyRoot(SafeFileHandle root, string path)
@@ -112,8 +126,18 @@ namespace IR_Collect.Utils
             {
                 if (parent.IsInvalid)
                     throw new UnsafeTreeEntryException(SafeText(path) + ": cannot open parent");
-                string expected = FinalPath(parent, parentPath) + "\\" + Path.GetFileName(path);
-                if (!string.Equals(FinalPath(root, path), expected, StringComparison.OrdinalIgnoreCase))
+                string actual = FinalPath(root, 0, true);
+                string resolvedParent = FinalPath(parent, 0, false);
+                if (actual == null || resolvedParent == null)
+                {
+                    // Resolve both as VOLUME_NAME_GUID when DOS names are unavailable.
+                    actual = FinalPath(root, 1, true);
+                    resolvedParent = FinalPath(parent, 1, false);
+                    if (actual == null || resolvedParent == null)
+                        throw new UnsafeTreeEntryException(SafeText(path) + ": cannot resolve final path");
+                }
+                string expected = resolvedParent + "\\" + Path.GetFileName(path);
+                if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
                     throw new UnsafeTreeEntryException(SafeText(path) + ": unexpected root location");
             }
         }
@@ -138,8 +162,9 @@ namespace IR_Collect.Utils
         private static void DeleteDirectory(SafeFileHandle parent, string path, HandleInfo info, int depth, byte[] buffer)
         {
             if (depth >= 256) throw new UnsafeTreeEntryException(SafeText(path) + ": cleanup depth limit reached");
-            foreach (string name in ListNames(parent, path, buffer))
+            foreach (var entry in ListNames(parent, path, buffer))
             {
+                string name = entry.Name;
                 string display = path + "\\" + name;
 #if INCLUDE_TESTS
                 var hook = BeforeOpenChildForTest;
@@ -151,6 +176,9 @@ namespace IR_Collect.Utils
                     HandleInfo current = Inspect(child, display);
                     if (current.VolumeSerialNumber != info.VolumeSerialNumber)
                         throw new UnsafeTreeEntryException(SafeText(display) + ": volume changed");
+                    ulong id = ((ulong)current.IndexHigh << 32) | current.IndexLow;
+                    if (entry.FileId != 0 && entry.FileId != id)
+                        throw new UnsafeTreeEntryException(SafeText(display) + ": entry identity changed");
                     if ((current.Attributes & FileAttributes.Directory) != 0)
                         DeleteDirectory(child, display, current, depth + 1, buffer);
                     else DeleteEntry(child, display, current);
@@ -159,9 +187,9 @@ namespace IR_Collect.Utils
             DeleteEntry(parent, path, info);
         }
 
-        private static List<string> ListNames(SafeFileHandle parent, string path, byte[] buffer)
+        private static List<Entry> ListNames(SafeFileHandle parent, string path, byte[] buffer)
         {
-            var names = new List<string>();
+            var names = new List<Entry>();
             int kind = 11; // FileIdBothDirectoryRestartInfo
             while (true)
             {
@@ -192,31 +220,39 @@ namespace IR_Collect.Utils
             internal ushort FileName;
         }
 #endif
-        private static void ParseNames(byte[] data, string path, List<string> names)
+        internal struct Entry
         {
-            // FILE_ID_BOTH_DIR_INFO: NextEntryOffset 0, attributes 56, name bytes 60, UTF-16 name 104.
-            const int header = 104;
+            internal string Name;
+            internal ulong FileId;
+        }
+
+        // FILE_ID_BOTH_DIR_INFO
+        internal const int NextOffset = 0, AttributesOffset = 56, LengthOffset = 60,
+            EaOffset = 64, ShortLengthOffset = 68, ShortNameOffset = 70, IdOffset = 96, NameOffset = 104;
+
+        internal static void ParseNames(byte[] data, string path, List<Entry> names)
+        {
             for (int offset = 0; ; )
             {
                 int left = data.Length - offset;
-                if (left < header) throw new UnsafeTreeEntryException(SafeText(path) + ": truncated directory record");
-                uint next = BitConverter.ToUInt32(data, offset);
-                uint length = BitConverter.ToUInt32(data, offset + 60);
-                if (next != 0 && (next < header || next > left - header || next % 8 != 0))
+                if (left < NameOffset) throw new UnsafeTreeEntryException(SafeText(path) + ": truncated directory record");
+                uint next = BitConverter.ToUInt32(data, offset + NextOffset);
+                uint length = BitConverter.ToUInt32(data, offset + LengthOffset);
+                if (next != 0 && (next < NameOffset || next > left - NameOffset || next % 8 != 0))
                     throw new UnsafeTreeEntryException(SafeText(path) + ": invalid directory offset");
                 int size = next == 0 ? left : (int)next;
-                if (length == 0 || length % 2 != 0 || length > size - header)
+                if (length == 0 || length % 2 != 0 || length > size - NameOffset)
                     throw new UnsafeTreeEntryException(SafeText(path) + ": invalid directory name length");
                 // Preserve raw UTF-16 code units, including unpaired surrogates.
                 var chars = new char[length / 2];
-                Buffer.BlockCopy(data, offset + header, chars, 0, (int)length);
+                Buffer.BlockCopy(data, offset + NameOffset, chars, 0, (int)length);
                 string name = new string(chars);
                 if (name.IndexOfAny(new[] { '\\', '/', '\0', ':' }) >= 0)
                     throw new UnsafeTreeEntryException(SafeText(path) + ": invalid child name");
                 if (name != "." && name != "..")
                 {
-                    CheckReparse((FileAttributes)BitConverter.ToUInt32(data, offset + 56), path + "\\" + name);
-                    names.Add(name);
+                    CheckReparse((FileAttributes)BitConverter.ToUInt32(data, offset + AttributesOffset), path + "\\" + name);
+                    names.Add(new Entry { Name = name, FileId = BitConverter.ToUInt64(data, offset + IdOffset) });
                 }
                 if (next == 0) return;
                 offset += size;

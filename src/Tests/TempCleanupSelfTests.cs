@@ -1,5 +1,8 @@
 #if INCLUDE_TESTS
 using System;
+using Tree = IR_Collect.Utils.HandleTreeDelete;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.IO;
 using System.Runtime.InteropServices;
 using IR_Collect.Utils;
@@ -27,12 +30,159 @@ namespace IR_Collect.Tests
             Console.WriteLine("SKIP " + message);
         }
 
+        private static bool TempCleanup_read_denied_file()
+        {
+            string root = CreateTempDir("Case_");
+            string file = Path.Combine(root, "denied.txt");
+            FileSecurity original = null;
+            try
+            {
+                File.WriteAllText(file, "fixture");
+                original = File.GetAccessControl(file, AccessControlSections.Access);
+                var acl = File.GetAccessControl(file, AccessControlSections.Access);
+                using (var user = WindowsIdentity.GetCurrent())
+                    acl.AddAccessRule(new FileSystemAccessRule(user.User, FileSystemRights.ReadData, AccessControlType.Deny));
+                File.SetAccessControl(file, acl);
+                try { File.ReadAllText(file); return false; }
+                catch (UnauthorizedAccessException) { }
+                CaseManager.DeleteOwnedTempDirectory(root);
+                return !Directory.Exists(root);
+            }
+            finally
+            {
+                if (original != null && File.Exists(file))
+                {
+                    original.SetSecurityDescriptorBinaryForm(original.GetSecurityDescriptorBinaryForm(), AccessControlSections.Access);
+                    File.SetAccessControl(file, original);
+                }
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        private static bool TempCleanup_missing()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "Case_" + Guid.NewGuid().ToString("N"));
+            CaseManager.DeleteOwnedTempDirectory(path);
+            return !Directory.Exists(path);
+        }
+
+        private static bool TempCleanup_root_mismatch()
+        {
+            string root = CreateTempDir("Case_");
+            string keep = Path.Combine(root, "keep.txt");
+            try
+            {
+                File.WriteAllText(keep, "safe");
+                Tree.FinalPathForTest = path => path + "_other";
+                CaseManager.DeleteOwnedTempDirectory(root);
+                return false;
+            }
+            catch (UnsafeTreeEntryException ex)
+            {
+                return ex.Message.Contains("unexpected root location") && File.ReadAllText(keep) == "safe";
+            }
+            finally
+            {
+                Tree.FinalPathForTest = null;
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        private static bool TempCleanup_race_swap_plain()
+        {
+            return CheckPlainSwap(true) && CheckPlainSwap(false);
+        }
+
+        private static bool CheckPlainSwap(bool directory)
+        {
+            string root = CreateTempDir("Case_");
+            string sub = Path.Combine(root, directory ? "sub" : "keep.txt");
+            string keep = directory ? Path.Combine(sub, "keep.txt") : sub;
+            try
+            {
+                if (directory) Directory.CreateDirectory(sub);
+                else File.WriteAllText(sub, "old");
+                Tree.BeforeOpenChildForTest = delegate(string path)
+                {
+                    if (path != sub) return;
+                    if (directory)
+                    {
+                        Directory.Move(sub, sub + ".old");
+                        Directory.CreateDirectory(sub);
+                    }
+                    else File.Move(sub, sub + ".old");
+                    File.WriteAllText(keep, "replacement");
+                };
+                CaseManager.DeleteOwnedTempDirectory(root);
+                return false;
+            }
+            catch (UnsafeTreeEntryException ex)
+            {
+                return ex.Message.Contains("entry identity changed") && File.ReadAllText(keep) == "replacement";
+            }
+            finally
+            {
+                Tree.BeforeOpenChildForTest = null;
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        private const int RecordSize = (Tree.NameOffset + 16 + 7) & ~7;
+
+        private static byte[] CleanupRecords(params string[] names)
+        {
+            byte[] data = new byte[RecordSize * names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                int start = i * RecordSize;
+                if (i + 1 < names.Length)
+                    BitConverter.GetBytes(RecordSize).CopyTo(data, start + Tree.NextOffset);
+                byte[] bytes = System.Text.Encoding.Unicode.GetBytes(names[i]);
+                BitConverter.GetBytes(bytes.Length).CopyTo(data, start + Tree.LengthOffset);
+                BitConverter.GetBytes(0xFEDCBA9876543210UL).CopyTo(data, start + Tree.IdOffset);
+                bytes.CopyTo(data, start + Tree.NameOffset);
+            }
+            return data;
+        }
+
+        private static bool RejectCleanupRecord(byte[] data)
+        {
+            try { Tree.ParseNames(data, "fixture", new List<Tree.Entry>()); }
+            catch (UnsafeTreeEntryException) { return true; }
+            return false;
+        }
+
+        private static bool TempCleanup_dir_record_parser()
+        {
+            var entries = new List<Tree.Entry>();
+            Tree.ParseNames(CleanupRecords("test"), "fixture", entries);
+            if (entries.Count != 1 || entries[0].Name != "test" || entries[0].FileId != 0xFEDCBA9876543210UL)
+                return false;
+            entries.Clear();
+            Tree.ParseNames(CleanupRecords(".", "a", "..", "\u6e2c\u8a66"), "fixture", entries);
+            if (entries.Count != 2 || entries[0].Name != "a" || entries[1].Name != "\u6e2c\u8a66") return false;
+            foreach (int next in new[] { RecordSize - 1, Tree.NameOffset - 8, RecordSize * 3 })
+            {
+                byte[] data = CleanupRecords("a", "b");
+                BitConverter.GetBytes(next).CopyTo(data, Tree.NextOffset);
+                if (!RejectCleanupRecord(data)) return false;
+            }
+            foreach (int length in new[] { 3, RecordSize - Tree.NameOffset + 2 })
+            {
+                byte[] data = CleanupRecords("a", "b");
+                BitConverter.GetBytes(length).CopyTo(data, Tree.LengthOffset);
+                if (!RejectCleanupRecord(data)) return false;
+            }
+            return RejectCleanupRecord(new byte[Tree.NameOffset - 1]) && RejectCleanupRecord(CleanupRecords(@"a\b"));
+        }
+
         private static bool TempCleanup_dir_info_layout()
         {
             Type t = typeof(HandleTreeDelete.DirectoryRecord);
             string[] fields = { "NextEntryOffset", "FileAttributes", "FileNameLength", "EaSize",
                 "ShortNameLength", "ShortName", "FileId", "FileName" };
-            int[] offsets = { 0, 56, 60, 64, 68, 70, 96, 104 };
+            int[] offsets = { Tree.NextOffset, Tree.AttributesOffset, Tree.LengthOffset, Tree.EaOffset,
+                Tree.ShortLengthOffset, Tree.ShortNameOffset, Tree.IdOffset, Tree.NameOffset };
             for (int i = 0; i < fields.Length; i++)
                 if (Marshal.OffsetOf(t, fields[i]).ToInt32() != offsets[i]) return false;
             return true;
