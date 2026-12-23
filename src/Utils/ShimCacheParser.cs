@@ -206,7 +206,7 @@ namespace IR_Collect.Utils
         private const string AssumedControlSet = @"Select\Current missing or invalid; assumed ControlSet001.";
 
         // All counters are monotonic. Notes alone can be deduplicated or capped.
-        private static long DiagnosticCount(RegfHive hive)
+        internal static long DiagnosticCount(RegfHive hive)
         {
             return (long)hive.CorruptEntriesSkipped + hive.SubkeyLimitKeys + hive.ValueLimitKeys +
                 hive.ValueDataLimitKeys + hive.OversizedValuesSkipped + (hive.DiagnosticsTruncated ? 1 : 0) +
@@ -595,11 +595,18 @@ namespace IR_Collect.Utils
         [ThreadStatic] internal static Action FailRegForTest;
         [ThreadStatic] internal static bool ThrowAfterStartForTest;
 #endif
-        private const string RunFailure = "reg.exe could not be run: ";
-        private const string ExitUnconfirmed = "; process exit unconfirmed";
+        internal const string RunFailure = "reg.exe could not be run: ";
+        internal const string ExitUnconfirmed = "; process exit unconfirmed";
 
         internal static bool RunReg(string command, out string stdErr, out bool timedOut)
         {
+            string ignored;
+            return RunReg(command, out stdErr, out timedOut, out ignored);
+        }
+
+        internal static bool RunReg(string command, out string stdErr, out bool timedOut, out string stdout)
+        {
+            stdout = "";
             timedOut = false;
 #if INCLUDE_TESTS
             if (FailRegForTest != null)
@@ -645,6 +652,7 @@ namespace IR_Collect.Utils
                     catch (Exception) { stdErr += ExitUnconfirmed; }
                     return false;
                 }
+                stdout = output.Result;
                 stdErr = error.Result;
                 return p.ExitCode == 0;
             }

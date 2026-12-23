@@ -76,11 +76,20 @@ namespace IR_Collect.Analysis
             string hive = tree != null ? tree.AmcachePath : FindFirst(sourceRoot, "Amcache.hve");
             if (hive == null) return;
             AmcacheParseResult parsed = AmcacheParser.ParseHive(hive);
+            if (parsed != null)
+                for (int i = 0; i < Math.Min(3, parsed.OperationalNotes.Count); i++)
+                {
+                    string note = parsed.OperationalNotes[i];
+                    Warn(warnings, note.Length <= 300 ? note : note.Substring(0, 297) + "...");
+                }
             if (parsed == null || (parsed.Files.Count == 0 && parsed.Programs.Count == 0))
             {
-                Warn(warnings, "Amcache.hve present but no rows parsed (Amcache uses 'reg load' = elevation; re-run -analyze elevated for Amcache facts)" + NoteSuffix(parsed != null ? parsed.ParserNotes : null));
+                Warn(warnings, "Amcache.hve present but no rows parsed" + (parsed != null && parsed.RegLoadFailed ? " (reg load fallback failed; elevation may be required)" : "") + NoteSuffix(parsed != null ? parsed.ParserNotes : null));
                 return;
             }
+            if (parsed.RecoveryFailed)
+                Warn(warnings, "Amcache rows come from the offline hive reader after incomplete transaction-log replay (reg load recovery failed" +
+                    (parsed.RegLoadFailed ? "; elevation may be required" : "") + "); recent entries may be missing.");
             ExecutionArtifactCsvWriter.WriteAmcacheCsvs(parsed, progCsv, fileCsv);
         }
 

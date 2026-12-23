@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using IR_Collect.Utils.Regf;
+using Microsoft.Win32;
+using BranchMap = System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<string, string>>;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -41,6 +43,9 @@ namespace IR_Collect.Utils
         public List<string> ParserNotes { get; private set; }
         public bool FallbackUsed { get; set; }
         public bool Incomplete { get; set; }
+        public readonly List<string> OperationalNotes = new List<string>();
+        public bool RegLoadFailed { get; set; }
+        public bool RecoveryFailed { get; set; }
         public bool LogsSkipped { get; set; }
         public bool Failed { get { return FallbackUsed || Incomplete || LogsSkipped; } }
 
@@ -64,42 +69,202 @@ namespace IR_Collect.Utils
                 return result;
             }
 
-            string mountKey = "HKU\\IRCOL_AMCACHE_" + Guid.NewGuid().ToString("N");
+            var reader = new AmcacheParseResult();
+            bool recover;
+            string failure;
+            try { failure = ReadOffline(hivePath, reader, out recover); }
+            catch (Exception ex)
+            {
+                recover = false;
+                failure = "failed: " + Shorten(ex.Message, 200);
+            }
+            if (failure == null && !recover) return reader;
+
+            result.ParserNotes.Add("Offline Amcache reader " +
+                (failure ?? "could not fully replay dirty hive logs") + "; trying reg load.");
+#if INCLUDE_TESTS
+            if (MountForTest != null) result = MountForTest(result);
+            else
+#endif
+                result = ReadMounted(hivePath, result);
+            if (!recover || result.Programs.Count + result.Files.Count > 0) return result;
+
+            reader.RecoveryFailed = true;
+            reader.RegLoadFailed = result.RegLoadFailed;
+            reader.LogsSkipped = result.LogsSkipped;
+            reader.OperationalNotes.AddRange(result.OperationalNotes);
+            reader.ParserNotes.Add("reg load recovery failed: " +
+                (result.ParserNotes.Count > 0 ? Shorten(result.ParserNotes[0], 300) : "no entries"));
+            foreach (string note in result.ParserNotes)
+                if (note.StartsWith(OfflineHiveCopy.LogSkippedPrefix, StringComparison.Ordinal) && !reader.ParserNotes.Contains(note))
+                    reader.ParserNotes.Add(note);
+            return reader;
+        }
+
+#if INCLUDE_TESTS
+        [ThreadStatic] internal static Func<AmcacheParseResult, AmcacheParseResult> MountForTest;
+        [ThreadStatic] internal static int KeyLimitForTest;
+#endif
+        private static string ReadOffline(string path, AmcacheParseResult result, out bool recover)
+        {
+            recover = false;
+            // Same screen as the copy path. A TOCTOU gap remains when TryOpen reopens the file.
+            string refusal;
+            if (!OfflineHiveCopy.CheckSource(path, out refusal))
+            {
+                result.FallbackUsed = true;
+                result.ParserNotes.Add("Hive not read: " + refusal + " Amcache.hve");
+                return null;
+            }
+            RegfHive hive;
+            RegfOpenStatus status;
+            string error;
+            if (!RegfHive.TryOpen(path, out hive, out status, out error))
+                return "open failed (" + status + "): " + Shorten(error ?? "", 200);
+
+            using (hive)
+            {
+                long before = ShimCacheParser.DiagnosticCount(hive);
+                long remaining = 128L * 1024 * 1024;
+                ReadBranches(result, branch => ReadBranch(hive, branch, result, ref remaining));
+                if (result.Incomplete) return null;
+                if (hive.IsStopped || ShimCacheParser.DiagnosticCount(hive) != before)
+                    return "lookup incomplete (corrupt or limited registry entries)";
+                if (hive.ChecksumMismatch) result.ParserNotes.Add("Amcache hive checksum mismatch.");
+                if (hive.IsDirty || hive.LogsApplied || hive.LogsPartiallyApplied)
+                    result.ParserNotes.Add("Dirty Amcache hive: logs " +
+                        (hive.LogsPartiallyApplied ? "partially applied" : hive.LogsApplied ? "applied" : "not applied") +
+                        ". " + hive.DirtyReason);
+                recover = hive.IsDirty && (!hive.LogsApplied || hive.LogsPartiallyApplied) &&
+                    (hive.DirtyReason != RegfLogReplay.ReasonNoLogs ||
+                     OfflineHiveCopy.HasCompanion(path, ".LOG") || OfflineHiveCopy.HasCompanion(path, ".LOG1") ||
+                     OfflineHiveCopy.HasCompanion(path, ".LOG2"));
+                if (OfflineHiveCopy.HasCompanion(path, ".idx")) result.ParserNotes.Add(OfflineHiveCopy.SparseNote);
+                return null;
+            }
+        }
+
+        private static BranchMap ReadBranch(RegfHive hive, string branch, AmcacheParseResult result, ref long remaining)
+        {
+            RegfKey root;
+            if (!hive.TryOpenKey(branch, out root)) return null;
+            int limit = 200000;
+#if INCLUDE_TESTS
+            if (KeyLimitForTest > 0) limit = KeyLimitForTest;
+#endif
+            var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
+            var pending = new Stack<Tuple<RegfKey, string>>();
+            var seen = new HashSet<uint>();
+            pending.Push(Tuple.Create(root, branch));
+            while (pending.Count != 0 && !hive.IsStopped)
+            {
+                var item = pending.Pop();
+                var key = item.Item1;
+                if (!seen.Add(key.CellOffset)) throw new InvalidDataException("Repeated Amcache key");
+                if (seen.Count > limit || item.Item2.Length > 32767) return Limited(result, map);
+                var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var value in key.EnumerateValues())
+                {
+                    remaining -= value.DataLength;
+                    if (remaining < 0) return Limited(result, map);
+                    values[value.Name] = ValueText(value);
+                }
+                if (values.Count != 0) map.Add(item.Item2, values);
+                int skipped;
+                var offsets = key.ReadSubkeyOffsets(limit, out skipped);
+                if (skipped != 0) return Limited(result, map);
+                for (int i = offsets.Length - 1; i >= 0; --i)
+                {
+                    RegfKey child;
+                    if (!key.TryOpenChildByOffset(offsets[i], out child))
+                        throw new InvalidDataException("Unreadable Amcache subkey");
+                    if (pending.Count >= limit) return Limited(result, map);
+                    pending.Push(Tuple.Create(child, item.Item2 + "\\" + child.Name));
+                }
+            }
+            return map;
+        }
+
+        private static BranchMap Limited(AmcacheParseResult result, BranchMap map)
+        {
+            result.Incomplete = true;
+            result.ParserNotes.Add("Amcache key, path or value byte limit reached; results incomplete.");
+            return map;
+        }
+
+        private static string ValueText(RegfValue value)
+        {
+            byte[] data;
+            if (!value.TryReadBytes(out data)) throw new InvalidDataException("Unreadable Amcache value");
+            uint number;
+            if (value.Type == RegfValueType.Dword && data.Length == 4 && value.TryGetDword(out number))
+                return "0x" + number.ToString("x");
+            if (value.Type == RegfValueType.Qword && data.Length == 8)
+                return "0x" + BitConverter.ToUInt64(data, 0).ToString("x");
+            if (data.Length % 2 == 0)
+            {
+                string text;
+                if ((value.Type == RegfValueType.Sz || value.Type == RegfValueType.ExpandSz) && value.TryReadText(out text))
+                    return text;
+                if (value.Type == RegfValueType.MultiSz)
+                {
+                    text = Encoding.Unicode.GetString(data);
+                    int end = text.IndexOf("\0\0", StringComparison.Ordinal);
+                    return (end < 0 ? text : text.Substring(0, end)).TrimEnd('\0').Replace("\0", @"\0");
+                }
+            }
+            return BitConverter.ToString(data).Replace("-", "");
+        }
+
+        private static AmcacheParseResult ReadMounted(string hivePath, AmcacheParseResult result)
+        {
+            string mount = "IRCOL_AMCACHE_" + Guid.NewGuid().ToString("N");
+            string mountFull = "HKU\\" + mount;
             OfflineHiveCopy copy = null;
-            bool mounted = false;
+            bool loaded = false;
             try
             {
-                copy = OfflineHiveCopy.Create(hivePath, result.ParserNotes);
-                if (copy == null) { result.FallbackUsed = true; return result; }
-                result.LogsSkipped = copy.LogsSkipped;
-                string loadErr;
-                if (!RunRegCommand("load \"" + mountKey + "\" \"" + copy.HivePath + "\"", out loadErr))
+                copy = OfflineHiveCopy.Create(hivePath, result.ParserNotes, cleanupNotes: result.OperationalNotes);
+                if (copy == null)
                 {
                     result.FallbackUsed = true;
-                    result.ParserNotes.Add("reg load failed for Amcache hive: " + Shorten(loadErr, 220));
+                    result.ParserNotes.Insert(0, "Amcache hive copy could not be made.");
                     return result;
                 }
-                mounted = true;
-
-                // Modern Amcache (Win10 1607+/Win11) stores programs under Root\InventoryApplication and
-                // files under Root\InventoryApplicationFile. Legacy hives (Win8/early Win10) used
-                // Root\Programs and Root\File. Query the modern branch first and fall back to legacy, so we
-                // are not silently empty on every current host (the legacy-only query was).
-                bool progOk = ParseProgramBranch(result, mountKey + "\\Root\\InventoryApplication");
-                if (!progOk) progOk = ParseProgramBranch(result, mountKey + "\\Root\\Programs");
-                bool fileOk = ParseFileBranch(result, mountKey + "\\Root\\InventoryApplicationFile");
-                if (!fileOk) fileOk = ParseFileBranch(result, mountKey + "\\Root\\File");
-
-                if (!progOk && !fileOk)
+                result.LogsSkipped = copy.LogsSkipped;
+                string loadErr;
+                bool loadTimedOut;
+                if (!ShimCacheParser.RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr, out loadTimedOut))
                 {
                     result.FallbackUsed = true;
-                    result.ParserNotes.Add("No Amcache program/file branch found (looked for modern Root\\InventoryApplication[File] and legacy Root\\Programs / Root\\File).");
+                    // A timeout or a reg.exe start failure is not a privilege problem.
+                    result.RegLoadFailed = !loadTimedOut && !loadErr.StartsWith(ShimCacheParser.RunFailure, StringComparison.Ordinal);
+                    result.ParserNotes.Insert(0, (result.RegLoadFailed ? "reg load failed for Amcache hive (admin?): " : "") + Shorten(loadErr, 200));
+                    if (loadTimedOut)
+                    {
+                        // The load may still complete if reg.exe did not exit, or the mount may be unreadable:
+                        // treat both as mounted so unload is attempted and a failed unload keeps the copy.
+                        loaded = loadErr.Contains(ShimCacheParser.ExitUnconfirmed);
+                        if (!loaded)
+                        {
+                            try { using (var key = Registry.Users.OpenSubKey(mount)) loaded = key != null; }
+                            catch (Exception) { loaded = true; }
+                        }
+                    }
+                    return result;
                 }
-                else if (result.Programs.Count == 0 && result.Files.Count == 0)
+                loaded = true;
+
+                ReadBranches(result, branch =>
                 {
-                    result.FallbackUsed = true;
-                    result.ParserNotes.Add("Amcache branch present but empty after parsing; schema variant?");
-                }
+                    string output, error;
+                    bool timeout;
+                    if (ShimCacheParser.RunReg("query \"" + mountFull + "\\" + branch + "\" /s", out error, out timeout, out output))
+                        return ParseRegQueryMap(output);
+                    if (timeout || error.StartsWith(ShimCacheParser.RunFailure, StringComparison.Ordinal))
+                        throw new IOException(error);
+                    return null;
+                });
             }
             catch (Exception ex)
             {
@@ -111,30 +276,36 @@ namespace IR_Collect.Utils
             {
                 try
                 {
-                    if (mounted)
+                    if (loaded)
                     {
                         string unloadErr;
-                        mounted = !RunRegCommand("unload \"" + mountKey + "\"", out unloadErr);
-                        if (mounted) copy.RecordUnloadFailure(mountKey, unloadErr, result.ParserNotes);
+                        bool timeout;
+                        loaded = !ShimCacheParser.RunReg("unload \"" + mountFull + "\"", out unloadErr, out timeout);
+                        if (loaded) copy.RecordUnloadFailure(mountFull, unloadErr, result.OperationalNotes);
                     }
                 }
-                finally { if (copy != null) copy.Cleanup(mounted, result.ParserNotes); }
+                finally { if (copy != null) copy.Cleanup(loaded, result.OperationalNotes); }
             }
 
             return result;
         }
 
-        // Returns true if the branch key existed and was queried (whether or not rows were extracted),
-        // false if the key is absent — so the caller can fall back to the other schema without flagging
-        // a hard failure.
-        private static bool ParseProgramBranch(AmcacheParseResult result, string branchKey)
+        private static void ReadBranches(AmcacheParseResult result, Func<string, BranchMap> read)
         {
-            string output;
-            string error;
-            if (!RunRegQuery(branchKey, out output, out error))
-                return false;
+            var programs = read(@"Root\InventoryApplication") ?? read(@"Root\Programs");
+            if (programs != null) ParseProgramBranch(result, programs);
+            if (result.Incomplete) return;
+            var files = read(@"Root\InventoryApplicationFile") ?? read(@"Root\File");
+            if (files != null) ParseFileBranch(result, files);
+            if (result.Incomplete || result.Programs.Count + result.Files.Count > 0) return;
+            result.FallbackUsed = true;
+            result.ParserNotes.Add(programs == null && files == null
+                ? @"No Amcache program/file branch found (looked for modern Root\InventoryApplication[File] and legacy Root\Programs / Root\File)."
+                : "Amcache branch present but empty after parsing; schema variant?");
+        }
 
-            var map = ParseRegQueryMap(output);
+        private static void ParseProgramBranch(AmcacheParseResult result, BranchMap map)
+        {
             foreach (var kv in map)
             {
                 var values = kv.Value;
@@ -161,17 +332,10 @@ namespace IR_Collect.Utils
                     ParserNote = "Program row reconstructed from Amcache program branch; fields vary by Windows build."
                 });
             }
-            return true;
         }
 
-        private static bool ParseFileBranch(AmcacheParseResult result, string branchKey)
+        private static void ParseFileBranch(AmcacheParseResult result, BranchMap map)
         {
-            string output;
-            string error;
-            if (!RunRegQuery(branchKey, out output, out error))
-                return false;
-
-            var map = ParseRegQueryMap(output);
             foreach (var kv in map)
             {
                 var values = kv.Value;
@@ -217,7 +381,6 @@ namespace IR_Collect.Utils
                     ParserNote = string.Join("; ", noteParts.ToArray())
                 });
             }
-            return true;
         }
 
         private static Dictionary<string, Dictionary<string, string>> ParseRegQueryMap(string output)
@@ -233,7 +396,9 @@ namespace IR_Collect.Utils
                 string line = raw ?? "";
                 if (line.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase))
                 {
-                    currentKey = line.Trim();
+                    int root = line.IndexOf(@"\Root\", StringComparison.OrdinalIgnoreCase);
+                    currentKey = root < 0 ? null : line.Substring(root + 1).Trim();
+                    if (currentKey == null) continue;
                     if (!result.ContainsKey(currentKey))
                         result[currentKey] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     continue;
@@ -272,48 +437,6 @@ namespace IR_Collect.Utils
                 if (min < 0 || idx < min) min = idx;
             }
             return min;
-        }
-
-        private static bool RunRegQuery(string keyPath, out string output, out string error)
-        {
-            var psi = new ProcessStartInfo(IR_Collect.Collector.CommandHelper.ResolveSystemTool("reg"), "query \"" + keyPath + "\" /s")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            IR_Collect.Collector.CommandHelper.ApplyNoDefaultCurrentDirectoryInExePath(psi);
-            using (var p = Process.Start(psi))
-            {
-                output = p.StandardOutput.ReadToEnd();
-                error = p.StandardError.ReadToEnd();
-                p.WaitForExit();
-                return p.ExitCode == 0;
-            }
-        }
-
-        private static bool RunRegCommand(string command, out string stdErr)
-        {
-            var psi = new ProcessStartInfo(IR_Collect.Collector.CommandHelper.ResolveSystemTool("reg"), command)
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            IR_Collect.Collector.CommandHelper.ApplyNoDefaultCurrentDirectoryInExePath(psi);
-            using (var p = Process.Start(psi))
-            {
-                p.StandardOutput.ReadToEnd();
-                stdErr = p.StandardError.ReadToEnd();
-                p.WaitForExit();
-                return p.ExitCode == 0;
-            }
         }
 
         private static string Pick(Dictionary<string, string> map, params string[] keys)

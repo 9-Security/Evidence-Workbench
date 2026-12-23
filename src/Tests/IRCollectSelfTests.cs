@@ -242,6 +242,16 @@ namespace IR_Collect.Tests
             failed += RunOne("AnalyzeFolder_uac_native_journal_parses_events_and_auth", AnalyzeFolder_uac_native_journal_parses_events_and_auth, sb) ? 0 : 1;
             failed += RunOne("UacJournalReader_synthetic_edge_cases", UacJournalReader_synthetic_edge_cases, sb) ? 0 : 1;
             failed += JournalSelfTests.RunAll(sb);
+            failed += RunOne("Amcache_offline_modern", () => CheckOfflineAmcache("modern"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_legacy", () => CheckOfflineAmcache("legacy"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_absent", () => CheckOfflineAmcache("absent"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_corrupt", () => CheckOfflineAmcache("corrupt"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_garbage", () => CheckOfflineAmcache("garbage"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_replay", () => CheckOfflineAmcache("replay"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_recovery", () => CheckOfflineAmcache("recovery"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_junction", () => CheckOfflineAmcache("junction"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_idx", () => CheckOfflineAmcache("idx"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_cap", () => CheckOfflineAmcache("cap"), sb) ? 0 : 1;
             failed += RunOne("Amcache_copy_failures", AmcacheCopyFailures, sb) ? 0 : 1;
             failed += RunOne("RawNtfs_synthetic", RawNtfsSelfTests.Run, sb) ? 0 : 1;
             failed += RunOne("TreeJumpLists", TreeJumpLists, sb) ? 0 : 1;
@@ -2000,6 +2010,99 @@ namespace IR_Collect.Tests
             catch
             {
                 return false;
+            }
+        }
+
+        private static bool CheckOfflineAmcache(string scenario)
+        {
+            string dir = CreateTempDir("IRCollectAmcache_");
+            int attempts = 0;
+            ShimCacheParser.FailRegForTest = () => attempts++;
+            try
+            {
+                string path = Path.Combine(dir, "Amcache.hve");
+                var builder = new SyntheticRegfBuilder();
+                bool legacy = scenario == "legacy";
+                string program = legacy ? @"Root\Programs" : @"Root\InventoryApplication";
+                string file = legacy ? @"Root\File" : @"Root\InventoryApplicationFile";
+                string hash = new string('a', 40);
+                var name = SyntheticRegfValue.Sz("Name", "Tool");
+                if (scenario != "absent")
+                {
+                    var leaf = builder.Root.EnsurePath(program + @"\parent\leaf");
+                    leaf.AddValue(name);
+                    leaf.AddValue(SyntheticRegfValue.ExpandSz("Publisher", "%TEMP%"));
+                    leaf.AddValue(SyntheticRegfValue.MultiSz("ProductName", "one", "two"));
+                    leaf.AddValue(SyntheticRegfValue.Dword("Version", 15));
+                    leaf.AddValue(SyntheticRegfValue.Qword("InstallDate", 0x100000001UL));
+                    leaf.AddValue(SyntheticRegfValue.Binary("ProgramId", new byte[] { 0, 255 }));
+                    var item = builder.Root.EnsurePath(file + @"\item");
+                    item.AddValue(SyntheticRegfValue.Sz("FileId", "0000" + hash));
+                    item.AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", @"c:\tool.exe"));
+                }
+                if (scenario == "replay" || scenario == "recovery")
+                {
+                    builder.PrimarySequence = 11;
+                    builder.SecondarySequence = 10;
+                    if (scenario == "replay")
+                    {
+                        var after = builder.Build();
+                        name.Data = SyntheticRegfValue.Sz("Name", "Gone").Data;
+                        var entry = SyntheticRegfLogBuilder.DiffHivesToEntry(10, builder.Build(), after);
+                        File.WriteAllBytes(path + ".LOG1", SyntheticRegfLogBuilder.BuildNewFormatLog(10, entry));
+                    }
+                    else File.WriteAllBytes(path + ".LOG1", SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));
+                }
+                var bytes = builder.Build();
+                if (scenario == "corrupt")
+                    BitConverter.GetBytes(uint.MaxValue).CopyTo(bytes, 4100 + (int)builder.Root.EnsurePath(program).WrittenOffset + 0x1c);
+                File.WriteAllBytes(path, scenario == "garbage" ? new byte[10] : bytes);
+                if (scenario == "junction")
+                {
+                    string link = dir + "_link";
+                    if (!TryRunMklink("/J \"" + link + "\" \"" + dir + "\"")) return false;
+                    try
+                    {
+                        var refused = AmcacheParser.ParseHive(Path.Combine(link, "Amcache.hve"));
+                        return attempts == 0 && refused.Failed && refused.ParserNotes.Single().StartsWith("Hive not read: ");
+                    }
+                    finally { Directory.Delete(link); }
+                }
+                if (scenario == "idx")
+                {
+                    Directory.CreateDirectory(path + ".idx");
+                    var notes = new List<string>();
+                    var copy = OfflineHiveCopy.Create(path, notes);
+                    if (copy == null) return false;
+                    try { if (copy.LogsSkipped || notes.Any(n => n.StartsWith(OfflineHiveCopy.LogSkippedPrefix))) return false; }
+                    finally { copy.Cleanup(false, notes); }
+                }
+                if (scenario == "cap") AmcacheParser.KeyLimitForTest = 1;
+                var result = AmcacheParser.ParseHive(path);
+                if (scenario == "corrupt" || scenario == "garbage") return attempts == 1 && result.RegLoadFailed;
+                if (scenario == "recovery")
+                {
+                    var warnings = new List<string>();
+                    RawArtifactCsvDeriver.DeriveInto(dir, warnings);
+                    return attempts == 2 && result.RecoveryFailed && result.Files.Count == 1 &&
+                        warnings.Any(w => w.Contains("Amcache rows come from the offline hive reader") && w.Contains("elevation may be required"));
+                }
+                if (attempts != 0) return false;
+                if (scenario == "cap") return result.Incomplete && result.ParserNotes.Single().Contains("limit");
+                if (scenario == "absent") return result.Failed && result.ParserNotes.Single().StartsWith("No Amcache program/file branch");
+                var p = result.Programs.Single();
+                var f = result.Files.Single();
+                return !result.Failed && (scenario == "replay" || result.ParserNotes.Count == 0) &&
+                    p.RegistryKey == program + @"\parent\leaf" && f.RegistryKey == file + @"\item" &&
+                    p.ProgramName == "Tool" && p.Publisher == "%TEMP%" && p.ProductName == @"one\0two" &&
+                    p.Version == "0xf" && p.InstallDate == "0x100000001" && p.ProgramId == "00FF" &&
+                    f.Hash == hash && f.Path == @"c:\tool.exe";
+            }
+            finally
+            {
+                AmcacheParser.KeyLimitForTest = 0;
+                ShimCacheParser.FailRegForTest = null;
+                Directory.Delete(dir, true);
             }
         }
 
