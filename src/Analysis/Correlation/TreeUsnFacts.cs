@@ -77,7 +77,7 @@ namespace IR_Collect.Analysis.Correlation
             if (scan.OlderRecords > 0)
             {
                 string notice = string.Format(CultureInfo.InvariantCulture,
-                    "{0:N0} older record(s) beyond the newest {1:N0}; {2:N0} older create/delete/rename record(s) were kept and {3:N0} other older record(s) were not read.",
+                    "{0:N0} older record(s) beyond the newest {1:N0}; {2:N0} older create/delete/rename record(s) were kept and {3:N0} other older record(s) were not retained.",
                     scan.OlderRecords, scan.Records.Count - scan.KeptOlderKeys, scan.KeptOlderKeys,
                     scan.OlderRecords - scan.KeptOlderKeys - scan.DroppedOlderKeys);
                 if (scan.DroppedOlderKeys > 0)
@@ -110,8 +110,13 @@ namespace IR_Collect.Analysis.Correlation
 
             try
             {
-                bool pathCharBudgetHit;
-                EmitFacts(scan.Records, origPath, hasMft, resolver, store, out pathCharBudgetHit);
+                // Resolve in the original window order before older keys consume shared budgets.
+                int split = scan.KeptOlderKeys;
+                var recent = split == 0 ? store.Facts : new List<Fact>(scan.Records.Count - split);
+                bool pathCharBudgetHit = false;
+                long emittedPathChars = 0;
+                EmitFacts(scan.Records, split, scan.Records.Count, "TreeUsn_", origPath, hasMft,
+                    resolver, recent, ref emittedPathChars, ref pathCharBudgetHit);
                 if (pathCharBudgetHit)
                 {
                     AddWarning(data, WarningPrefix + "stopped emitting full paths after reaching the 64 Mi character Path limit; remaining facts have FileName only.");
@@ -126,6 +131,18 @@ namespace IR_Collect.Analysis.Correlation
                     {
                         AddWarning(data, WarningPrefix + "stopped resolving paths from $MFT after reaching the 1 GiB MFT read limit; remaining facts have FileName only.");
                     }
+                }
+                if (split > 0)
+                {
+                    int lost = EmitFacts(scan.Records, 0, split, "TreeUsnOld_", origPath, hasMft,
+                        resolver, store.Facts, ref emittedPathChars, ref pathCharBudgetHit);
+                    store.Facts.AddRange(recent);
+                    if (lost > 0)
+                        AddWarning(data, WarningPrefix + lost.ToString("N0", CultureInfo.InvariantCulture) +
+                            " older create/delete/rename record(s) have FileName only due to Path or $MFT read limits.");
+                }
+                if (resolver != null)
+                {
                     if (resolver.ReadErrorHit)
                     {
                         store.NormalizationIncomplete = true;
@@ -146,23 +163,23 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private static void EmitFacts(
-            List<TreeUsnRecord> records,
+        private static int EmitFacts(
+            List<TreeUsnRecord> records, int start, int end, string idPrefix,
             string origPath,
             bool hasMft,
             TreeUsnMftPathResolver resolver,
-            FactStore store,
-            out bool pathCharBudgetHit)
+            List<Fact> destination,
+            ref long emittedPathChars, ref bool pathCharBudgetHit)
         {
-            pathCharBudgetHit = false;
+            int lost = 0;
             long maxEmittedPathChars = MaxEmittedPathChars;
 #if INCLUDE_TESTS
             if (MaxEmittedPathCharsForTest.HasValue && MaxEmittedPathCharsForTest.Value >= 0L)
                 maxEmittedPathChars = MaxEmittedPathCharsForTest.Value;
 #endif
-            long emittedPathChars = 0L;
+
             string safeSourceFile = ShellItemHelpers.BoundAndSanitize(origPath, MaxRawRefChars);
-            for (int i = 0; i < records.Count; i++)
+            for (int i = start; i < end; i++)
             {
                 TreeUsnRecord rec = records[i];
                 DateTime time = TreeUsnJournalReader.DecodeUsnFileTime(rec.FileTime);
@@ -222,13 +239,17 @@ namespace IR_Collect.Analysis.Correlation
                         }
                         else
                         {
+                            if (resolver.LastLookupBlockedByBudget)
+                                lost++;
                             parentPathNote = "<unknown>";
                         }
                     }
                 }
+                if (stoppedByPathCharBudget)
+                    lost++;
 
                 var fact = new Fact(
-                    "TreeUsn_" + i.ToString(CultureInfo.InvariantCulture),
+                    idPrefix + (i - start).ToString(CultureInfo.InvariantCulture),
                     time,
                     UsnNormalizer.SourceName,
                     UsnNormalizer.MapReasonToAction(reason));
@@ -286,8 +307,9 @@ namespace IR_Collect.Analysis.Correlation
                     fact.AddEntity("UsnReason", reason);
                 fact.AddEntity("FileReference", fileRef);
 
-                store.Facts.Add(fact);
+                destination.Add(fact);
             }
+            return lost;
         }
 
         private static string EscapeDetailsValue(string value)

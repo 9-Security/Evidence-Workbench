@@ -258,7 +258,7 @@ namespace IR_Collect.Tests
                 var mixed = newCase();
                 var kept = read(mixed);
                 const string prefix = "USN journal: 6 older record(s) beyond the newest 2; ";
-                const string suffix = " older create/delete/rename record(s) were kept and 3 other older record(s) were not read.";
+                const string suffix = " older create/delete/rename record(s) were kept and 3 other older record(s) were not retained.";
                 if (full.Count != 8 || kept.Count != 5 || !mixed.LoadWarnings.Contains(prefix + "3" + suffix))
                     return LogFailCheck(log, "TreeUsn_OlderKeys", string.Join(" | ", mixed.LoadWarnings.ToArray()));
                 int[] indices = { 0, 3, 5, 6, 7 };
@@ -343,7 +343,7 @@ namespace IR_Collect.Tests
                 FactStore store = FactStore.BuildFromCase(data);
                 List<Fact> usnFacts = store.Facts.Where(f => f.Source == UsnNormalizer.SourceName).ToList();
                 int autorunCount = store.Facts.Count(f => f.Source == AutorunNormalizer.SourceName);
-                const string expectedNotice = "USN journal: 5 older record(s) beyond the newest 50,000; 0 older create/delete/rename record(s) were kept and 5 other older record(s) were not read.";
+                const string expectedNotice = "USN journal: 5 older record(s) beyond the newest 50,000; 0 older create/delete/rename record(s) were kept and 5 other older record(s) were not retained.";
 
                 bool ringOk = usnFacts.Count == 50000 &&
                     autorunCount == 1 &&

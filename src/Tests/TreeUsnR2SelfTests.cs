@@ -482,6 +482,63 @@ namespace IR_Collect.Tests
                 ulong dirBFrn = TreeUsnTestHelpers.MakeFrn(20UL, 2);
                 ulong rootFrn = TreeUsnTestHelpers.MakeFrn(5UL, 5);
 
+                // Compare each constrained mixed journal with its newest-only baseline.
+                string priorityJ = Path.Combine(root, "priority_$J");
+                try
+                {
+                    TreeUsnJournalReader.MaxKeptRecordsForTest = 2;
+                    TreeUsnMftPathResolver.MaxCachedDirectoriesForTest = 2;
+                    foreach (string limit in new[] { "chars", "records", "bytes" })
+                    {
+                        TreeUsnFacts.MaxEmittedPathCharsForTest = limit == "chars" ? 16L : 100L;
+                        TreeUsnMftPathResolver.MaxMftRecordReadsForTest = limit == "records" ? 2 : 100;
+                        TreeUsnMftPathResolver.MaxMftBytesReadForTest = limit == "bytes" ? 0x30L + 2 * 1024 : 100000L;
+                        List<Fact> baseline = null;
+                        for (int older = 0; older <= 2; older += 2)
+                        {
+                            using (var ms = new MemoryStream())
+                            {
+                                for (int k = 2 - older; k < 4; k++)
+                                    TreeUsnTestHelpers.WritePageAligned(ms, TreeUsnTestHelpers.BuildV2Record(
+                                        TreeUsnTestHelpers.MakeFrn((ulong)(100 + k), 1),
+                                        k < 2 ? dirBFrn : TreeUsnTestHelpers.MakeFrn(10UL, 1),
+                                        100L + k, ts.ToFileTimeUtc(), 0x80000100u, 0x20u, "f" + k));
+                                TreeUsnTestHelpers.PadToPageBoundary(ms);
+                                File.WriteAllBytes(priorityJ, ms.ToArray());
+                            }
+                            var data = new CaseData { ExtractPath = root, WindowsTree = new WindowsTree
+                                { MftPath = mftPath, UsnJournalPath = priorityJ, DriveLetter = "C" } };
+                            var rows = FactStore.BuildFromCase(data).Facts.Where(f => f.Source == UsnNormalizer.SourceName).ToList();
+                            if (rows.Count != older + 2)
+                                return LogFailCheck(log, "TreeUsn_PriorityCount", limit);
+                            if (older == 0)
+                            {
+                                baseline = rows;
+                                continue;
+                            }
+                            for (int k = 0; k < 2; k++)
+                            {
+                                string path = TaskEntity(baseline[k], "Path");
+                                if (string.IsNullOrEmpty(path) || TaskEntity(rows[k + 2], "Path") != path ||
+                                    rows[k + 2].Id != baseline[k].Id || rows[k].Id != "TreeUsnOld_" + k ||
+                                    TaskEntity(rows[k], "Path") != null || TaskEntity(rows[k], "FileName") != "f" + k ||
+                                    data.LoadWarnings.Count != 2 || !data.LoadWarnings.Any(w => w.StartsWith(
+                                        "USN journal: 2 older create/delete/rename record(s) have FileName only")))
+                                    return LogFailCheck(log, "TreeUsn_Priority", limit + " " + path + " " +
+                                        string.Join(" | ", data.LoadWarnings.ToArray()));
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    TreeUsnJournalReader.MaxKeptRecordsForTest = null;
+                    TreeUsnMftPathResolver.MaxCachedDirectoriesForTest = null;
+                    TreeUsnFacts.MaxEmittedPathCharsForTest = null;
+                    TreeUsnMftPathResolver.MaxMftRecordReadsForTest = null;
+                    TreeUsnMftPathResolver.MaxMftBytesReadForTest = null;
+                }
+
                 // 1. Aggregate emitted-path budget reached -> later facts FileName only + ParentPath=<unknown> + notice.
                 string budgetJ = Path.Combine(root, "budget_$J");
                 using (var ms = new MemoryStream())
