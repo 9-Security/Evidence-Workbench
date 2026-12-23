@@ -36,7 +36,7 @@ namespace IR_Collect.Analysis.Correlation
             if (key != null && key.Name.Length == 8 &&
                 uint.TryParse(key.Name, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rid) &&
                 ((path == UsersPath + "\\" + key.Name && (name == "F" || name == "V")) ||
-                 (path == AliasesPath + "\\" + key.Name && name == "C")) &&
+                 (string.Equals(path, AliasesPath + "\\" + key.Name, StringComparison.OrdinalIgnoreCase) && name == "C")) &&
                 key.TryFindValue(name, out value))
                 return value;
             _samIncomplete = true;
@@ -263,6 +263,7 @@ namespace IR_Collect.Analysis.Correlation
             var byName = new Dictionary<string, RegfKey>(StringComparer.OrdinalIgnoreCase);
             if (users.TryOpenSubkey("Names", out names))
                 foreach (var name in SamChildren(names, 10000, file)) byName[name.Name] = name;
+            else _samIncomplete = true;
             int count = 0;
             foreach (var key in SamChildren(users, 10001, file))
             {
@@ -290,7 +291,7 @@ namespace IR_Collect.Analysis.Correlation
                 if (user.Length == 0 || user != user.Trim() || user.IndexOfAny("\"/\\[]:;|=,+*?<>".ToCharArray()) >= 0)
                 { user = ""; _samIncomplete = true; }
                 string sid = domain == null ? null : domain + "-" + rid;
-                if (sid != null && user.Length != 0) accounts[sid] = user;
+
                 ushort flags = BitConverter.ToUInt16(f, 56);
                 string details = "User=" + SamDisplay(fields[0]) + "; FullName=" + SamDisplay(fields[1]) +
                     "; Comment=" + SamDisplay(fields[2]) + "; RID=" + rid + "; SID=" + (sid ?? "...-" + rid) +
@@ -299,13 +300,20 @@ namespace IR_Collect.Analysis.Correlation
                 int before = _samSeq;
                 RegfKey named;
                 RegfValue mapping;
-                if (user.Length != 0 && byName.TryGetValue(user, out named) &&
-                    named.TryFindValue("", out mapping) && (uint)mapping.Type == rid)
+                if (user.Length == 0 || !byName.TryGetValue(user, out named) ||
+                     !named.TryFindValue("", out mapping))
+                    _samIncomplete = true;
+                else if ((uint)mapping.Type != rid)
+                {
+                    _samIncomplete = true;
+                    user = "";
+                }
+                else
                 {
                     SamFact(store, file, UsersPath + "\\Names\\" + user, named.LastWritten, "AccountCreated", details, user, true, sid: sid);
                     if (SamStop(file)) return;
                 }
-                else if (user.Length != 0 && byName.ContainsKey(user)) _samIncomplete = true;
+                if (sid != null && user.Length != 0) accounts[sid] = user;
                 string[] actions = { "LastLogon", "PasswordLastSet", "AccountExpires", "LastFailedLogon" };
                 int index = 0;
                 foreach (int offset in new int[] { 8, 24, 32, 40 })

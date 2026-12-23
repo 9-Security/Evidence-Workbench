@@ -111,6 +111,7 @@ namespace IR_Collect.Utils.Regf
         private long[] _rangeSegments;
 
 #if INCLUDE_TESTS
+        internal static System.Action WholeValueRead;
         internal static System.Action<string, int, int> RangeRead;
 #endif
         internal byte[] ReadRange(int start, int count)
@@ -161,6 +162,9 @@ namespace IR_Collect.Utils.Regf
 
         public bool TryReadText(out string text)
         {
+#if INCLUDE_TESTS
+            if (WholeValueRead != null) WholeValueRead();
+#endif
             text = "";
             if (!IsTextType)
                 return false;
@@ -192,6 +196,9 @@ namespace IR_Collect.Utils.Regf
 
         private bool TryEnsureData(out byte[] data)
         {
+#if INCLUDE_TESTS
+            if (WholeValueRead != null) WholeValueRead();
+#endif
             data = null;
             if (_dataLoaded)
             {

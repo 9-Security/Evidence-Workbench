@@ -49,6 +49,8 @@ namespace IR_Collect.Tests
                     entry += 12;
                 }
                 Encoding.Unicode.GetBytes(marker).CopyTo(v, 260);
+                v[0x9C] = v[0xA8] = 260 - 204;
+                v[0xA0] = v[0xAC] = (byte)(marker.Length * 2);
                 for (; entry <= 0x90; entry += 12) v[entry] = (byte)pos;
                 if (fault == "forged") { v[40] = 36; v[48] = 80; }
                 if (fault == "full") v[228] = 1;
@@ -67,7 +69,7 @@ namespace IR_Collect.Tests
                 if ((fault == "duplicate" || fault == "badFirst" || fault == "badLast") && i == 0)
                     b.Root.EnsurePath(account + @"\Users").AddSubkey("000003e8")
                         .AddValue(SyntheticRegfValue.Binary("F", fault == "badLast" ? new byte[32] : f)).AddValue(SyntheticRegfValue.Binary("V", v));
-                if (!untimed) b.Root.EnsurePath(account + @"\Users\Names\" + user.Replace(';', ','), time)
+                if (!untimed && fault != "missing") b.Root.EnsurePath(account + @"\Users\Names\" + user.Replace(';', ','), time)
                     .AddValue(new SyntheticRegfValue { Name = fault == "literal" ? "(Default)" : "", Type = (RegfValueType)(fault == "rid" ? 42 : 1000 + i), Data = new byte[0] });
             }
             var c = new byte[108];
@@ -78,7 +80,7 @@ namespace IR_Collect.Tests
             c[81] = c[87] = 5;
             c[88] = 21;
             BitConverter.GetBytes(1000).CopyTo(c, 104);
-            b.Root.EnsurePath(@"SAM\Domains\Builtin\Aliases\00000220", time).AddValue(SyntheticRegfValue.Binary("C", c));
+            b.Root.EnsurePath(@"SAM\Domains\Builtin\Aliases\0000022b", time).AddValue(SyntheticRegfValue.Binary("C", c));
             return b.Build();
         }
 
@@ -108,6 +110,8 @@ namespace IR_Collect.Tests
                 if (FactStoreBuildCoordinator.BuildConfigFingerprint(data, 15) ==
                     FactStoreBuildCoordinator.BuildConfigFingerprint(data)) throw new Exception("SAM cache revision");
                 var limited = new FactStore();
+                bool wholeRead = false;
+                RegfValue.WholeValueRead = () => wholeRead = true;
                 var touched = new List<string>();
                 TreeRegistryFacts.SamLookup = (path, name) => touched.Add(name);
                 TreeRegistryFacts.LoadSamWithBudgetForTest(file, limited, 2);
@@ -123,7 +127,7 @@ namespace IR_Collect.Tests
                 if (string.Join(",", ranges) != "V16/24" + accountReads + accountReads + ",C40/12,C16/8,C52/28,C80/8,C88/20")
                     throw new Exception(string.Join(",", ranges));
                 if (reads.Count != 6 || reads.Any(r => !System.Text.RegularExpressions.Regex.IsMatch(r,
-                    @"^SAM\\Domains\\(Account:V|Account\\Users\\000003E[89]:[FV]|Builtin\\Aliases\\00000220:C)$")))
+                    @"^SAM\\Domains\\(Account:V|Account\\Users\\000003E[89]:[FV]|Builtin\\Aliases\\0000022B:C)$")))
                     throw new Exception("SAM allowlist " + reads.Count);
                 if (store.Facts.Count != 10 || store.NormalizationIncomplete ||
                     !store.Facts.Any(f => f.Action == "GroupMembership" && f.Details.Contains("S-1-5-21-0-0-0-1000")) ||
@@ -179,7 +183,7 @@ namespace IR_Collect.Tests
                     if (store.Facts.Count != 10 ||
                         store.Facts.Count(f => f.Action == "LastLogon") != 1) throw new Exception("SAM duplicate RID");
                 }
-                foreach (string fault in new[] { "literal", "forged", "overrun", "identity", "nul", "control", "surrogate", "rid" })
+                foreach (string fault in new[] { "missing", "literal", "forged", "overrun", "identity", "nul", "control", "surrogate", "rid" })
                 {
                     File.WriteAllBytes(file, SamFixture(false, false, fault: fault));
                     ranges.Clear();
@@ -190,7 +194,7 @@ namespace IR_Collect.Tests
                         "V16/24" + headers + headers + ",C40/12,C16/8,C52/28,C80/8,C88/20")
                         throw new Exception("SAM comment bounds");
                     if (!store.NormalizationIncomplete || store.Facts.Count != 8 || store.Facts.Any(f => f.Action == "AccountCreated") ||
-                        (fault != "rid" && fault != "literal" && (
+                        (fault != "missing" && fault != "literal" && (
                             store.Facts.Any(f => f.EntityRefs.Any(e => e.Type == "User")))))
                         throw new Exception("SAM " + fault);
                     json = new StringWriter();
@@ -227,6 +231,7 @@ namespace IR_Collect.Tests
                 File.WriteAllBytes(file, SamFixture(false, true));
                 store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
+                if (wholeRead) throw new Exception("SAM whole value read");
                 var big = new SyntheticRegfBuilder { MinorVersion = 5 };
                 byte[] bytes = new byte[18000];
                 bytes[16343] = 7;
@@ -247,7 +252,7 @@ namespace IR_Collect.Tests
                 return store.NormalizationIncomplete && data.LoadWarnings.Any(w => w.StartsWith("SAM:")) &&
                     store.Facts.Count == 5 && !store.Facts.Any(f => f.Details.Contains("memo") || f.Details.Contains("guest"));
             }
-            finally { RegfValue.RangeRead = null; TreeRegistryFacts.SamLookup = null; TryDeleteDir(root); }
+            finally { RegfValue.WholeValueRead = null; RegfValue.RangeRead = null; TreeRegistryFacts.SamLookup = null; TryDeleteDir(root); }
         }
     }
 }
