@@ -279,6 +279,7 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_dupvalue", () => CheckOfflineAmcache("dupvalue"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_dupchild", () => CheckOfflineAmcache("dupchild"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_mountthrow", () => CheckOfflineAmcache("mountthrow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_badsibling", () => CheckOfflineAmcache("badsibling"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_programthrow", () => CheckOfflineAmcache("programthrow"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_offdup", () => CheckOfflineAmcache("offdup"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_duplicate", () => CheckOfflineAmcache("duplicate"), sb) ? 0 : 1;
@@ -2123,8 +2124,10 @@ namespace IR_Collect.Tests
                         string[] children = new string[0];
                         if (mountedOnly)
                         {
-                            if (key == program) children = scenario == "dupchild" ? new[] { "item", "ITEM" } : new[] { "one", "two", "bad" };
+                            if (key == program) children = scenario == "dupchild" ? new[] { "item", "ITEM" } : new[] { "one", "bad", "two" };
                             else if (key == program + @"\bad") throw new IOException("child open failed");
+                            else if (key == file) children = new[] { "item" };
+                            else if (key == file + @"\item") values.Add("LowerCaseLongPath", @"c:\tool.exe");
                             else values.Add("Name", "Child");
                         }
                         else if (scenario == "duplicate")
@@ -2270,8 +2273,11 @@ namespace IR_Collect.Tests
                     builder.Root.EnsurePath(program + @"\parent\leaf").AddValue(SyntheticRegfValue.Sz("NAME", "Last"));
                 if (scenario == "offdup")
                     builder.Root.EnsurePath(file).AddSubkey("ITEM").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "bad.exe"));
-                var damaged = scenario == "programthrow" ? builder.Root.EnsurePath(program + @"\parent") :
+                var damaged = scenario == "badsibling" ? builder.Root.EnsurePath(file + @"\broken") :
+                    scenario == "programthrow" ? builder.Root.EnsurePath(program + @"\parent") :
                     scenario == "samebranch" ? builder.Root.EnsurePath(file + @"\item\broken") : null;
+                if (scenario == "badsibling")
+                    builder.Root.EnsurePath(file + @"\after").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "after.exe"));
                 var bytes = builder.Build();
                 if (damaged != null) bytes[4100 + (int)damaged.WrittenOffset] = 0;
                 if (broken) bytes[4100 + (int)builder.Root.EnsurePath(file + @"\item").WrittenOffset] = 0;
@@ -2304,10 +2310,11 @@ namespace IR_Collect.Tests
                 if (scenario == "dupvalue") return attempts == 0 && result.Incomplete && result.Programs.Single().ProgramName == "Tool";
                 if (scenario == "offdup") return attempts == 0 && result.Incomplete && result.Files.Single().RegistryKey == file + @"\item";
                 if (scenario == "mountthrow") return result.Incomplete && result.Programs.Count == 2 &&
+                    result.Files.Single().RegistryKey == file + @"\item" &&
                     result.ParserNotes.Any(n => n.Contains("child open failed"));
                 if (scenario == "dupchild") return attempts == 2 && result.Incomplete &&
                     result.Programs.Single().RegistryKey == program + @"\item" && result.ParserNotes.Any(n => n.Contains("limit"));
-                if (damaged != null) return result.Files.Count == 1 && result.Incomplete && attempts == 1 &&
+                if (damaged != null) return result.Files.Count == (scenario == "badsibling" ? 2 : 1) && result.Incomplete && attempts == 1 &&
                     result.RecoveryFailed && !result.DirtyReplayFailed && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey"));
                 if (broken) return result.Programs.Single().ProgramName == "Tool" && result.Incomplete &&
                     (scenario == "limitthrow" ? attempts == 0 && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey")) : attempts == 1 && result.RecoveryFailed &&

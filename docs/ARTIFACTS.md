@@ -156,7 +156,7 @@ Tree shortcut parsing bounds each single-handle read to 1 MiB + 1 bytes and reje
 
 Archive intake moves a file aside only when Windows cannot hold its staging path. A hive whose transaction logs have longer names can, in rare cases at that limit, be placed apart from them; the hive is then read without its logs.
 
-Both Amcache readers skip subsequent case-insensitive duplicate value names within a key and mark the parse incomplete. Mounted traversal also skips duplicate sibling names and marks the parse incomplete.
+Both Amcache readers skip subsequent case-insensitive duplicate value names within a key and mark the parse incomplete. Mounted traversal also skips duplicate sibling names and marks the parse incomplete. When sibling names differ only in case, a mounted lookup may resolve to either key, so the retained path casing may differ from the key that supplied the values.
 
 Amcache transaction sidecars `Amcache.hve.LOG1` and `Amcache.hve.LOG2` are retained beside the hive when present and included in imported case artifact lists. No `.blf` or `.regtrans-ms` files are collected by this acquisition path.
 

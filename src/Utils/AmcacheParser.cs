@@ -150,7 +150,6 @@ namespace IR_Collect.Utils
                 if (PathsForTest > 0) budget.Paths = PathsForTest;
                 if (OutputForTest > 0) budget.Output = OutputForTest;
 #endif
-                string traversalFailure = null;
                 try
                 {
                     ReadBranches(result, branch =>
@@ -159,14 +158,14 @@ namespace IR_Collect.Utils
                         try { return ReadBranch(hive, branch, result, budget, map); }
                         catch (Exception ex)
                         {
-                            traversalFailure += (traversalFailure == null ? "" : "; ") + "failed: " + Shorten(ex.Message, 200);
+                            budget.RecordFailure(ex);
                             return map;
                         }
-                    }, () => traversalFailure != null);
+                    }, () => budget.Failure != null);
                 }
                 catch (Exception ex)
                 {
-                    traversalFailure += (traversalFailure == null ? "" : "; ") + "failed: " + Shorten(ex.Message, 200);
+                    budget.RecordFailure(ex);
                 }
                 ReportDepth(result, budget);
                 if (hive.ChecksumMismatch) result.ParserNotes.Add("Amcache hive checksum mismatch.");
@@ -177,10 +176,10 @@ namespace IR_Collect.Utils
                 if (ReaderLimited(hive)) Limited(result, null);
                 if (result.Incomplete)
                 {
-                    if (traversalFailure != null) result.ParserNotes.Add("Offline Amcache reader " + traversalFailure);
+                    if (budget.Failure != null) result.ParserNotes.Add("Offline Amcache reader " + budget.Failure);
                     return null;
                 }
-                if (traversalFailure != null) return traversalFailure;
+                if (budget.Failure != null) return "failed: " + budget.Failure;
                 if (hive.IsStopped || ShimCacheParser.DiagnosticCount(hive) != before)
                     return "lookup incomplete (corrupt or limited registry entries)";
                 recover = hive.IsDirty && (!hive.LogsApplied || hive.LogsPartiallyApplied) &&
@@ -212,6 +211,13 @@ namespace IR_Collect.Utils
             public int Paths = 16 * 1024 * 1024;
             public int Output = 32 * 1024 * 1024;
             public long Skipped, Links;
+
+            // Bound diagnostics even when every sibling is unreadable.
+            public string Failure;
+            public void RecordFailure(Exception ex)
+            {
+                if (Failure == null) Failure = Shorten(ex.Message, 200) ?? "";
+            }
         }
 
         private sealed class Frame
@@ -242,61 +248,69 @@ namespace IR_Collect.Utils
             while (pending.Count != 0 && !hive.IsStopped)
             {
                 var item = pending.Pop();
-                var key = item.Key;
-                if (!seen.Add(key.CellOffset)) throw new InvalidDataException("Repeated Amcache key");
-                if (seen.Count > limit) return Limited(result, map);
-                var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var value in key.EnumerateValues())
+                try
                 {
-                    if ((budget.Paths -= value.Name.Length) < 0) return Limited(result, map);
-                    if (value.Name.IndexOf('\0') >= 0 || !names.Add(value.Name)) { Limited(result, map); continue; }
-                    switch (value.Type)
+                    var key = item.Key;
+                    if (!seen.Add(key.CellOffset)) throw new InvalidDataException("Repeated Amcache key");
+                    if (seen.Count > limit) return Limited(result, map);
+                    var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var value in key.EnumerateValues())
                     {
-                        case RegfValueType.Sz:
-                        case RegfValueType.ExpandSz:
-                        case RegfValueType.MultiSz:
-                        case RegfValueType.Dword:
-                        case RegfValueType.Qword:
-                        case RegfValueType.Binary:
-                            break;
-                        default: continue;
+                        if ((budget.Paths -= value.Name.Length) < 0) return Limited(result, map);
+                        if (value.Name.IndexOf('\0') >= 0 || !names.Add(value.Name)) { Limited(result, map); continue; }
+                        switch (value.Type)
+                        {
+                            case RegfValueType.Sz:
+                            case RegfValueType.ExpandSz:
+                            case RegfValueType.MultiSz:
+                            case RegfValueType.Dword:
+                            case RegfValueType.Qword:
+                            case RegfValueType.Binary:
+                                break;
+                            default: continue;
+                        }
+                        string text = ValueText(value, budget.Output, hive);
+                        if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
+                        values[value.Name] = text;
                     }
-                    string text = ValueText(value, budget.Output, hive);
-                    if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
-                    values[value.Name] = text;
-                }
-                if (values.Count != 0)
-                {
-                    if ((budget.Paths -= item.Length) < 0) return Limited(result, map);
-                    map.Add(item.PathText(), values);
-                }
-                int skipped;
-                var offsets = key.ReadSubkeyOffsets(limit, out skipped);
-                if (item.Depth == 3)
-                {
-                    budget.Skipped += (long)offsets.Length + skipped;
-                    continue;
-                }
-                int available = limit - seen.Count - pending.Count;
-                if (skipped != 0 || offsets.Length > available) Limited(result, map);
-                var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var retained = new List<Frame>();
-                for (int i = 0; i < Math.Min(offsets.Length, available); ++i)
-                {
-                    RegfKey child;
-                    if (!key.TryOpenChildByOffset(offsets[i], out child))
+                    if (values.Count != 0)
                     {
-                        if (ReaderLimited(hive)) return Limited(result, map);
-                        throw new InvalidDataException("Unreadable Amcache subkey");
+                        if ((budget.Paths -= item.Length) < 0) return Limited(result, map);
+                        map.Add(item.PathText(), values);
                     }
-                    if (!ValidChildName(child.Name) || !siblings.Add(child.Name)) { Limited(result, map); continue; }
-                    if (!FitsChildPath(item.Length, child.Name.Length) ||
-                        (budget.Paths -= child.Name.Length) < 0) return Limited(result, map);
-                    retained.Add(new Frame { Key = child, Parent = item, Name = child.Name,
-                        Depth = item.Depth + 1, Length = item.Length + 1 + child.Name.Length });
+                    int skipped;
+                    var offsets = key.ReadSubkeyOffsets(limit, out skipped);
+                    if (item.Depth == 3)
+                    {
+                        budget.Skipped += (long)offsets.Length + skipped;
+                        continue;
+                    }
+                    int available = limit - seen.Count - pending.Count;
+                    if (skipped != 0 || offsets.Length > available) Limited(result, map);
+                    var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var retained = new List<Frame>();
+                    for (int i = 0; i < Math.Min(offsets.Length, available); ++i)
+                    {
+                        try
+                        {
+                            RegfKey child;
+                            if (!key.TryOpenChildByOffset(offsets[i], out child))
+                            {
+                                if (ReaderLimited(hive)) return Limited(result, map);
+                                throw new InvalidDataException("Unreadable Amcache subkey");
+                            }
+                            if (!ValidChildName(child.Name) || !siblings.Add(child.Name)) { Limited(result, map); continue; }
+                            if (!FitsChildPath(item.Length, child.Name.Length) ||
+                                (budget.Paths -= child.Name.Length) < 0) return Limited(result, map);
+                            retained.Add(new Frame { Key = child, Parent = item, Name = child.Name,
+                                Depth = item.Depth + 1, Length = item.Length + 1 + child.Name.Length });
+                        }
+                        catch (Exception ex) { budget.RecordFailure(ex); }
+                    }
+                    for (int i = retained.Count - 1; i >= 0; --i) pending.Push(retained[i]);
                 }
-                for (int i = retained.Count - 1; i >= 0; --i) pending.Push(retained[i]);
+                catch (Exception ex) { budget.RecordFailure(ex); }
             }
             return map;
         }
@@ -422,11 +436,15 @@ namespace IR_Collect.Utils
                     try { return ReadMountedBranch(mount, branch, result, budget, map); }
                     catch (Exception ex)
                     {
-                        result.Incomplete = true;
-                        result.ParserNotes.Insert(0, "Amcache parser exception: " + Shorten(ex.Message, 220));
+                        budget.RecordFailure(ex);
                         return map;
                     }
-                });
+                }, () => budget.Failure != null);
+                if (budget.Failure != null)
+                {
+                    result.Incomplete = true;
+                    result.ParserNotes.Insert(0, "Amcache parser exception: " + budget.Failure);
+                }
                 if (!budget.Charge(0)) Limited(result, null);
                 ReportDepth(result, budget);
             }
@@ -692,78 +710,82 @@ namespace IR_Collect.Utils
                 string path = item.PathText();
                 // Child keys were charged before enumerating the parent.
                 if (!budget.Charge(item.Parent == null ? 1 : 0)) return Limited(result, map);
-                using (var key = OpenMounted(mount, path))
+                try
                 {
-                    if (key == null && item.Parent == null) return null;
-                    if (key == null) throw new IOException("Unreadable mounted Amcache subkey");
-                    if (item.Parent == null && (budget.Paths -= branch.Length) < 0) return Limited(result, map);
-                    remaining--;
-                    if (key.LinkType == 6) { budget.Links++; continue; }
-                    // Cached nk maxima are untrusted. Charge each actual value before allocation.
-                    if (key.Values > RegfKey.MaxValuesPerKey ||
-                        (item.Depth < 3 && key.SubKeys > remaining - pending.Count))
-                        return Limited(result, map);
-                    var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    long bytes = 0;
-                    for (uint i = 0; i < key.Values; i++)
+                    using (var key = OpenMounted(mount, path))
                     {
-                        if (!budget.Charge(1)) return Limited(result, map);
-                        int capacity = Math.Min(RegfValueReader.MaxValueNameChars + 1, budget.Paths + 1);
-                        string name = key.NameAt(i, capacity);
-                        if (name == null || name.Length >= capacity) return Limited(result, map);
-                        budget.Paths -= name.Length;
-                        if (name.IndexOf('\0') >= 0 || !names.Add(name)) { Limited(result, map); continue; }
-                        var info = key.Query(name);
-                        if (info.Size > RegfValueReader.MaxValueDataBytes ||
-                            (bytes += info.Size) > RegfKey.MaxValueDataBytesPerKey) return Limited(result, map);
-                        var kind = (RegistryValueKind)info.Type;
-                        if (kind != RegistryValueKind.String && kind != RegistryValueKind.ExpandString &&
-                            kind != RegistryValueKind.MultiString && kind != RegistryValueKind.Binary &&
-                            kind != RegistryValueKind.DWord && kind != RegistryValueKind.QWord) continue;
-                        if (kind == RegistryValueKind.Binary && info.Size * 2L > budget.Output)
+                        if (key == null && item.Parent == null) return null;
+                        if (key == null) throw new IOException("Unreadable mounted Amcache subkey");
+                        if (item.Parent == null && (budget.Paths -= branch.Length) < 0) return Limited(result, map);
+                        remaining--;
+                        if (key.LinkType == 6) { budget.Links++; continue; }
+                        // Cached nk maxima are untrusted. Charge each actual value before allocation.
+                        if (key.Values > RegfKey.MaxValuesPerKey ||
+                            (item.Depth < 3 && key.SubKeys > remaining - pending.Count))
                             return Limited(result, map);
-                        object raw = key.Read(name, info);
-                        if (raw == null) return Limited(result, map);
-                        string text = FormatValue(raw, budget.Output);
-                        if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
-                        values[name] = text;
-                    }
-                    if (values.Count > 0)
-                    {
-                        if ((budget.Paths -= path.Length) < 0) return Limited(result, map);
-                        map.Add(path, values);
-                    }
-                    if (item.Depth == 3)
-                    {
-                        budget.Skipped += key.SubKeys;
-                        continue;
-                    }
-                    if (!budget.Charge(key.SubKeys)) return Limited(result, map);
-                    var children = key.Children();
-                    var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    int available = remaining - pending.Count;
-                    if (children.Length > available) Limited(result, map);
-                    int retained = 0;
-                    for (int i = 0; i < Math.Min(available, children.Length); i++)
-                    {
-                        string child = children[i];
-                        if (!ValidChildName(child) || !siblings.Add(child))
+                        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        long bytes = 0;
+                        for (uint i = 0; i < key.Values; i++)
                         {
-                            Limited(result, map);
+                            if (!budget.Charge(1)) return Limited(result, map);
+                            int capacity = Math.Min(RegfValueReader.MaxValueNameChars + 1, budget.Paths + 1);
+                            string name = key.NameAt(i, capacity);
+                            if (name == null || name.Length >= capacity) return Limited(result, map);
+                            budget.Paths -= name.Length;
+                            if (name.IndexOf('\0') >= 0 || !names.Add(name)) { Limited(result, map); continue; }
+                            var info = key.Query(name);
+                            if (info.Size > RegfValueReader.MaxValueDataBytes ||
+                                (bytes += info.Size) > RegfKey.MaxValueDataBytesPerKey) return Limited(result, map);
+                            var kind = (RegistryValueKind)info.Type;
+                            if (kind != RegistryValueKind.String && kind != RegistryValueKind.ExpandString &&
+                                kind != RegistryValueKind.MultiString && kind != RegistryValueKind.Binary &&
+                                kind != RegistryValueKind.DWord && kind != RegistryValueKind.QWord) continue;
+                            if (kind == RegistryValueKind.Binary && info.Size * 2L > budget.Output)
+                                return Limited(result, map);
+                            object raw = key.Read(name, info);
+                            if (raw == null) return Limited(result, map);
+                            string text = FormatValue(raw, budget.Output);
+                            if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
+                            values[name] = text;
+                        }
+                        if (values.Count > 0)
+                        {
+                            if ((budget.Paths -= path.Length) < 0) return Limited(result, map);
+                            map.Add(path, values);
+                        }
+                        if (item.Depth == 3)
+                        {
+                            budget.Skipped += key.SubKeys;
                             continue;
                         }
-                        if (!FitsChildPath(item.Length, child.Length) || (budget.Paths -= child.Length) < 0)
-                            return Limited(result, map);
-                        children[retained++] = child;
-                    }
-                    while (retained > 0)
-                    {
-                        string child = children[--retained];
-                        pending.Push(new Frame { Parent = item, Name = child, Depth = item.Depth + 1,
-                            Length = item.Length + 1 + child.Length });
+                        if (!budget.Charge(key.SubKeys)) return Limited(result, map);
+                        var children = key.Children();
+                        var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        int available = remaining - pending.Count;
+                        if (children.Length > available) Limited(result, map);
+                        int retained = 0;
+                        for (int i = 0; i < Math.Min(available, children.Length); i++)
+                        {
+                            string child = children[i];
+                            if (!ValidChildName(child) || !siblings.Add(child))
+                            {
+                                Limited(result, map);
+                                continue;
+                            }
+                            if (!FitsChildPath(item.Length, child.Length) || (budget.Paths -= child.Length) < 0)
+                                return Limited(result, map);
+                            children[retained++] = child;
+                        }
+                        while (retained > 0)
+                        {
+                            string child = children[--retained];
+                            pending.Push(new Frame { Parent = item, Name = child, Depth = item.Depth + 1,
+                                Length = item.Length + 1 + child.Length });
+                        }
                     }
                 }
+                catch (Exception ex) { budget.RecordFailure(ex); }
             }
             return map;
         }
