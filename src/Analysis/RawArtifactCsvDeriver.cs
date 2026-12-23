@@ -12,7 +12,7 @@ namespace IR_Collect.Analysis
     /// parsers and write canonical collector CSVs to the requested analysis output root (via the shared
     /// ExecutionArtifactCsvWriter, so the format cannot drift). This is what lets `-analyze` produce
     /// Amcache/ShimCache/SRUM facts from a foreign triage package. Existing output CSVs are never overwritten. Best-effort: a parser that falls back
-    /// (Amcache/ShimCache need 'reg load' = admin) writes nothing and records a warning so the caller can
+    /// (Amcache and the ShimCache mount fallback need 'reg load' = admin) writes nothing and records a warning so the caller can
     /// re-run elevated. SRUM uses the native ESE reader and needs no elevation.
     /// </summary>
     public static class RawArtifactCsvDeriver
@@ -92,7 +92,8 @@ namespace IR_Collect.Analysis
             ShimCacheParseResult parsed = ShimCacheParser.ParseFromHiveFile(sys);
             if (parsed == null || parsed.Entries.Count == 0)
             {
-                Warn(warnings, "SYSTEM hive present but no ShimCache entries parsed (ShimCache uses 'reg load' = elevation; re-run -analyze elevated for ShimCache facts)" + NoteSuffix(parsed != null ? parsed.ParserNotes : null));
+                Warn(warnings, "SYSTEM hive present but no ShimCache entries parsed" +
+                    (parsed != null && parsed.RegLoadFailed ? " (reg load fallback failed; elevation may be required)" : "") + NoteSuffix(parsed != null ? parsed.ParserNotes : null));
                 return;
             }
             ExecutionArtifactCsvWriter.WriteShimCacheEntriesCsv(parsed, entriesCsv);

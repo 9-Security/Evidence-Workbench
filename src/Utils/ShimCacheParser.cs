@@ -1,3 +1,4 @@
+using IR_Collect.Utils.Regf;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -25,6 +26,7 @@ namespace IR_Collect.Utils
     {
         public List<ShimCacheEntryRecord> Entries { get; private set; }
         public List<string> ParserNotes { get; private set; }
+        internal bool RegLoadFailed { get; set; }
         public bool FallbackUsed { get; set; }
 
         public ShimCacheParseResult()
@@ -61,9 +63,7 @@ namespace IR_Collect.Utils
         }
 
         /// <summary>
-        /// Parse ShimCache from an offline SYSTEM hive file (e.g. a triage copy) by reg-loading it and
-        /// reading the AppCompatCache value of ControlSet001. Needs admin (reg load = SeRestorePrivilege).
-        /// Used by the differential-validation CLI to diff against AppCompatCacheParser on the same hive.
+        /// Read SYSTEM directly, mounting a disposable copy only if the reader cannot answer.
         /// </summary>
         public static ShimCacheParseResult ParseFromHiveFile(string systemHivePath)
         {
@@ -75,6 +75,17 @@ namespace IR_Collect.Utils
                 return result;
             }
 
+            string failure;
+            try { failure = ReadOffline(systemHivePath, result); }
+            catch (Exception ex)
+            {
+                // Unexpected reader fault: discard partial rows and let the mount path answer instead.
+                result.Entries.Clear();
+                result.FallbackUsed = false;
+                failure = "failed (" + ex.GetType().Name + "): " + Shorten(ex.Message ?? "", 200);
+            }
+            if (failure == null) return FinishHiveParse(result);
+            result.ParserNotes.Insert(0, "Offline SYSTEM reader " + failure + "; trying reg load.");
             string mount = "IRCOL_SHIM_" + Guid.NewGuid().ToString("N");
             string mountFull = "HKU\\" + mount;
             OfflineHiveCopy copy = null;
@@ -87,6 +98,7 @@ namespace IR_Collect.Utils
                 if (!RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr))
                 {
                     result.FallbackUsed = true;
+                    result.RegLoadFailed = true;
                     result.ParserNotes.Add("reg load failed for SYSTEM hive (admin?): " + Shorten(loadErr, 200));
                     return result;
                 }
@@ -135,6 +147,56 @@ namespace IR_Collect.Utils
                 finally { if (copy != null) copy.Cleanup(loaded, result.ParserNotes); }
             }
 
+            return FinishHiveParse(result);
+        }
+
+        // Null means a definitive result, including absence.
+        private static string ReadOffline(string path, ShimCacheParseResult result)
+        {
+            RegfHive hive;
+            RegfOpenStatus status;
+            string error;
+            if (!RegfHive.TryOpen(path, out hive, out status, out error))
+                return "open failed (" + status + "): " + Shorten(error ?? "", 200);
+
+            using (hive)
+            {
+                bool assumed;
+                string cs = Analysis.Correlation.TreeRegistryFacts.ResolveCurrentControlSet(hive, out assumed);
+                string subPath = cs + @"\Control\Session Manager\AppCompatCache";
+                RegfKey key;
+                RegfValue value = null;
+                bool foundKey = hive.TryOpenKey(subPath, out key);
+                bool foundValue = foundKey && key.TryFindValue("AppCompatCache", out value);
+                byte[] data = null;
+                bool readFailed = foundValue && !value.TryReadBytes(out data);
+
+                // No note on a clean read: every parser note becomes a CSV row and a fact.
+                if (hive.ChecksumMismatch) result.ParserNotes.Add("SYSTEM hive checksum mismatch.");
+                if (hive.IsDirty || hive.LogsApplied || hive.LogsPartiallyApplied)
+                    result.ParserNotes.Add("Dirty SYSTEM hive: logs " +
+                        (hive.LogsPartiallyApplied ? "partially applied" : hive.LogsApplied ? "applied" : "not applied") +
+                        ". " + hive.DirtyReason);
+                if (hive.IsStopped)
+                    return hive.WorkLimitHit ? "hit work limit" : hive.ReadErrorHit ? "hit read error" : "stopped";
+                if (assumed) result.ParserNotes.Add(@"Select\Current missing or invalid; assumed ControlSet001.");
+                if (readFailed) return "could not read AppCompatCache bytes";
+
+                if (!foundKey)
+                {
+                    result.FallbackUsed = true;
+                    result.ParserNotes.Insert(0, "AppCompatCache key not found in SYSTEM hive (" + cs + ").");
+                }
+                else
+                {
+                    ParseCacheBytes(foundValue && value.Type == RegfValueType.Binary ? data : null, result, @"HKLM\SYSTEM\" + subPath);
+                }
+                return null;
+            }
+        }
+
+        private static ShimCacheParseResult FinishHiveParse(ShimCacheParseResult result)
+        {
             if (result.Entries.Count == 0 && !result.FallbackUsed)
             {
                 result.FallbackUsed = true;
@@ -149,7 +211,11 @@ namespace IR_Collect.Utils
             // (CacheMainSdb, SdbTime) are unrelated shim-DB state - parsing them only injects noise
             // (bare apphelp names) and a spurious fallback (SdbTime has no paths), so we read just the
             // canonical value, matching AppCompatCacheParser.
-            byte[] data = key.GetValue("AppCompatCache") as byte[];
+            ParseCacheBytes(key.GetValue("AppCompatCache") as byte[], result, regPathLabel);
+        }
+
+        private static void ParseCacheBytes(byte[] data, ShimCacheParseResult result, string regPathLabel)
+        {
             if (data == null || data.Length == 0)
             {
                 result.FallbackUsed = true;
@@ -407,8 +473,19 @@ namespace IR_Collect.Utils
             catch { return ""; }
         }
 
+#if INCLUDE_TESTS
+        [ThreadStatic] internal static Action FailRegForTest;
+#endif
         private static bool RunReg(string command, out string stdErr)
         {
+#if INCLUDE_TESTS
+            if (FailRegForTest != null)
+            {
+                FailRegForTest();
+                stdErr = "forced test failure";
+                return false;
+            }
+#endif
             var psi = new ProcessStartInfo(IR_Collect.Collector.CommandHelper.ResolveSystemTool("reg"), command)
             {
                 UseShellExecute = false,
