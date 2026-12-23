@@ -129,7 +129,14 @@ namespace IR_Collect.Utils
             RegfOpenStatus status;
             string error;
             if (!RegfHive.TryOpen(path, out hive, out status, out error))
+            {
+                if (status == RegfOpenStatus.WorkLimit || status == RegfOpenStatus.TooLarge)
+                {
+                    Limited(result, null);
+                    return null;
+                }
                 return "open failed (" + status + "): " + Shorten(error ?? "", 200);
+            }
 
             using (hive)
             {
@@ -146,6 +153,7 @@ namespace IR_Collect.Utils
                     result.ParserNotes.Add("Dirty Amcache hive: logs " +
                         (hive.LogsPartiallyApplied ? "partially applied" : hive.LogsApplied ? "applied" : "not applied") +
                         ". " + hive.DirtyReason);
+                if (ReaderLimited(hive)) Limited(result, null);
                 if (result.Incomplete) return null;
                 if (hive.IsStopped || ShimCacheParser.DiagnosticCount(hive) != before)
                     return "lookup incomplete (corrupt or limited registry entries)";
@@ -156,6 +164,12 @@ namespace IR_Collect.Utils
                 if (OfflineHiveCopy.HasCompanion(path, ".idx")) result.ParserNotes.Add(OfflineHiveCopy.SparseNote);
                 return null;
             }
+        }
+
+        private static bool ReaderLimited(RegfHive hive)
+        {
+            return hive.WorkLimitHit || hive.SubkeyLimitKeys != 0 || hive.ValueLimitKeys != 0 ||
+                hive.ValueDataLimitKeys != 0 || hive.OversizedValuesSkipped != 0;
         }
 
         private sealed class ReadBudget
@@ -213,7 +227,7 @@ namespace IR_Collect.Utils
                         default: continue;
                     }
                     if ((budget.Paths -= value.Name.Length) < 0) return Limited(result, map);
-                    string text = ValueText(value, budget.Output);
+                    string text = ValueText(value, budget.Output, hive);
                     if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
                     values[value.Name] = text;
                 }
@@ -235,7 +249,10 @@ namespace IR_Collect.Utils
                 {
                     RegfKey child;
                     if (!key.TryOpenChildByOffset(offsets[i], out child))
+                    {
+                        if (ReaderLimited(hive)) return Limited(result, map);
                         throw new InvalidDataException("Unreadable Amcache subkey");
+                    }
                     if (!FitsChildPath(item.Length, child.Name.Length) ||
                         (budget.Paths -= child.Name.Length) < 0) return Limited(result, map);
                     pending.Push(new Frame { Key = child, Parent = item, Name = child.Name,
@@ -253,16 +270,20 @@ namespace IR_Collect.Utils
         private static BranchMap Limited(AmcacheParseResult result, BranchMap map)
         {
             result.Incomplete = true;
-            const string note = "Amcache key, path or value character limit reached; results incomplete.";
+            const string note = "Amcache registry reader limit reached; results incomplete.";
             if (!result.ParserNotes.Contains(note)) result.ParserNotes.Add(note);
             return map;
         }
 
-        private static string ValueText(RegfValue value, int available)
+        private static string ValueText(RegfValue value, int available, RegfHive hive)
         {
             if (value.Type == RegfValueType.Binary && value.DataLength > available / 2) return null;
             byte[] data;
-            if (!value.TryReadBytes(out data)) throw new InvalidDataException("Unreadable Amcache value");
+            if (!value.TryReadBytes(out data))
+            {
+                if (ReaderLimited(hive)) return null;
+                throw new InvalidDataException("Unreadable Amcache value");
+            }
             uint number;
             if (value.Type == RegfValueType.Dword && data.Length == 4 && value.TryGetDword(out number))
                 return FormatValue(unchecked((int)number), available);
@@ -485,10 +506,11 @@ namespace IR_Collect.Utils
         {
             public RegistryKey Handle;
             public uint SubKeys, MaxChild, Values, MaxName, MaxData;
-            public bool Link;
-            public Func<string[]> Children, Names;
-            public Func<string, RegistryValueKind> Kind;
-            public Func<string, object> Read;
+            public uint LinkType;
+            public Func<string[]> Children;
+            public Func<uint, int, string> NameAt;
+            public Func<string, ValueInfo> Query;
+            public Func<string, ValueInfo, object> Read;
             public void Dispose() { if (Handle != null) Handle.Dispose(); }
         }
 
@@ -498,7 +520,36 @@ namespace IR_Collect.Utils
 
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegQueryValueEx(SafeRegistryHandle key, string name, IntPtr reserved,
-            IntPtr type, IntPtr data, out uint size);
+            out uint type, [Out] byte[] data, ref uint size);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegEnumValue(SafeRegistryHandle key, uint index, [Out] char[] name,
+            ref uint length, IntPtr reserved, IntPtr type, IntPtr data, IntPtr size);
+
+        internal struct ValueInfo
+        {
+            public uint Type, Size;
+        }
+
+        private static object ReadMountedValue(SafeRegistryHandle handle, string name, ValueInfo info)
+        {
+            uint size = info.Size, type;
+            var data = new byte[Math.Max(1u, size)];
+            int error = RegQueryValueEx(handle, name, IntPtr.Zero, out type, data, ref size);
+            if (error == 234 || type != info.Type || size != info.Size) return null;
+            if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+            if (size == 0) data = new byte[0];
+            if (type == 4 && size == 4) return BitConverter.ToInt32(data, 0);
+            if (type == 11 && size == 8) return BitConverter.ToInt64(data, 0);
+            if ((type == 1 || type == 2 || type == 7) && size % 2 == 0)
+            {
+                string text = Encoding.Unicode.GetString(data);
+                if (type != 7) return text;
+                int end = text.IndexOf("\0\0", StringComparison.Ordinal);
+                return (end < 0 ? text : text.Substring(0, end)).TrimEnd('\0').Split('\0');
+            }
+            return data;
+        }
 
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegQueryInfoKey(SafeRegistryHandle key, IntPtr cls, IntPtr length,
@@ -526,10 +577,10 @@ namespace IR_Collect.Utils
             {
                 if (error == 2) return null;
                 if (error != 0) throw new System.ComponentModel.Win32Exception(error);
-                uint size;
-                error = RegQueryValueEx(handle, "SymbolicLinkValue", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out size);
-                if (error == 0) return new MountedKey { Link = true };
-                if (error != 2) throw new System.ComponentModel.Win32Exception(error);
+                uint size = 0, type;
+                error = RegQueryValueEx(handle, "SymbolicLinkValue", IntPtr.Zero, out type, null, ref size);
+                if (error == 0 && type == 6) return new MountedKey { LinkType = type };
+                if (error != 0 && error != 2) throw new System.ComponentModel.Win32Exception(error);
                 if (index + 1 < parts.Length) return OpenComponent(handle, parts, index + 1);
 
                 error = RegQueryInfoKey(handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
@@ -538,10 +589,26 @@ namespace IR_Collect.Utils
                 if (error != 0) throw new System.ComponentModel.Win32Exception(error);
                 var key = RegistryKey.FromHandle(handle);
                 result.Handle = key;
+                // Subkey names are bounded by Windows at 255 chars and we cap the count first.
                 result.Children = key.GetSubKeyNames;
-                result.Names = key.GetValueNames;
-                result.Kind = key.GetValueKind;
-                result.Read = name => key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                char[] buffer = null;
+                result.NameAt = (i, capacity) =>
+                {
+                    if (buffer == null) buffer = new char[capacity];
+                    uint length = (uint)capacity;
+                    int code = RegEnumValue(handle, i, buffer, ref length, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                    if (code == 234) return null;
+                    if (code != 0) throw new System.ComponentModel.Win32Exception(code);
+                    return new string(buffer, 0, (int)length);
+                };
+                result.Query = name =>
+                {
+                    var info = new ValueInfo();
+                    int code = RegQueryValueEx(handle, name, IntPtr.Zero, out info.Type, null, ref info.Size);
+                    if (code != 0) throw new System.ComponentModel.Win32Exception(code);
+                    return info;
+                };
+                result.Read = (name, info) => ReadMountedValue(handle, name, info);
                 transferred = true;
                 return result;
             }
@@ -570,26 +637,33 @@ namespace IR_Collect.Utils
                     if (key == null) throw new IOException("Unreadable mounted Amcache subkey");
                     if (item.Parent == null && (budget.Paths -= branch.Length) < 0) return Limited(result, map);
                     remaining--;
-                    if (key.Link) { budget.Links++; continue; }
-                    // Conservative upper bounds before bulk registry API allocations.
-                    long names = (long)key.Values * key.MaxName;
+                    if (key.LinkType == 6) { budget.Links++; continue; }
+                    // Cached nk maxima are untrusted. Charge each actual value before allocation.
                     if (key.Values > RegfKey.MaxValuesPerKey ||
-                        key.MaxData > RegfValueReader.MaxValueDataBytes ||
-                        (long)key.Values * key.MaxData > RegfKey.MaxValueDataBytesPerKey ||
-                        key.MaxName > RegfValueReader.MaxValueNameChars || names > budget.Paths ||
-                        (item.Depth < 3 && (key.SubKeys > remaining - pending.Count ||
-                            key.MaxChild > 1024 || !FitsChildPath(item.Length, (int)key.MaxChild) && key.SubKeys > 0 ||
-                            (long)key.SubKeys * key.MaxChild > budget.Paths - names)))
+                        (item.Depth < 3 && key.SubKeys > remaining - pending.Count))
                         return Limited(result, map);
                     var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (string name in key.Names())
+                    long bytes = 0;
+                    for (uint i = 0; i < key.Values; i++)
                     {
-                        var kind = key.Kind(name);
+                        int capacity = Math.Min(RegfValueReader.MaxValueNameChars + 1, budget.Paths + 1);
+                        string name = key.NameAt(i, capacity);
+                        if (name == null || name.Length >= capacity) return Limited(result, map);
+                        budget.Paths -= name.Length;
+                        var info = key.Query(name);
+                        if (info.Size > RegfValueReader.MaxValueDataBytes ||
+                            (bytes += info.Size) > RegfKey.MaxValueDataBytesPerKey) return Limited(result, map);
+                        var kind = (RegistryValueKind)info.Type;
                         if (kind != RegistryValueKind.String && kind != RegistryValueKind.ExpandString &&
                             kind != RegistryValueKind.MultiString && kind != RegistryValueKind.Binary &&
                             kind != RegistryValueKind.DWord && kind != RegistryValueKind.QWord) continue;
-                        if ((budget.Paths -= name.Length) < 0) return Limited(result, map);
-                        string text = FormatValue(key.Read(name), budget.Output);
+                        long bound = info.Size * 2L;
+                        if (info.Type == 4 && info.Size == 4) bound = 10;
+                        if (info.Type == 11 && info.Size == 8) bound = 18;
+                        if (bound > budget.Output) return Limited(result, map);
+                        object raw = key.Read(name, info);
+                        if (raw == null) return Limited(result, map);
+                        string text = FormatValue(raw, budget.Output);
                         if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
                         values.Add(name, text);
                     }
@@ -603,7 +677,6 @@ namespace IR_Collect.Utils
                         budget.Skipped += key.SubKeys;
                         continue;
                     }
-                    if ((long)key.SubKeys * key.MaxChild > budget.Paths) return Limited(result, map);
                     var children = key.Children();
                     int available = remaining - pending.Count;
                     if (children.Length > available) Limited(result, map);

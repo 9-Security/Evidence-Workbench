@@ -262,6 +262,9 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_queryfail", () => CheckOfflineAmcache("queryfail"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_emptyquery", () => CheckOfflineAmcache("emptyquery"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_parity", () => CheckOfflineAmcache("parity"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_regcount", () => CheckOfflineAmcache("regcount"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_regsize", () => CheckOfflineAmcache("regsize"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_regtotal", () => CheckOfflineAmcache("regtotal"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_bigdata", () => CheckOfflineAmcache("bigdata"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_manyvalues", () => CheckOfflineAmcache("manyvalues"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_manykeys", () => CheckOfflineAmcache("manykeys"), sb) ? 0 : 1;
@@ -2097,6 +2100,7 @@ namespace IR_Collect.Tests
                             else if (key == program + @"\parent\leaf")
                             {
                                 values.Add("Name", multiline + "\0Hidden");
+                                values.Add("SymbolicLinkValue", "ordinary");
                                 values.Add("Publisher", "%TEMP%\0Hidden");
                                 values.Add("ProductName", new[] { "one", "two" });
                                 values.Add("Version", 15);
@@ -2118,12 +2122,13 @@ namespace IR_Collect.Tests
                             {
                                 Func<string[]> forbidden = () => { enumerated = true; throw new IOException(); };
                                 return new AmcacheParser.MountedKey {
-                                    Link = scenario == "link", Children = forbidden, Names = forbidden,
-                                    Read = n => forbidden(),
+                                    LinkType = scenario == "link" ? 6u : 0u, Children = forbidden,
+                                    NameAt = (i, capacity) => scenario == "longnames" && capacity == 16384 ? null : "v" + i,
+                                    Query = n => new AmcacheParser.ValueInfo { Type = 3,
+                                        Size = scenario == "bigdata" ? 1048577u : 1048576u },
+                                    Read = (n, info) => scenario == "totaldata" && n != "v8" ? (object)new byte[0] : forbidden(),
                                     Values = scenario == "manyvalues" ? 16385u : scenario == "totaldata" ? 9u : 1u,
-                                    MaxData = scenario == "bigdata" ? 1048577u : 1048576u,
-                                    SubKeys = scenario == "manykeys" ? 100001u : 0u,
-                                    MaxName = scenario == "longnames" ? 20000000u : 0u
+                                    SubKeys = scenario == "manykeys" ? 100001u : 0u
                                 };
                             }
                             else if (scenario == "overflow") children = new[] { new string('x', 1024) };
@@ -2132,12 +2137,13 @@ namespace IR_Collect.Tests
                         return new AmcacheParser.MountedKey {
                             SubKeys = (uint)children.Length, Values = (uint)values.Count,
                             MaxChild = (uint)children.Select(c => c.Length).DefaultIfEmpty().Max(),
-                            Children = () => children, Names = () => values.Keys.ToArray(),
-                            Read = n => values[n],
-                            Kind = n => n == "Publisher" ? RegistryValueKind.ExpandString :
+                            Children = () => children, NameAt = (i, capacity) => values.Keys.ElementAt((int)i),
+                            LinkType = values.ContainsKey("SymbolicLinkValue") ? 1u : 0u,
+                            Read = (n, info) => values[n],
+                            Query = n => new AmcacheParser.ValueInfo { Type = (uint)(n == "Publisher" ? RegistryValueKind.ExpandString :
                                 values[n] is int ? RegistryValueKind.DWord : values[n] is long ? RegistryValueKind.QWord :
                                 values[n] is byte[] ? RegistryValueKind.Binary : values[n] is string[] ?
-                                RegistryValueKind.MultiString : RegistryValueKind.String
+                                RegistryValueKind.MultiString : RegistryValueKind.String) }
                         };
                     };
                     ShimCacheParser.ConfigureRegForTest = psi =>
@@ -2167,6 +2173,7 @@ namespace IR_Collect.Tests
                 {
                     var leaf = builder.Root.EnsurePath(program + @"\parent\leaf");
                     leaf.AddValue(name);
+                    if (scenario == "parity") leaf.AddValue(SyntheticRegfValue.Sz("SymbolicLinkValue", "ordinary"));
                     leaf.AddValue(SyntheticRegfValue.ExpandSz("Publisher", "%TEMP%\0Hidden"));
                     leaf.AddValue(SyntheticRegfValue.MultiSz("ProductName", "one", "two"));
                     leaf.AddValue(SyntheticRegfValue.Dword("Version", 15));
@@ -2175,6 +2182,15 @@ namespace IR_Collect.Tests
                     var item = builder.Root.EnsurePath(file + @"\item");
                     item.AddValue(SyntheticRegfValue.Sz("FileId", "0000" + hash));
                     item.AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", @"c:\tool.exe"));
+                }
+                bool regLimit = scenario == "regcount" || scenario == "regsize" || scenario == "regtotal";
+                if (regLimit)
+                {
+                    var extra = builder.Root.EnsurePath(file + @"\z");
+                    int count = scenario == "regcount" ? 16385 : scenario == "regtotal" ? 9 : 1;
+                    var payload = new byte[scenario == "regcount" ? 1 : scenario == "regsize" ? 1048577 : 1048576];
+                    for (int i = 0; i < count; i++)
+                        extra.AddValue(SyntheticRegfValue.Binary("v" + i, payload));
                 }
                 if (scenario == "replay" || scenario == "recovery" || scenario == "partial" || scenario == "skipped" || queryTest || scenario == "dirtycap")
                 {
@@ -2215,6 +2231,8 @@ namespace IR_Collect.Tests
                 }
                 if (scenario == "cap" || scenario == "dirtycap") AmcacheParser.KeyLimitForTest = 1;
                 var result = AmcacheParser.ParseHive(path);
+                if (regLimit) return attempts == 0 && result.Incomplete && result.Files.Count == 1 &&
+                    result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains("limit"));
                 if (scenario == "parity")
                 {
                     File.WriteAllBytes(path, new byte[10]);
