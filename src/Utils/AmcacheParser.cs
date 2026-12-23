@@ -89,13 +89,15 @@ namespace IR_Collect.Utils
             else
 #endif
                 result = ReadMounted(hivePath, result);
-            if (!recover || (!result.Failed && !result.RegLoadFailed && result.Programs.Count + result.Files.Count > 0))
+            if ((!recover && reader.Programs.Count + reader.Files.Count == 0) || (!result.Failed && !result.RegLoadFailed && result.Programs.Count + result.Files.Count > 0))
             {
                 result.ParserNotes.Add(fallbackNote);
                 return result;
             }
 
             reader.RecoveryFailed = true;
+            reader.Incomplete = true;
+            if (failure != null) reader.ParserNotes.Add("Offline Amcache reader " + failure);
             reader.RegLoadFailed = result.RegLoadFailed;
             reader.LogsSkipped = result.LogsSkipped;
             reader.OperationalNotes.AddRange(result.OperationalNotes);
@@ -111,7 +113,7 @@ namespace IR_Collect.Utils
         [ThreadStatic] internal static Func<AmcacheParseResult, AmcacheParseResult> MountForTest;
         [ThreadStatic] internal static Func<string, MountedKey> OpenForTest;
         [ThreadStatic] internal static int KeyLimitForTest;
-        [ThreadStatic] internal static int PathsForTest;
+        [ThreadStatic] internal static int PathsForTest, WorkForTest;
         [ThreadStatic] internal static int OutputForTest;
 #endif
         private static string ReadOffline(string path, AmcacheParseResult result, out bool recover)
@@ -146,7 +148,12 @@ namespace IR_Collect.Utils
                 if (PathsForTest > 0) budget.Paths = PathsForTest;
                 if (OutputForTest > 0) budget.Output = OutputForTest;
 #endif
-                ReadBranches(result, branch => ReadBranch(hive, branch, result, budget));
+                string traversalFailure = null;
+                try { ReadBranches(result, branch => ReadBranch(hive, branch, result, budget)); }
+                catch (Exception ex)
+                {
+                    traversalFailure = "failed: " + Shorten(ex.Message, 200);
+                }
                 ReportDepth(result, budget);
                 if (hive.ChecksumMismatch) result.ParserNotes.Add("Amcache hive checksum mismatch.");
                 if (hive.IsDirty || hive.LogsApplied || hive.LogsPartiallyApplied)
@@ -155,6 +162,7 @@ namespace IR_Collect.Utils
                         ". " + hive.DirtyReason);
                 if (ReaderLimited(hive)) Limited(result, null);
                 if (result.Incomplete) return null;
+                if (traversalFailure != null) return traversalFailure;
                 if (hive.IsStopped || ShimCacheParser.DiagnosticCount(hive) != before)
                     return "lookup incomplete (corrupt or limited registry entries)";
                 recover = hive.IsDirty && (!hive.LogsApplied || hive.LogsPartiallyApplied) &&
@@ -175,6 +183,14 @@ namespace IR_Collect.Utils
         private sealed class ReadBudget
         {
             // Conservative cumulative charges include popped frames and both branch maps.
+            public long Work = RegfStorage.MaxCellReadsPerHive;
+            private readonly System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
+
+            public bool Charge(long units)
+            {
+                return (Work -= units) >= 0 && elapsed.ElapsedMilliseconds < 300000;
+            }
+
             public int Paths = 16 * 1024 * 1024;
             public int Output = 32 * 1024 * 1024;
             public long Skipped, Links;
@@ -215,6 +231,7 @@ namespace IR_Collect.Utils
                 var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var value in key.EnumerateValues())
                 {
+                    if ((budget.Paths -= value.Name.Length) < 0) return Limited(result, map);
                     switch (value.Type)
                     {
                         case RegfValueType.Sz:
@@ -226,7 +243,6 @@ namespace IR_Collect.Utils
                             break;
                         default: continue;
                     }
-                    if ((budget.Paths -= value.Name.Length) < 0) return Limited(result, map);
                     string text = ValueText(value, budget.Output, hive);
                     if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
                     values[value.Name] = text;
@@ -368,7 +384,12 @@ namespace IR_Collect.Utils
                 loaded = true;
 
                 var budget = new ReadBudget();
+#if INCLUDE_TESTS
+                if (WorkForTest > 0) budget.Work = WorkForTest;
+                if (OutputForTest > 0) budget.Output = OutputForTest;
+#endif
                 ReadBranches(result, branch => ReadMountedBranch(mount, branch, result, budget));
+                if (!budget.Charge(0)) Limited(result, null);
                 ReportDepth(result, budget);
             }
             catch (Exception ex)
@@ -536,8 +557,9 @@ namespace IR_Collect.Utils
             uint size = info.Size, type;
             var data = new byte[Math.Max(1u, size)];
             int error = RegQueryValueEx(handle, name, IntPtr.Zero, out type, data, ref size);
-            if (error == 234 || type != info.Type || size != info.Size) return null;
+            if (error == 234) return null;
             if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+            if (type != info.Type || size != info.Size) return null;
             if (size == 0) data = new byte[0];
             if (type == 4 && size == 4) return BitConverter.ToInt32(data, 0);
             if (type == 11 && size == 8) return BitConverter.ToInt64(data, 0);
@@ -631,6 +653,8 @@ namespace IR_Collect.Utils
             {
                 var item = pending.Pop();
                 string path = item.PathText();
+                // Child keys were charged before enumerating the parent.
+                if (!budget.Charge(item.Parent == null ? 1 : 0)) return Limited(result, map);
                 using (var key = OpenMounted(mount, path))
                 {
                     if (key == null && item.Parent == null) return null;
@@ -646,10 +670,12 @@ namespace IR_Collect.Utils
                     long bytes = 0;
                     for (uint i = 0; i < key.Values; i++)
                     {
+                        if (!budget.Charge(1)) return Limited(result, map);
                         int capacity = Math.Min(RegfValueReader.MaxValueNameChars + 1, budget.Paths + 1);
                         string name = key.NameAt(i, capacity);
                         if (name == null || name.Length >= capacity) return Limited(result, map);
                         budget.Paths -= name.Length;
+                        if (name.IndexOf('\0') >= 0) { Limited(result, map); continue; }
                         var info = key.Query(name);
                         if (info.Size > RegfValueReader.MaxValueDataBytes ||
                             (bytes += info.Size) > RegfKey.MaxValueDataBytesPerKey) return Limited(result, map);
@@ -657,15 +683,13 @@ namespace IR_Collect.Utils
                         if (kind != RegistryValueKind.String && kind != RegistryValueKind.ExpandString &&
                             kind != RegistryValueKind.MultiString && kind != RegistryValueKind.Binary &&
                             kind != RegistryValueKind.DWord && kind != RegistryValueKind.QWord) continue;
-                        long bound = info.Size * 2L;
-                        if (info.Type == 4 && info.Size == 4) bound = 10;
-                        if (info.Type == 11 && info.Size == 8) bound = 18;
-                        if (bound > budget.Output) return Limited(result, map);
+                        if (kind == RegistryValueKind.Binary && info.Size * 2L > budget.Output)
+                            return Limited(result, map);
                         object raw = key.Read(name, info);
                         if (raw == null) return Limited(result, map);
                         string text = FormatValue(raw, budget.Output);
                         if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
-                        values.Add(name, text);
+                        values[name] = text;
                     }
                     if (values.Count > 0)
                     {
@@ -677,12 +701,18 @@ namespace IR_Collect.Utils
                         budget.Skipped += key.SubKeys;
                         continue;
                     }
+                    if (!budget.Charge(key.SubKeys)) return Limited(result, map);
                     var children = key.Children();
                     int available = remaining - pending.Count;
                     if (children.Length > available) Limited(result, map);
                     for (int i = Math.Min(available, children.Length) - 1; i >= 0; i--)
                     {
                         string child = children[i];
+                        if (child.IndexOf('\0') >= 0 || child.IndexOf('\\') >= 0)
+                        {
+                            Limited(result, map);
+                            continue;
+                        }
                         if (!FitsChildPath(item.Length, child.Length) || (budget.Paths -= child.Length) < 0)
                             return Limited(result, map);
                         pending.Push(new Frame { Parent = item, Name = child, Depth = item.Depth + 1,
