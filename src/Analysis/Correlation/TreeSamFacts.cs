@@ -48,6 +48,14 @@ namespace IR_Collect.Analysis.Correlation
             if (value == null || value.DataLength < origin) return false;
             int[] offsets = new int[fields.Length], lengths = new int[fields.Length];
             int end = 0;
+            if (account)
+            {
+                // V starts with a security descriptor. Only read its table entry.
+                byte[] sd = value.ReadRange(0, 8);
+                if (sd == null || BitConverter.ToInt32(sd, 0) != 0) return false;
+                end = BitConverter.ToInt32(sd, 4);
+                if (end < 0 || (end & 1) != 0 || end > value.DataLength - origin) return false;
+            }
             // Validate the entire descriptor chain before touching any string bytes.
             for (int i = 0; i < fields.Length; i++)
             {
@@ -57,7 +65,7 @@ namespace IR_Collect.Analysis.Correlation
                 int len = lengths[i] = BitConverter.ToInt32(pair, 4);
                 if (start < 0 || len < 0 || ((start | len) & 1) != 0 ||
                     start > value.DataLength - origin - len ||
-                    (account && (start < end || start - end > (i == 0 ? 0 : 3)))) return false;
+                    (account && start != ((end + 3) & ~3))) return false;
                 end = start + len;
             }
             for (int i = 0; i < fields.Length; i++)

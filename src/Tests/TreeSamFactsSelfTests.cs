@@ -30,13 +30,14 @@ namespace IR_Collect.Tests
                 f[57] = 6;
                 f[64] = 3;
                 f[66] = 9;
-                int pos = 0, entry = 12;
+                v[4] = 12; // Security descriptor length
+                int pos = 12, entry = 12;
                 foreach (string text in new[] { user, "Full Name", "memo" })
                 {
                     v[entry] = (byte)pos;
                     v[entry + 4] = (byte)(text.Length * 2);
                     Encoding.Unicode.GetBytes(text).CopyTo(v, 204 + pos);
-                    pos += text.Length * 2;
+                    pos = (pos + text.Length * 2 + 3) & ~3;
                     entry += 12;
                 }
                 Encoding.Unicode.GetBytes(marker).CopyTo(v, 260);
@@ -98,7 +99,7 @@ namespace IR_Collect.Tests
                 TreeRegistryFacts.SamLookup = (path, name) => reads.Add(path + ":" + name);
                 var store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
-                const string accountReads = ",F0/80,V12/8,V24/8,V36/8,V204/10,V214/18,V232/8";
+                const string accountReads = ",F0/80,V0/8,V12/8,V24/8,V36/8,V216/10,V228/18,V248/8";
                 if (string.Join(",", ranges) != "C40/12,C16/8,C52/28,C80/8,C88/20" + accountReads + accountReads)
                     throw new Exception(string.Join(",", ranges));
                 if (reads.Count != 5 || reads.Any(r => !System.Text.RegularExpressions.Regex.IsMatch(r,
@@ -146,7 +147,7 @@ namespace IR_Collect.Tests
                 store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
                 if (!store.NormalizationIncomplete || data.LoadWarnings.Count(w => w.StartsWith("SAM:")) != 1 ||
-                    ranges.Any(r => r.StartsWith("V") && r != "V12/8") ||
+                    ranges.Any(r => r.StartsWith("V") && r != "V0/8" && r != "V12/8") ||
                     store.Facts.Any(f => f.Details.Contains("NEVER"))) throw new Exception("SAM redirect");
                 foreach (string suffix in new[] { "", ".LOG", ".LOG1", ".LOG2" })
                 {
