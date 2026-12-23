@@ -110,6 +110,9 @@ namespace IR_Collect.Utils.Regf
         // Cache only validated cell locations, never the surrounding value data.
         private long[] _rangeSegments;
 
+#if INCLUDE_TESTS
+        internal static System.Action<string, int, int> RangeRead;
+#endif
         internal byte[] ReadRange(int start, int count)
         {
             const int segment = RegfValueReader.BigDataSegmentMaxBytes;
@@ -143,6 +146,9 @@ namespace IR_Collect.Utils.Regf
                 int n = segmented ? Math.Min(count - done, segment - pos % segment) : count;
                 long location = segmented ? _rangeSegments[pos / segment] + pos % segment : offset + pos;
                 if (!_hive.Storage.TryReadBinsPrecharged(location, bytes, done, n)) return null;
+#if INCLUDE_TESTS
+                if (RangeRead != null) RangeRead(Name, pos, n);
+#endif
                 done += n;
             }
             return bytes;

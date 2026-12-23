@@ -12,7 +12,7 @@ namespace IR_Collect.Tests
 {
     public static partial class IRCollectSelfTests
     {
-        private static byte[] SamFixture(bool dirty, bool corrupt)
+        private static byte[] SamFixture(bool dirty, bool corrupt, bool untimed = false, bool redirect = false)
         {
             var b = new SyntheticRegfBuilder { PrimarySequence = 11u, SecondarySequence = dirty ? 10u : 11u };
             var time = new DateTime(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
@@ -24,7 +24,7 @@ namespace IR_Collect.Tests
                 string user = i == 0 ? (dirty ? "carol" : "alice") : "guest";
                 byte[] f = new byte[80], v = new byte[300];
                 foreach (int p in new int[] { 8, 24, 32, 40 })
-                    if (i == 0 || p != 8) BitConverter.GetBytes(time.AddDays(p).ToFileTimeUtc()).CopyTo(f, p);
+                    if (!untimed && (i == 0 || p != 8)) BitConverter.GetBytes(time.AddDays(p).ToFileTimeUtc()).CopyTo(f, p);
                 BitConverter.GetBytes(1000 + i).CopyTo(f, 48);
                 f[56] = (byte)(20 + i);
                 f[57] = 6;
@@ -40,13 +40,14 @@ namespace IR_Collect.Tests
                     entry += 12;
                 }
                 Encoding.Unicode.GetBytes(marker).CopyTo(v, 260);
+                if (redirect) v[12] = 56;
                 if (corrupt && i == 0) v[36] = 250;
                 var key = b.Root.EnsurePath(account + @"\Users\" + (1000 + i).ToString("X8"), time);
                 foreach (string other in new[] { "ResetData", "UserPasswordHint", "SupplementalCredentials" })
                     key.AddValue(SyntheticRegfValue.Sz(other, marker));
                 key.AddValue(SyntheticRegfValue.Binary("F", corrupt && i == 1 ? new byte[32] : f))
                    .AddValue(SyntheticRegfValue.Binary("V", v));
-                b.Root.EnsurePath(account + @"\Users\Names\" + user, time);
+                if (!untimed) b.Root.EnsurePath(account + @"\Users\Names\" + user, time);
             }
             var c = new byte[108];
             c[20] = c[40] = c[44] = 28;
@@ -83,10 +84,23 @@ namespace IR_Collect.Tests
                 var manifest = FactStoreBuildCoordinator.BuildInputManifest(data);
                 foreach (string suffix in new[] { "", ".LOG", ".LOG1", ".LOG2" })
                     if (!manifest.Any(m => m.FullPath == file + suffix)) throw new Exception("SAM cache " + suffix);
+                if (FactStoreBuildCoordinator.BuildConfigFingerprint(data, 14) ==
+                    FactStoreBuildCoordinator.BuildConfigFingerprint(data)) throw new Exception("SAM cache revision");
+                var limited = new FactStore();
+                var touched = new List<string>();
+                TreeRegistryFacts.SamLookup = (path, name) => touched.Add(name);
+                TreeRegistryFacts.LoadSamWithBudgetForTest(file, limited, 2);
+                if (limited.Facts.Count != 2 || !touched.SequenceEqual(new[] { "C", "F", "V" }))
+                    throw new Exception("SAM budget");
+                var ranges = new List<string>();
+                RegfValue.RangeRead = (name, start, count) => ranges.Add(name + start + "/" + count);
                 var reads = new List<string>();
                 TreeRegistryFacts.SamLookup = (path, name) => reads.Add(path + ":" + name);
                 var store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
+                const string accountReads = ",F0/80,V12/8,V24/8,V36/8,V204/10,V214/18,V232/8";
+                if (string.Join(",", ranges) != "C40/12,C16/8,C52/28,C80/8,C88/20" + accountReads + accountReads)
+                    throw new Exception(string.Join(",", ranges));
                 if (reads.Count != 5 || reads.Any(r => !System.Text.RegularExpressions.Regex.IsMatch(r,
                     @"^SAM\\Domains\\(Account\\Users\\000003E[89]:[FV]|Builtin\\Aliases\\00000220:C)$")))
                     throw new Exception("SAM allowlist " + reads.Count);
@@ -103,8 +117,44 @@ namespace IR_Collect.Tests
                     if (!store.Facts.Any(f => f.Action == actions[i] && f.Time == expected.AddDays(days[i]) &&
                         f.Details.Contains("User=alice"))) throw new Exception("SAM timestamp " + actions[i]);
                 var logon = store.Facts.Single(f => f.Action == "LastLogon");
-                foreach (string field in new[] { "alice", "Full Name", "memo", "...-1000", "Administrators", "LogonCount=9", "FailedLogonCount=3", "NORMAL", "AUTOLOCK" })
+                foreach (string field in new[] { "alice", "Full Name", "memo", "...-1000", "LogonCount=9", "FailedLogonCount=3", "NORMAL", "AUTOLOCK" })
                     if (!logon.Details.Contains(field)) throw new Exception("SAM missing " + field);
+                if (logon.Details.Contains("Administrators") || logon.EntityRefs.Any(e => e.Type == "UserSid"))
+                    throw new Exception("RID collision");
+                var member = store.Facts.Single(f => f.Action == "GroupMembership");
+                const string sid = "S-1-5-21-0-0-0-1000";
+                var observed = CreateFact("Observed", expected, "EventLog:Security", "Logon", "User", @"DOMAIN\other", "UserSid", sid);
+                var cases = new[] { CreateSyntheticCase("Host", logon, member, observed) };
+                var options = new SharedEntityPivotOptions { MaxResults = 10 };
+                var first = InvestigationGraphBuilder.Build(cases, "User", @"DOMAIN\other", options);
+                var bridge = first.Single(e => e.RelatedType == "UserSid" && e.DisplayValue == sid);
+                if (!InvestigationGraphBuilder.Build(cases, bridge.RelatedType, bridge.DisplayValue, options)
+                    .Any(e => e.RelatedType == "GroupName" && e.DisplayValue == "Administrators") ||
+                    !InvestigationGraphBuilder.Build(cases, "User", "alice", options).Any(e => e.RelatedType == "RegistryKey"))
+                    throw new Exception("SAM graph");
+                var json = new StringWriter();
+                if (ParserCli.Run("sam", file, json) != 0 || !json.ToString().Contains("alice") ||
+                    json.ToString().Contains("NEVER_EXPORT")) throw new Exception("SAM CLI " + json);
+                File.WriteAllBytes(file, SamFixture(false, false, true));
+                store = new FactStore();
+                TreeRegistryFacts.Load(data, store);
+                if (!store.NormalizationIncomplete || store.Facts.Count(f => f.Action == "Account" && f.FallbackUsed &&
+                    f.Time == DateTime.MinValue) != 2) throw new Exception("SAM untimed");
+                File.WriteAllBytes(file, SamFixture(false, false, false, true));
+                ranges.Clear();
+                data.LoadWarnings.Clear();
+                store = new FactStore();
+                TreeRegistryFacts.Load(data, store);
+                if (!store.NormalizationIncomplete || data.LoadWarnings.Count(w => w.StartsWith("SAM:")) != 1 ||
+                    ranges.Any(r => r.StartsWith("V") && r != "V12/8") ||
+                    store.Facts.Any(f => f.Details.Contains("NEVER"))) throw new Exception("SAM redirect");
+                foreach (string suffix in new[] { "", ".LOG", ".LOG1", ".LOG2" })
+                {
+                    var target = new CaseData();
+                    FactStoreBuildCoordinator.ApplyNormalizationWarnings(target, data.LoadWarnings,
+                        manifest.Where(m => m.FullPath == file + suffix));
+                    if (target.LoadWarnings.Any(w => w.StartsWith("SAM:"))) throw new Exception("SAM stale warning " + suffix);
+                }
                 File.WriteAllBytes(file, SamFixture(false, true));
                 store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
@@ -126,9 +176,9 @@ namespace IR_Collect.Tests
                         value.ReadRange(17999, 2) != null) return false;
                 }
                 return store.NormalizationIncomplete && data.LoadWarnings.Any(w => w.StartsWith("SAM:")) &&
-                    store.Facts.Count == 6 && !store.Facts.Any(f => f.Details.Contains("memo") || f.Details.Contains("guest"));
+                    store.Facts.Count == 5 && !store.Facts.Any(f => f.Details.Contains("memo") || f.Details.Contains("guest"));
             }
-            finally { TreeRegistryFacts.SamLookup = null; TryDeleteDir(root); }
+            finally { RegfValue.RangeRead = null; TreeRegistryFacts.SamLookup = null; TryDeleteDir(root); }
         }
     }
 }

@@ -17,6 +17,12 @@ namespace IR_Collect.Analysis.Correlation
         private int _samSeq;
 #if INCLUDE_TESTS
         internal static Action<string, string> SamLookup;
+
+        internal static void LoadSamWithBudgetForTest(string file, FactStore store, int limit)
+        {
+            var loader = new TreeRegistryFacts { _factsLeft = limit };
+            loader.LoadSam(file, file, store);
+        }
 #endif
         private RegfValue SamValue(RegfKey key, string path, string name)
         {
@@ -35,49 +41,71 @@ namespace IR_Collect.Analysis.Correlation
             return null;
         }
 
-        private string SamString(RegfValue value, int entry, int origin)
+        private bool SamStrings(RegfValue value, bool account, out string[] fields)
         {
-            if (value == null) return "";
-            byte[] pair = value.ReadRange(entry, 8);
-            if (pair != null)
+            int origin = account ? 0xcc : 0x34;
+            fields = account ? new[] { "", "", "" } : new[] { "" };
+            if (value == null || value.DataLength < origin) return false;
+            int[] offsets = new int[fields.Length], lengths = new int[fields.Length];
+            int end = 0;
+            // Validate the entire descriptor chain before touching any string bytes.
+            for (int i = 0; i < fields.Length; i++)
             {
-                int offset = BitConverter.ToInt32(pair, 0);
-                int length = BitConverter.ToInt32(pair, 4);
-                if (value.DataLength >= origin && offset >= 0 && length >= 0 && ((offset | length) & 1) == 0 &&
-                    offset <= value.DataLength - origin - length)
-                {
-                    if (length == 0) return "";
-                    byte[] text = value.ReadRange(origin + offset, Math.Min(length, 512));
-                    if (text != null)
-                        return ShellItemHelpers.BoundAndSanitize(Encoding.Unicode.GetString(text), 256).Replace(';', ',');
-                }
+                byte[] pair = value.ReadRange(account ? 12 + 12 * i : 16, 8);
+                if (pair == null) return false;
+                int start = offsets[i] = BitConverter.ToInt32(pair, 0);
+                int len = lengths[i] = BitConverter.ToInt32(pair, 4);
+                if (start < 0 || len < 0 || ((start | len) & 1) != 0 ||
+                    start > value.DataLength - origin - len ||
+                    (account && (start < end || start - end > (i == 0 ? 0 : 3)))) return false;
+                end = start + len;
             }
+            for (int i = 0; i < fields.Length; i++)
+            {
+                if (lengths[i] == 0) continue;
+                byte[] text = value.ReadRange(origin + offsets[i], Math.Min(lengths[i], 512));
+                if (text == null) return false;
+                fields[i] = ShellItemHelpers.BoundAndSanitize(Encoding.Unicode.GetString(text), 256).Replace(';', ',');
+            }
+            return true;
+        }
+
+        private bool SamStop(string file)
+        {
+            if (!IsBudgetExhausted(false)) return false;
+            NoteBudgetStop(file, false);
             _samIncomplete = true;
-            return "";
+            return true;
         }
 
         private void SamFact(FactStore store, string file, string path, DateTime time,
-            string action, string details, string user, bool approximate)
+            string action, string details, string user, bool approximate, string group = null, string sid = null)
         {
-            if (time <= DateTime.FromFileTimeUtc(0) || time == DateTime.MaxValue) return;
+            bool untimed = !FactTimeMetadata.HasUsableTime(time);
+            if (untimed && action != "Account" && sid == null) return;
+            if (untimed) { time = DateTime.MinValue; _samIncomplete = true; }
             var fact = new Fact("TreeSAM_" + (++_samSeq), time, "SAM", action);
             FactTimeMetadata.Apply(fact, FactTimeMetadata.MetadataTimeKind,
                 approximate ? FactTimeMetadata.LowConfidence : FactTimeMetadata.MediumConfidence);
             fact.SourceFile = file;
             fact.RawRef = ShellItemHelpers.BoundAndSanitize(file + "#" + path, MaxRawRefChars);
             fact.ParseLevel = FactProvenanceMetadata.StructuredParseLevel;
-            if (approximate) AppendParserNote(fact, "Approximate time from registry key LastWritten.");
+            if (untimed)
+            {
+                fact.FallbackUsed = true;
+                FactTimeMetadata.Apply(fact, FactTimeMetadata.UnknownTimeKind, FactTimeMetadata.UnknownConfidence);
+                AppendParserNote(fact, "No usable timestamp.");
+            }
+            else if (approximate) AppendParserNote(fact, "Approximate time from registry key LastWritten.");
             if (!string.IsNullOrEmpty(user)) fact.AddEntity("User", user);
+            if (sid != null) fact.AddEntity("UserSid", sid);
+            if (!string.IsNullOrEmpty(group)) fact.AddEntity("GroupName", group);
+            fact.AddEntity("RegistryKey", path);
             fact.Details = details;
             if (!TryEmitFact(file, fact, store, false)) _samIncomplete = true;
         }
 
-        private sealed class SamMember
-        {
-            internal string Domain, Rid, Group;
-        }
-
-        private void ReadAlias(RegfKey key, string path, uint alias, List<SamMember> members,
+        private void ReadAlias(RegfKey key, string path, uint alias, ref int members,
             FactStore store, string file)
         {
             var c = SamValue(key, path, "C");
@@ -89,12 +117,13 @@ namespace IR_Collect.Analysis.Correlation
             if (c.DataLength < 0x34 || start < 0 || size < 0 || start > c.DataLength - 0x34 - size ||
                 count < 0 || count > size / 8)
             { _samIncomplete = true; return; }
-            string group = SamString(c, 0x10, 0x34);
-            if (group.Length == 0) group = "Alias-" + alias;
+            string[] fields;
+            if (!SamStrings(c, false, out fields) || fields[0].Length == 0) _samIncomplete = true;
+            string group = fields[0];
             int pos = start + 0x34;
             for (int i = 0; i < count; i++)
             {
-                if (members.Count >= 10000 || size < 8 || IsBudgetExhausted(false))
+                if (members >= 10000 || size < 8 || IsBudgetExhausted(false))
                 { _samIncomplete = true; return; }
                 byte[] head = c.ReadRange(pos, 8);
                 if (head == null || head[0] != 1 || head[1] > 15 || size < 8 + head[1] * 4)
@@ -108,50 +137,12 @@ namespace IR_Collect.Analysis.Correlation
                 for (int j = 0; j < n; j += 4) sid += "-" + BitConverter.ToUInt32(subs, j);
                 pos += 8 + n;
                 size -= 8 + n;
-                int split = sid.LastIndexOf('-');
-                members.Add(new SamMember {
-                    Domain = n == 20 && sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) ? sid.Substring(0, split) : null,
-                    Rid = sid.Substring(split + 1), Group = group });
-                if (alias == 0x220 || alias == 0x22b)
-                    SamFact(store, file, path, key.LastWritten, "GroupMembership",
-                        "Group=" + group + "; GroupRID=" + alias + "; MemberSID=" + sid, null, true);
+                members++;
+                SamFact(store, file, path, key.LastWritten, "GroupMembership",
+                    "Group=" + group + "; GroupRID=" + alias + "; MemberSID=" + sid, null, true, group, sid);
+                if (SamStop(file)) return;
             }
             if (size != 0) _samIncomplete = true;
-        }
-
-        private Dictionary<string, List<string>> SamGroups(RegfHive hive, FactStore store, string file)
-        {
-            var members = new List<SamMember>();
-            foreach (uint alias in new uint[] { 0x220, 0x22b, 0x227, 0x221 })
-            {
-                string path = AliasesPath + "\\" + alias.ToString("X8");
-                RegfKey key;
-                if (hive.TryOpenKey(path, out key)) ReadAlias(key, path, alias, members, store, file);
-            }
-            var counts = new Dictionary<string, int>();
-            foreach (var m in members)
-            {
-                if (m.Domain == null) continue;
-                int count;
-                counts.TryGetValue(m.Domain, out count);
-                counts[m.Domain] = count + 1;
-            }
-            int best = 0;
-            string domain = null;
-            foreach (var pair in counts)
-            {
-                if (pair.Value == best) domain = null;
-                if (pair.Value > best) { domain = pair.Key; best = pair.Value; }
-            }
-            var groups = new Dictionary<string, List<string>>();
-            foreach (var m in members)
-            {
-                if (domain == null || domain != m.Domain) continue;
-                List<string> names;
-                if (!groups.TryGetValue(m.Rid, out names)) groups[m.Rid] = names = new List<string>();
-                if (!names.Contains(m.Group)) names.Add(m.Group);
-            }
-            return groups;
         }
 
         [Flags]
@@ -166,11 +157,19 @@ namespace IR_Collect.Analysis.Correlation
             if (!TryOpenHive(file, original, out hive)) { _samIncomplete = true; return; }
             using (hive)
             {
-                var groups = SamGroups(hive, store, original);
-                RegfKey users;
-                if (hive.TryOpenKey(UsersPath, out users))
-                    ReadUsers(users, groups, original, store);
-                else _samIncomplete = true;
+                int members = 0;
+                RegfKey key;
+                foreach (uint alias in new uint[] { 0x220, 0x22b, 0x227, 0x221 })
+                {
+                    if (SamStop(original)) break;
+                    string path = AliasesPath + "\\" + alias.ToString("X8");
+                    if (hive.TryOpenKey(path, out key)) ReadAlias(key, path, alias, ref members, store, original);
+                }
+                if (!SamStop(original))
+                {
+                    if (hive.TryOpenKey(UsersPath, out key)) ReadUsers(key, original, store);
+                    else _samIncomplete = true;
+                }
                 if (hive.IsStopped || hive.DiagnosticsTruncated || hive.CorruptEntriesSkipped != 0 || hive.OversizedValuesSkipped != 0 ||
                     hive.SubkeyLimitKeys != 0 || hive.ValueLimitKeys != 0 || hive.ValueDataLimitKeys != 0)
                     _samIncomplete = true;
@@ -178,35 +177,59 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private void ReadUsers(RegfKey users, Dictionary<string, List<string>> groups, string file, FactStore store)
+        private IEnumerable<RegfKey> SamChildren(RegfKey parent, int limit, string file)
+        {
+            int skipped;
+            uint[] offsets = parent.ReadSubkeyOffsets(limit, out skipped);
+            if (skipped != 0) _samIncomplete = true;
+            foreach (uint offset in offsets)
+            {
+                if (SamStop(file)) yield break;
+                RegfKey child;
+                if (parent.TryOpenChildByOffset(offset, out child)) yield return child;
+                else _samIncomplete = true;
+            }
+        }
+
+        private void ReadUsers(RegfKey users, string file, FactStore store)
         {
             RegfKey names;
-            users.TryOpenSubkey("Names", out names);
+            var times = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            if (users.TryOpenSubkey("Names", out names))
+                foreach (var name in SamChildren(names, 10000, file)) times[name.Name] = name.LastWritten;
             int count = 0;
-            foreach (string hex in users.GetSubkeyNames())
+            foreach (var key in SamChildren(users, 10001, file))
             {
+                string hex = key.Name;
                 if (string.Equals(hex, "Names", StringComparison.OrdinalIgnoreCase)) continue;
-                if (++count > 10000 || IsBudgetExhausted(false)) { _samIncomplete = true; break; }
+                if (++count > 10000) { _samIncomplete = true; break; }
                 uint rid;
-                RegfKey key;
-                if (hex.Length != 8 || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rid) ||
-                    !users.TryOpenSubkey(hex, out key)) { _samIncomplete = true; continue; }
+                if (hex.Length != 8 || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rid))
+                { _samIncomplete = true; continue; }
                 string path = UsersPath + "\\" + hex;
                 var fixedValue = SamValue(key, path, "F");
                 byte[] f = fixedValue == null ? null : fixedValue.ReadRange(0, 0x50);
                 if (f == null || BitConverter.ToUInt32(f, 0x30) != rid) { _samIncomplete = true; continue; }
                 var v = SamValue(key, path, "V");
-                string user = SamString(v, 0x0c, 0xcc);
+                string[] fields;
+                if (!SamStrings(v, true, out fields))
+                {
+                    fields = new[] { "", "", "" };
+                    _samIncomplete = true;
+                }
+                string user = fields[0];
                 ushort flags = BitConverter.ToUInt16(f, 56);
-                List<string> membership;
-                string details = "User=" + user + "; FullName=" + SamString(v, 0x18, 0xcc) +
-                    "; Comment=" + SamString(v, 0x24, 0xcc) + "; RID=" + rid + "; SID=...-" + rid +
+                string details = "User=" + user + "; FullName=" + fields[1] +
+                    "; Comment=" + fields[2] + "; RID=" + rid + "; SID=...-" + rid +
                     "; ACB=0x" + flags.ToString("X4") + " " + (SamFlags)(flags & 0x615) +
-                    "; LogonCount=" + BitConverter.ToUInt16(f, 66) + "; FailedLogonCount=" + BitConverter.ToUInt16(f, 64) +
-                    "; Groups(inferred)=" + (groups.TryGetValue(rid.ToString(), out membership) ? string.Join(", ", membership) : "");
-                RegfKey name;
-                if (names != null && user.Length != 0 && names.TryOpenSubkey(user, out name))
-                    SamFact(store, file, UsersPath + "\\Names\\" + user, name.LastWritten, "AccountCreated", details, user, true);
+                    "; LogonCount=" + BitConverter.ToUInt16(f, 66) + "; FailedLogonCount=" + BitConverter.ToUInt16(f, 64);
+                int before = _samSeq;
+                DateTime created;
+                if (user.Length != 0 && times.TryGetValue(user, out created))
+                {
+                    SamFact(store, file, UsersPath + "\\Names\\" + user, created, "AccountCreated", details, user, true);
+                    if (SamStop(file)) return;
+                }
                 string[] actions = { "LastLogon", "PasswordLastSet", "AccountExpires", "LastFailedLogon" };
                 int index = 0;
                 foreach (int offset in new int[] { 8, 24, 32, 40 })
@@ -214,7 +237,15 @@ namespace IR_Collect.Analysis.Correlation
                     long ticks = BitConverter.ToInt64(f, offset);
                     string action = actions[index++];
                     if (ticks > 0 && ticks < DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc).ToFileTimeUtc())
+                    {
                         SamFact(store, file, path + "\\F", DateTime.FromFileTimeUtc(ticks), action, details, user, false);
+                        if (SamStop(file)) return;
+                    }
+                }
+                if (_samSeq == before)
+                {
+                    SamFact(store, file, path, DateTime.MinValue, "Account", details, user, false);
+                    if (SamStop(file)) return;
                 }
             }
         }
