@@ -29,7 +29,8 @@ namespace IR_Collect.Utils
         internal string NoteRegistryPath { get; set; }
         internal readonly List<string> OperationalNotes = new List<string>();
         internal bool RegLoadFailed { get; set; }
-        /// <summary>Windows recovery of an unreplayed dirty hive failed; entries come from the primary file.</summary>
+        /// <summary>Windows recovery of a dirty hive whose logs were not fully replayed failed; entries come from the
+        /// offline reader (primary file plus any log pages it could replay).</summary>
         internal bool RecoveryFailed { get; set; }
         public bool FallbackUsed { get; set; }
 
@@ -588,6 +589,7 @@ namespace IR_Collect.Utils
         [ThreadStatic] internal static Func<ShimCacheParseResult, ShimCacheParseResult> MountForTest;
         [ThreadStatic] internal static Func<ProcessStartInfo, int> ConfigureRegForTest;
         [ThreadStatic] internal static Action FailRegForTest;
+        [ThreadStatic] internal static bool ThrowAfterStartForTest;
 #endif
         private const string RunFailure = "reg.exe could not be run: ";
         private const string ExitUnconfirmed = "; process exit unconfirmed";
@@ -617,32 +619,48 @@ namespace IR_Collect.Utils
 #if INCLUDE_TESTS
             if (ConfigureRegForTest != null) timeout = ConfigureRegForTest(psi);
 #endif
+            string verb = command.Split(' ')[0];
+            Process p = null;
             try
             {
-                using (var p = Process.Start(psi))
+                p = Process.Start(psi);
+#if INCLUDE_TESTS
+                if (ThrowAfterStartForTest) throw new InvalidOperationException("test fault after start");
+#endif
+                var clock = Stopwatch.StartNew();
+                var output = p.StandardOutput.ReadToEndAsync();
+                var error = p.StandardError.ReadToEndAsync();
+                if (!p.WaitForExit(timeout) ||
+                    !System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { output, error },
+                        Math.Max(0, timeout - (int)clock.ElapsedMilliseconds)))
                 {
-                    var clock = Stopwatch.StartNew();
-                    var output = p.StandardOutput.ReadToEndAsync();
-                    var error = p.StandardError.ReadToEndAsync();
-                    if (!p.WaitForExit(timeout) ||
-                        !System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { output, error },
-                            Math.Max(0, timeout - (int)clock.ElapsedMilliseconds)))
-                    {
-                        timedOut = true;
-                        try { p.Kill(); } catch (Exception) { }
-                        stdErr = "reg " + command.Split(' ')[0] + " timed out";
-                        try { if (!p.WaitForExit(5000)) stdErr += ExitUnconfirmed + " after 5 seconds"; }
-                        catch (Exception) { stdErr += ExitUnconfirmed; }
-                        return false;
-                    }
-                    stdErr = error.Result;
-                    return p.ExitCode == 0;
+                    timedOut = true;
+                    try { p.Kill(); } catch (Exception) { }
+                    stdErr = "reg " + verb + " timed out";
+                    try { if (!p.WaitForExit(5000)) stdErr += ExitUnconfirmed + " after 5 seconds"; }
+                    catch (Exception) { stdErr += ExitUnconfirmed; }
+                    return false;
                 }
+                stdErr = error.Result;
+                return p.ExitCode == 0;
             }
             catch (Exception ex)
             {
-                stdErr = RunFailure + Shorten(ex.Message, 200);
+                if (p == null)
+                {
+                    stdErr = RunFailure + Shorten(ex.Message, 200);
+                    return false;
+                }
+                // reg.exe started but its outcome is unknown: handle it like a timeout whose exit was not confirmed,
+                // so the caller checks for a mount and keeps the copy if unloading fails.
+                timedOut = true;
+                try { p.Kill(); } catch (Exception) { }
+                stdErr = "reg " + verb + " outcome unknown (" + Shorten(ex.Message, 200) + ")" + ExitUnconfirmed;
                 return false;
+            }
+            finally
+            {
+                if (p != null) p.Dispose();
             }
         }
 

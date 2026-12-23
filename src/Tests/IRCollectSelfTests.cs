@@ -208,6 +208,8 @@ namespace IR_Collect.Tests
             failed += RunOne("ShimCache_offline_timeout", () => CheckOfflineShim("timeout"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_old_rows_warning", () => CheckOfflineShim("old_rows_warning"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_old_refused_log", () => CheckOfflineShim("old_refused_log"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_after_start", () => CheckOfflineShim("old_after_start"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_missing_warning", () => CheckOfflineShim("old_missing_warning"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_checksum", () => CheckOfflineShim("checksum"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_copy_failure", () => CheckOfflineShim("copy_failure"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_stopped", () => CheckOfflineShim("stopped"), sb) ? 0 : 1;
@@ -1378,6 +1380,21 @@ namespace IR_Collect.Tests
             int attempts = 0;
             const string label = @"HKLM\SYSTEM\ControlSet002\Control\Session Manager\AppCompatCache";
             ShimCacheParser.FailRegForTest = () => attempts++;
+            if (scenario == "old_after_start")
+            {
+                // reg.exe starts, then the wait throws: the outcome is unknown, so unload is attempted and the copy kept.
+                ShimCacheParser.FailRegForTest = null;
+                ShimCacheParser.ThrowAfterStartForTest = true;
+                ShimCacheParser.ConfigureRegForTest = psi =>
+                {
+                    bool load = psi.Arguments.StartsWith("load ");
+                    if (load) copyDir = Path.GetDirectoryName(psi.Arguments.Split('"')[3]);
+                    attempts += load ? 1 : 10;
+                    psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                    psi.Arguments = "/d /c exit 0";
+                    return 5000;
+                };
+            }
             if (scenario == "timeout")
             {
                 ShimCacheParser.FailRegForTest = null;
@@ -1411,8 +1428,25 @@ namespace IR_Collect.Tests
                     }
                     return mounted;
                 };
-            var result = ShimCacheParser.ParseFromHiveFile(path);
+            ShimCacheParseResult result;
+            try { result = ShimCacheParser.ParseFromHiveFile(path); }
+            finally { ShimCacheParser.ThrowAfterStartForTest = false; }
             string notes = string.Join(" ", result.ParserNotes);
+            if (scenario == "old_after_start")
+            {
+                bool kept = copyDir != null && Directory.Exists(copyDir);
+                if (copyDir != null) TryDeleteDir(copyDir);
+                return attempts == 11 && kept && !result.RegLoadFailed && result.RecoveryFailed &&
+                    notes.Contains("reg load outcome unknown") && notes.Contains("reg unload failed") &&
+                    result.Entries.Single().Path == @"C:\Temp\shim.exe";
+            }
+            if (scenario == "old_missing_warning")
+            {
+                var warnings = new List<string>();
+                RawArtifactCsvDeriver.DeriveInto(Path.GetDirectoryName(path), warnings);
+                return result.Entries.Count == 0 && result.RecoveryFailed &&
+                    warnings.Any(w => w.Contains("no ShimCache entries parsed") && w.Contains("value missing or empty") && w.Contains("reg load recovery failed"));
+            }
             if (scenario == "timeout")
                 return attempts == 1 && copyDir != null && !Directory.Exists(copyDir) && !result.RegLoadFailed &&
                     notes.Contains("reg load timed out") && !notes.Contains("reg unload failed") && !notes.Contains("(admin?)");
@@ -1423,7 +1457,7 @@ namespace IR_Collect.Tests
                 var warnings = new List<string>();
                 RawArtifactCsvDeriver.DeriveInto(Path.GetDirectoryName(path), warnings);
                 return result.Entries.Count == 1 && result.RecoveryFailed &&
-                    warnings.Any(w => w.Contains("ShimCache rows come from the dirty SYSTEM hive") && w.Contains("elevation may be required"));
+                    warnings.Any(w => w.Contains("ShimCache rows come from the offline SYSTEM reader after incomplete transaction-log replay") && w.Contains("elevation may be required"));
             }
             if (scenario == "old_warning")
             {
@@ -1521,7 +1555,7 @@ namespace IR_Collect.Tests
                 if (scenario != "missing_key" && scenario != "old_key")
                 {
                     var leaf = builder.Root.EnsurePath(key);
-                    if (scenario != "missing_value" && scenario != "old_missing" && scenario != "old_warning")
+                    if (scenario != "missing_value" && scenario != "old_missing" && scenario != "old_warning" && scenario != "old_missing_warning")
                     {
                         cache = SyntheticRegfValue.Binary("AppCompatCache", bytes);
                         if (scenario == "none") cache.Type = IR_Collect.Utils.Regf.RegfValueType.None;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using IR_Collect.Collectors;
 using IR_Collect.Utils;
 
@@ -92,14 +93,17 @@ namespace IR_Collect.Analysis
             ShimCacheParseResult parsed = ShimCacheParser.ParseFromHiveFile(sys);
             if (parsed == null || parsed.Entries.Count == 0)
             {
+                string recovery = parsed != null && parsed.RecoveryFailed
+                    ? parsed.ParserNotes.FirstOrDefault(n => n.StartsWith("reg load recovery failed", StringComparison.Ordinal)) : null;
                 Warn(warnings, "SYSTEM hive present but no ShimCache entries parsed" +
-                    (parsed != null && parsed.RegLoadFailed ? " (reg load fallback failed; elevation may be required)" : "") + NoteSuffix(parsed != null ? parsed.ParserNotes : null));
+                    (parsed != null && parsed.RegLoadFailed ? " (reg load fallback failed; elevation may be required)" : "") + NoteSuffix(parsed != null ? parsed.ParserNotes : null) +
+                    (recovery == null ? "" : "; " + (recovery.Length <= 300 ? recovery : recovery.Substring(0, 297) + "...")));
             }
             else
             {
                 ExecutionArtifactCsvWriter.WriteShimCacheEntriesCsv(parsed, entriesCsv);
                 if (parsed.RecoveryFailed)
-                    Warn(warnings, "ShimCache rows come from the dirty SYSTEM hive without its transaction logs (reg load recovery failed" +
+                    Warn(warnings, "ShimCache rows come from the offline SYSTEM reader after incomplete transaction-log replay (reg load recovery failed" +
                         (parsed.RegLoadFailed ? "; elevation may be required" : "") + "); recent entries may be missing.");
             }
             // A still-mounted hive or a left-behind copy needs attention whether or not rows were written.
