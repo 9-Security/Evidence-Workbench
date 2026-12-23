@@ -626,7 +626,7 @@ namespace IR_Collect.Utils
                 StandardErrorEncoding = Encoding.UTF8
             };
             IR_Collect.Collector.CommandHelper.ApplyNoDefaultCurrentDirectoryInExePath(psi);
-            int timeout = 60000;
+            int timeout = command.StartsWith("query ", StringComparison.OrdinalIgnoreCase) ? 300000 : 60000;
 #if INCLUDE_TESTS
             if (ConfigureRegForTest != null) timeout = ConfigureRegForTest(psi);
 #endif
