@@ -107,6 +107,47 @@ namespace IR_Collect.Utils.Regf
             return true;
         }
 
+        // Cache only validated cell locations, never the surrounding value data.
+        private long[] _rangeSegments;
+
+        internal byte[] ReadRange(int start, int count)
+        {
+            const int segment = RegfValueReader.BigDataSegmentMaxBytes;
+            if (_isResident || _hive.IsStopped || _ownerKey == null || _ownerKey.ValueDataLimitHit ||
+                _actualSize > RegfValueReader.MaxValueDataBytes || start < 0 || count < 0 ||
+                start > DataLength - count)
+                return null;
+
+            bool segmented = _hive.MinorVersion >= 4 && DataLength > segment;
+            long offset = 0, size;
+            if (segmented)
+            {
+                int[] chunks;
+                long[] map;
+                if (_rangeSegments == null)
+                {
+                    if (!RegfValueReader.TryMapSegments(_hive, _ownerKey.CellOffset, _vkOffset,
+                        _dataOffset, DataLength, out map, out chunks)) return null;
+                    _rangeSegments = map;
+                }
+            }
+            else if (!_hive.Storage.TryReadAllocatedCellHeader(_dataOffset, out offset, out size) ||
+                size < DataLength) return null;
+
+            if (!_ownerKey.TryConsumeValueDataBytes(count) || !_hive.Storage.TryConsumeBytes(count))
+                return null;
+            var bytes = new byte[count];
+            for (int done = 0; done < count; )
+            {
+                int pos = start + done;
+                int n = segmented ? Math.Min(count - done, segment - pos % segment) : count;
+                long location = segmented ? _rangeSegments[pos / segment] + pos % segment : offset + pos;
+                if (!_hive.Storage.TryReadBinsPrecharged(location, bytes, done, n)) return null;
+                done += n;
+            }
+            return bytes;
+        }
+
         public bool TryReadBytes(out byte[] data)
         {
             return TryEnsureData(out data);

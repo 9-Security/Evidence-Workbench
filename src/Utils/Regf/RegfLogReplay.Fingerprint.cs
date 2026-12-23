@@ -35,9 +35,9 @@ namespace IR_Collect.Utils.Regf
         /// Returns sibling <c>.LOG1</c>/<c>.LOG2</c> candidate paths beside <paramref name="hivePath"/>
         /// that can affect replay results (including oversized, invalid, or unreadable candidates).
         /// </summary>
-        internal static IEnumerable<string> EnumerateCandidateLogPathsForFingerprint(string hivePath)
+        internal static IEnumerable<string> EnumerateCandidateLogPathsForFingerprint(string hivePath, bool includeLegacy = false)
         {
-            foreach (RegfLogFingerprintCandidate cand in EnumerateCandidateLogsForFingerprint(hivePath))
+            foreach (RegfLogFingerprintCandidate cand in EnumerateCandidateLogsForFingerprint(hivePath, includeLegacy))
                 yield return cand.Path;
         }
 
@@ -47,7 +47,7 @@ namespace IR_Collect.Utils.Regf
         /// the Fact Store cache without hashing oversized files or following reparse points. Each
         /// candidate is isolated in try/catch so a metadata error skips only that candidate.
         /// </summary>
-        internal static IEnumerable<RegfLogFingerprintCandidate> EnumerateCandidateLogsForFingerprint(string hivePath)
+        internal static IEnumerable<RegfLogFingerprintCandidate> EnumerateCandidateLogsForFingerprint(string hivePath, bool includeLegacy = false)
         {
             if (string.IsNullOrWhiteSpace(hivePath))
                 yield break;
@@ -78,9 +78,9 @@ namespace IR_Collect.Utils.Regf
             int maxEntries;
             GetEffectiveLimits(out maxSingle, out maxTotalRead, out maxOverlay, out maxEntries, out maxWorkUnits);
 
-            for (int i = 0; i < LogSuffixes.Length; i++)
+            for (int i = 0; i < LogSuffixes.Length + (includeLegacy ? 1 : 0); i++)
             {
-                string candidate = fullHivePath + LogSuffixes[i];
+                string candidate = fullHivePath + (i == LogSuffixes.Length ? ".LOG" : LogSuffixes[i]);
                 RegfLogFingerprintCandidate item = null;
                 try
                 {

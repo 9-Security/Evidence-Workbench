@@ -241,6 +241,7 @@ namespace IR_Collect.Analysis.Correlation
                 return;
             AddTreeHiveLogCandidates(c, records, c.WindowsTree.SystemHivePath);
             AddTreeHiveLogCandidates(c, records, c.WindowsTree.SoftwareHivePath);
+            AddTreeHiveLogCandidates(c, records, c.WindowsTree.SamHivePath);
             if (c.WindowsTree.UserHives != null)
             {
                 for (int i = 0; i < c.WindowsTree.UserHives.Count; i++)
@@ -269,7 +270,7 @@ namespace IR_Collect.Analysis.Correlation
             if (string.IsNullOrEmpty(hivePath))
                 return;
             foreach (IR_Collect.Utils.Regf.RegfLogFingerprintCandidate cand in
-                IR_Collect.Utils.Regf.RegfLogReplay.EnumerateCandidateLogsForFingerprint(hivePath))
+                IR_Collect.Utils.Regf.RegfLogReplay.EnumerateCandidateLogsForFingerprint(hivePath, hivePath == c.WindowsTree.SamHivePath))
             {
                 if (cand == null || string.IsNullOrEmpty(cand.Path))
                     continue;

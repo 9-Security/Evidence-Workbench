@@ -42,7 +42,9 @@ namespace IR_Collect.Analysis
         public string SystemHivePath { get; set; }
         internal string SystemHiveOriginalPath { get; set; }
         public string SoftwareHivePath { get; set; }
+        public string SamHivePath { get; set; }
         internal string SoftwareHiveOriginalPath { get; set; }
+        internal string SamHiveOriginalPath { get; set; }
         internal string DriveLetter { get; set; }
         public string AmcachePath { get; set; }
         public string SrumPath { get; set; }
@@ -89,12 +91,12 @@ namespace IR_Collect.Analysis
             "Partition_Diagnostic", "Kernel-PnP_Configuration", "GroupPolicy_Operational", "OpenSSH_Operational"
         };
 
-        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, SoftwareHive, UserHive, UserClassHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask, UsnJournal }
+        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, SoftwareHive, SamHive, UserHive, UserClassHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask, UsnJournal }
 
         private static bool IsSecondary(ArtifactKind kind)
         {
             return kind == ArtifactKind.Lnk || kind == ArtifactKind.JumpList || kind == ArtifactKind.ScheduledTask ||
-                kind == ArtifactKind.SoftwareHive || kind == ArtifactKind.UserHive || kind == ArtifactKind.UserClassHive ||
+                kind == ArtifactKind.SoftwareHive || kind == ArtifactKind.SamHive || kind == ArtifactKind.UserHive || kind == ArtifactKind.UserClassHive ||
                 kind == ArtifactKind.UsnJournal;
         }
 
@@ -123,7 +125,7 @@ namespace IR_Collect.Analysis
                 {
                     return Artifacts.All(item => item.Kind == ArtifactKind.JumpList ||
                         item.Kind == ArtifactKind.ScheduledTask ||
-                        item.Kind == ArtifactKind.SoftwareHive ||
+                        item.Kind == ArtifactKind.SoftwareHive || item.Kind == ArtifactKind.SamHive ||
                         item.Kind == ArtifactKind.UserHive ||
                         item.Kind == ArtifactKind.UserClassHive ||
                         item.Kind == ArtifactKind.UsnJournal);
@@ -189,7 +191,7 @@ namespace IR_Collect.Analysis
             int otherTasks = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item => item.Kind == ArtifactKind.ScheduledTask));
             if (otherTasks > 0) warnings.Add("Scheduled tasks on other volumes skipped: " + otherTasks);
             int otherHives = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item =>
-                item.Kind == ArtifactKind.SoftwareHive || item.Kind == ArtifactKind.UserHive || item.Kind == ArtifactKind.UserClassHive));
+                item.Kind == ArtifactKind.SoftwareHive || item.Kind == ArtifactKind.SamHive || item.Kind == ArtifactKind.UserHive || item.Kind == ArtifactKind.UserClassHive));
             if (otherHives > 0) warnings.Add("Registry hives on other volumes skipped: " + otherHives);
             List<Volume> others = ordered.Skip(1).Where(v => v.IsInstallation).ToList();
             int otherLinks = ordered.Skip(1).Sum(v => v.Artifacts.Count(a => a.Kind == ArtifactKind.Lnk));
@@ -389,6 +391,7 @@ namespace IR_Collect.Analysis
             start = last - 3;
             if (EndsWithFolders(parts, "Windows", "System32", "config") && Same(name, "SYSTEM")) return ArtifactKind.SystemHive;
             if (EndsWithFolders(parts, "Windows", "System32", "config") && Same(name, "SOFTWARE")) return ArtifactKind.SoftwareHive;
+            if (EndsWithFolders(parts, "Windows", "System32", "config") && Same(name, "SAM")) return ArtifactKind.SamHive;
             if (start >= 0 && Same(parts[start], "Windows") && Same(parts[start + 1], "ServiceProfiles") &&
                 parts[start + 2].Length > 0 && Same(name, "NTUSER.DAT"))
                 return ArtifactKind.UserHive;
@@ -531,6 +534,7 @@ namespace IR_Collect.Analysis
             ILookup<ArtifactKind, Artifact> byKind = volume.Artifacts.ToLookup(a => a.Kind);
             Artifact systemHive = chooseArtifact(byKind[ArtifactKind.SystemHive]);
             Artifact softwareHive = chooseArtifact(byKind[ArtifactKind.SoftwareHive]);
+            Artifact samHive = chooseArtifact(byKind[ArtifactKind.SamHive]);
             Artifact usnJournal = chooseArtifact(byKind[ArtifactKind.UsnJournal]);
             var tree = new WindowsTree
             {
@@ -540,7 +544,9 @@ namespace IR_Collect.Analysis
                 SystemHivePath = systemHive == null ? null : locate(systemHive),
                 SystemHiveOriginalPath = systemHive == null ? null : systemHive.OriginalPath,
                 SoftwareHivePath = softwareHive == null ? null : locate(softwareHive),
+                SamHivePath = samHive == null ? null : locate(samHive),
                 SoftwareHiveOriginalPath = softwareHive == null ? null : softwareHive.OriginalPath,
+                SamHiveOriginalPath = samHive == null ? null : samHive.OriginalPath,
                 DriveLetter = ResolveDriveLetter(unwrappedFolderName, volume.Container, volume.Drive),
                 AmcachePath = choose(byKind[ArtifactKind.Amcache]),
                 SrumPath = choose(byKind[ArtifactKind.Srum])
