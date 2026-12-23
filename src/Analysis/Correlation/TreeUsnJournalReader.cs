@@ -25,7 +25,9 @@ namespace IR_Collect.Analysis.Correlation
     internal sealed class TreeUsnReadResult
     {
         internal readonly List<TreeUsnRecord> Records = new List<TreeUsnRecord>();
-        internal long DroppedOlderRecords;
+        internal int OlderRecords;
+        internal int KeptOlderKeys;
+        internal int DroppedOlderKeys;
         internal long SkippedPrefixBytes;
         internal long ResyncCount;
         internal bool OpenFailed;
@@ -37,13 +39,14 @@ namespace IR_Collect.Analysis.Correlation
     /// Bounded, read-only scanner for raw NTFS USN change journals (<c>$J</c>).
     /// Reads at most the last 1 GiB starting at a 4,096-byte page boundary, skips zero pages quickly,
     /// parses V2/V3 records, skips V4 and other versions by length, resyncs on corrupt headers by 8 bytes,
-    /// and retains the newest 50,000 valid records in journal order (oldest to newest).
+    /// and retains the newest 50,000 valid records plus up to 150,000 older key records in journal order (oldest to newest).
     /// </summary>
     internal static class TreeUsnJournalReader
     {
         internal const int PageSize = 4096;
         internal const long DefaultMaxReadBytes = 1024L * 1024L * 1024L;
         internal const int MaxKeptRecords = 50000;
+        internal const int MaxOlderKeyRecords = 150000;
         private const int ChunkPages = 16;
         private const int ChunkBytes = PageSize * ChunkPages;
         private const int MinV2Length = 60;
@@ -54,6 +57,7 @@ namespace IR_Collect.Analysis.Correlation
 #if INCLUDE_TESTS
         internal static long? MaxReadBytesForTest;
         internal static int? MaxKeptRecordsForTest;
+        internal static int? MaxOlderKeyRecordsForTest;
         internal static Action<string, long> OnBeforeReadChunkForTest;
         internal static Action<int> OnScanBytesForTest;
 #endif
@@ -221,11 +225,14 @@ namespace IR_Collect.Analysis.Correlation
 
             long maxReadBytes = DefaultMaxReadBytes;
             int maxKept = MaxKeptRecords;
+            int maxKeys = MaxOlderKeyRecords;
 #if INCLUDE_TESTS
             if (MaxReadBytesForTest.HasValue && MaxReadBytesForTest.Value >= PageSize)
                 maxReadBytes = MaxReadBytesForTest.Value;
             if (MaxKeptRecordsForTest.HasValue && MaxKeptRecordsForTest.Value > 0)
                 maxKept = MaxKeptRecordsForTest.Value;
+            if (MaxOlderKeyRecordsForTest.GetValueOrDefault() > 0)
+                maxKeys = MaxOlderKeyRecordsForTest.Value;
 #endif
 
             using (stream)
@@ -265,9 +272,7 @@ namespace IR_Collect.Analysis.Correlation
                     return result;
                 }
 
-                var ring = new TreeUsnRecord[maxKept];
-                int ringCount = 0;
-                int ringWrite = 0;
+                var window = new RecordWindow(maxKept, maxKeys);
                 byte[] chunk = new byte[ChunkBytes];
                 long currentFileOffset = startOffset;
                 long bytesRemaining = fileLength - startOffset;
@@ -304,8 +309,7 @@ namespace IR_Collect.Analysis.Correlation
                         int pageLen = Math.Min(PageSize, got - pageOffset);
                         ScanPage(
                             chunk, pageOffset, pageLen, currentFileOffset + pageOffset,
-                            ring, maxKept, ref ringCount, ref ringWrite,
-                            ref result.DroppedOlderRecords, ref result.ResyncCount);
+                            window, ref result.ResyncCount);
                         pageOffset += PageSize;
                     }
 
@@ -315,17 +319,7 @@ namespace IR_Collect.Analysis.Correlation
                         break;
                 }
 
-                if (ringCount > 0)
-                {
-                    result.Records.Capacity = ringCount;
-                    int startSlot = ringCount == maxKept ? ringWrite : 0;
-                    for (int i = 0; i < ringCount; i++)
-                    {
-                        int slot = startSlot + i;
-                        if (slot >= maxKept) slot -= maxKept;
-                        result.Records.Add(ring[slot]);
-                    }
-                }
+                window.CopyTo(result);
             }
 
             return result;
@@ -336,11 +330,7 @@ namespace IR_Collect.Analysis.Correlation
             int pageStart,
             int pageLen,
             long pageFileOffset,
-            TreeUsnRecord[] ring,
-            int ringCapacity,
-            ref int ringCount,
-            ref int ringWrite,
-            ref long droppedOlder,
+            RecordWindow window,
             ref long resyncCount)
         {
             int pageEnd = pageStart + pageLen;
@@ -392,7 +382,7 @@ namespace IR_Collect.Analysis.Correlation
                     TreeUsnRecord rec;
                     if (TryParseV2(buffer, abs, recLen, pageFileOffset + pos, out rec))
                     {
-                        PushRecord(ring, ringCapacity, ref ringCount, ref ringWrite, ref droppedOlder, ref rec);
+                        window.Push(rec);
                         pos += recLen;
                         continue;
                     }
@@ -406,7 +396,7 @@ namespace IR_Collect.Analysis.Correlation
                     TreeUsnRecord rec;
                     if (TryParseV3(buffer, abs, recLen, pageFileOffset + pos, out rec))
                     {
-                        PushRecord(ring, ringCapacity, ref ringCount, ref ringWrite, ref droppedOlder, ref rec);
+                        window.Push(rec);
                         pos += recLen;
                         continue;
                     }
@@ -502,22 +492,53 @@ namespace IR_Collect.Analysis.Correlation
                 nameLength <= recordLength - nameOffset;
         }
 
-        private static void PushRecord(
-            TreeUsnRecord[] ring,
-            int capacity,
-            ref int count,
-            ref int writeIndex,
-            ref long droppedOlder,
-            ref TreeUsnRecord record)
+        private sealed class RecordWindow
         {
-            if (count == capacity)
-                droppedOlder++;
-            else
-                count++;
-            ring[writeIndex] = record;
-            writeIndex++;
-            if (writeIndex == capacity)
-                writeIndex = 0;
+            private readonly Queue<TreeUsnRecord> _recent;
+            private Queue<TreeUsnRecord> _keys;
+            private readonly int _recentLimit;
+            private readonly int _keyLimit;
+            private int _older;
+            private int _droppedKeys;
+
+            internal RecordWindow(int recentLimit, int keyLimit)
+            {
+                _recentLimit = recentLimit;
+                _keyLimit = keyLimit;
+                _recent = new Queue<TreeUsnRecord>(recentLimit);
+            }
+
+            internal void Push(TreeUsnRecord record)
+            {
+                // Only evictions can enter the older queue, so the windows never overlap.
+                if (_recent.Count == _recentLimit)
+                {
+                    TreeUsnRecord older = _recent.Dequeue();
+                    _older++;
+                    const uint operations = 0x100u | 0x200u | 0x2000u;
+                    if ((older.Reason & 0x80000000u) != 0 && (older.Reason & operations) != 0)
+                    {
+                        if (_keys == null) _keys = new Queue<TreeUsnRecord>(_keyLimit);
+                        if (_keys.Count == _keyLimit)
+                        {
+                            _keys.Dequeue();
+                            _droppedKeys++;
+                        }
+                        _keys.Enqueue(older);
+                    }
+                }
+                _recent.Enqueue(record);
+            }
+
+            internal void CopyTo(TreeUsnReadResult result)
+            {
+                result.OlderRecords = _older;
+                result.KeptOlderKeys = _keys == null ? 0 : _keys.Count;
+                result.DroppedOlderKeys = _droppedKeys;
+                result.Records.Capacity = result.KeptOlderKeys + _recent.Count;
+                if (_keys != null) result.Records.AddRange(_keys);
+                result.Records.AddRange(_recent);
+            }
         }
 
         private static string DecodeUtf16Name(byte[] buffer, int offset, int byteLength, out bool hasUnsafeChar)

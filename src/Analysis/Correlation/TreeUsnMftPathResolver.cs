@@ -155,6 +155,8 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
+        internal bool LastLookupBlockedByBudget { get; private set; }
+
         /// <summary>
         /// Resolves <paramref name="parentFrn"/> to a directory prefix: when the drive letter is known,
         /// returns <c>C:</c> (for root 5) or <c>C:\a\b</c>; when unknown, returns <c>\</c> (for root 5)
@@ -162,6 +164,7 @@ namespace IR_Collect.Analysis.Correlation
         /// </summary>
         internal bool TryResolveDirectory(ulong parentFrn, out string directoryPath)
         {
+            LastLookupBlockedByBudget = false;
             directoryPath = null;
             if (_disposed)
                 return false;
@@ -175,7 +178,10 @@ namespace IR_Collect.Analysis.Correlation
                 return true;
             }
             if (_budgetHit || _readErrorHit)
+            {
+                LastLookupBlockedByBudget = _budgetHit;
                 return false;
+            }
 
             var visitedRecordNumbers = new HashSet<ulong>();
             var chainFrns = new List<ulong>(8);
@@ -217,7 +223,10 @@ namespace IR_Collect.Analysis.Correlation
                 if (!TryReadDirectoryRecord(recNum, expectedSeq, out segmentName, out nextParentFrn))
                 {
                     if (_budgetHit || _readErrorHit)
+                    {
+                        LastLookupBlockedByBudget = _budgetHit;
                         return false;
+                    }
                     break;
                 }
 

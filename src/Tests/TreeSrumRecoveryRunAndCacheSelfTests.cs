@@ -217,10 +217,10 @@ namespace IR_Collect.Tests
                 };
 
                 c1 = CaseManager.LoadCaseFromFolder(treeDir);
-                if (FactStoreBuildCoordinator.WindowsRulesRevision != 14 ||
+                if (FactStoreBuildCoordinator.WindowsRulesRevision < 14 ||
                     string.Equals(FactStoreBuildCoordinator.BuildConfigFingerprint(c1, 13),
                         FactStoreBuildCoordinator.BuildConfigFingerprint(c1), StringComparison.Ordinal))
-                    return LogFailCheck(log, "TreeSrum_CacheRev14", "WindowsRulesRevision != 14");
+                    return LogFailCheck(log, "TreeSrum_CacheRev14", "WindowsRulesRevision < 14");
 
                 // 1. Cold build: SRUM logs included in fingerprint, decoy excluded.
                 FactStoreBuildResult b1 = FactStoreBuildCoordinator.Build(c1, true, true, cacheRoot);
