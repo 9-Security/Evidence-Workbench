@@ -259,6 +259,7 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_siblings", () => CheckOfflineAmcache("siblings"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_skipped", () => CheckOfflineAmcache("skipped"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_queryfail", () => CheckOfflineAmcache("queryfail"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_emptyquery", () => CheckOfflineAmcache("emptyquery"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_overflow", () => CheckOfflineAmcache("overflow"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_missing", () => CheckOfflineAmcache("missing"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_partial", () => CheckOfflineAmcache("partial"), sb) ? 0 : 1;
@@ -2068,10 +2069,11 @@ namespace IR_Collect.Tests
                     AmcacheParser.OutputForTest = 3;
                 }
                 if (scenario == "names") AmcacheParser.PathsForTest = program.Length + 9;
-                bool queryTest = scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
+                bool queryTest = scenario == "emptyquery" || scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
                 if (queryTest)
                 {
                     ShimCacheParser.FailRegForTest = null;
+                    AmcacheParser.ExistsForTest = branch => scenario != "missing" || branch == @"Root\Programs";
                     if (scenario == "overflow") ShimCacheParser.QueryLimitForTest = 80;
                     ShimCacheParser.ConfigureRegForTest = psi =>
                     {
@@ -2080,9 +2082,8 @@ namespace IR_Collect.Tests
                         if (psi.Arguments.StartsWith("query "))
                         {
                             attempts++;
-                            action = attempts == 1 ? @"echo HKEY_USERS\Test\Root\InventoryApplication\x & echo Name REG_SZ Mounted"
+                            action = scenario == "emptyquery" ? "exit /b 0" : attempts == 1 ? @"echo HKEY_USERS\Test\Root\InventoryApplication\x & echo Name REG_SZ Mounted"
                                 : scenario == "overflow" ? "echo " + new string('x', 100)
-                                : scenario == "missing" ? "echo ERROR: The system was unable to find the specified registry key or value. >&2 & exit /b 1"
                                 : "echo Access denied >&2 & exit /b 1";
                         }
                         psi.Arguments = "/d /c " + action;
@@ -2158,8 +2159,12 @@ namespace IR_Collect.Tests
                 if (scenario == "cap" || scenario == "dirtycap") AmcacheParser.KeyLimitForTest = 1;
                 var result = AmcacheParser.ParseHive(path);
                 if (scenario == "siblings") return result.Incomplete && result.Programs.Count == 2 && result.ParserNotes.Single().Contains("limit");
-                if (scenario == "missing") return attempts == 3 && !result.RecoveryFailed && result.Programs.Single().ProgramName == "Mounted";
-                if (queryTest) return attempts == 2 && result.RecoveryFailed && result.Files.Count == 1 &&
+                if (scenario == "emptyquery") return attempts == 2 && result.RecoveryFailed &&
+                    result.ParserNotes.Any(n => n.StartsWith("reg load recovery failed: Amcache branch present but empty"));
+                if (scenario == "missing") return attempts == 1 && !result.RecoveryFailed && result.Programs.Single().ProgramName == "Mounted";
+                if (queryTest) return attempts == 2 && result.Failed &&
+                    IR_Collect.Collectors.ExecutionArtifactCollector.ReportAmcacheNotes(result, n => { }, n => { }) &&
+                    result.RecoveryFailed && result.Files.Count == 1 &&
                     result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains(scenario == "overflow" ? "stdout" : "Access denied"));
                 if (scenario == "partial" || scenario == "skipped") return attempts == 1 && result.RecoveryFailed &&
                     result.Programs.Single().ProgramName == "Tool" && result.Files.Count == 1 && !result.ParserNotes.Contains("branch present but empty") &&
@@ -2191,6 +2196,7 @@ namespace IR_Collect.Tests
             }
             finally
             {
+                AmcacheParser.ExistsForTest = null;
                 AmcacheParser.MountForTest = null;
                 ShimCacheParser.ConfigureRegForTest = null;
                 ShimCacheParser.QueryLimitForTest = 0;

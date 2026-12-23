@@ -47,7 +47,7 @@ namespace IR_Collect.Utils
         public bool RegLoadFailed { get; set; }
         public bool RecoveryFailed { get; set; }
         public bool LogsSkipped { get; set; }
-        public bool Failed { get { return FallbackUsed || Incomplete || LogsSkipped; } }
+        public bool Failed { get { return FallbackUsed || Incomplete || LogsSkipped || RecoveryFailed; } }
 
         public AmcacheParseResult()
         {
@@ -80,14 +80,18 @@ namespace IR_Collect.Utils
             }
             if (failure == null && !recover) return reader;
 
-            result.ParserNotes.Add("Offline Amcache reader " +
-                (failure ?? "could not fully replay dirty hive logs") + "; trying reg load.");
+            string fallbackNote = "Offline Amcache reader " +
+                (failure ?? "could not fully replay dirty hive logs") + "; trying reg load.";
 #if INCLUDE_TESTS
             if (MountForTest != null) result = MountForTest(result);
             else
 #endif
                 result = ReadMounted(hivePath, result);
-            if (!recover || (!result.Failed && !result.RegLoadFailed && !result.RecoveryFailed && result.Programs.Count + result.Files.Count > 0)) return result;
+            if (!recover || (!result.Failed && !result.RegLoadFailed && result.Programs.Count + result.Files.Count > 0))
+            {
+                result.ParserNotes.Add(fallbackNote);
+                return result;
+            }
 
             reader.RecoveryFailed = true;
             reader.RegLoadFailed = result.RegLoadFailed;
@@ -103,6 +107,7 @@ namespace IR_Collect.Utils
 
 #if INCLUDE_TESTS
         [ThreadStatic] internal static Func<AmcacheParseResult, AmcacheParseResult> MountForTest;
+        [ThreadStatic] internal static Func<string, bool> ExistsForTest;
         [ThreadStatic] internal static int KeyLimitForTest;
         [ThreadStatic] internal static int PathsForTest;
         [ThreadStatic] internal static int OutputForTest;
@@ -327,16 +332,27 @@ namespace IR_Collect.Utils
                 }
                 loaded = true;
 
+                var budget = new ReadBudget();
                 ReadBranches(result, branch =>
                 {
-                    string output, error;
+#if INCLUDE_TESTS
+                    if (ExistsForTest != null)
+                    {
+                        if (!ExistsForTest(branch)) return null;
+                    }
+                    else
+#endif
+                    using (var key = Registry.Users.OpenSubKey(mount + "\\" + branch))
+                    {
+                        if (key == null) return null;
+                    }
+
+                    var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
+                    string currentKey = null;
+                    string error;
                     bool timeout;
-                    if (ShimCacheParser.RunReg("query \"" + mountFull + "\\" + branch + "\" /s", out error, out timeout, out output))
-                        return ParseRegQueryMap(output);
-                    // Only an explicit missing key permits trying the legacy branch.
-                    if (!timeout && output.Length == 0 && string.Equals(error.Trim(),
-                        "ERROR: The system was unable to find the specified registry key or value.",
-                        StringComparison.OrdinalIgnoreCase)) return null;
+                    if (ShimCacheParser.RunReg("query \"" + mountFull + "\\" + branch + "\" /s", out error, out timeout,
+                        line => ParseQueryLine(line, map, budget, ref currentKey))) return map;
                     throw new IOException("reg query failed for " + branch + ": " + error);
                 });
             }
@@ -457,47 +473,36 @@ namespace IR_Collect.Utils
             }
         }
 
-        private static Dictionary<string, Dictionary<string, string>> ParseRegQueryMap(string output)
+        private static bool ParseQueryLine(string line, BranchMap result, ReadBudget budget, ref string currentKey)
         {
-            var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrWhiteSpace(output))
-                return result;
-
-            string currentKey = null;
-            string line;
-            using (var lines = new StringReader(output))
-            while ((line = lines.ReadLine()) != null)
+            if (line.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase))
             {
-                if (line.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase))
-                {
-                    int root = line.IndexOf(@"\Root\", StringComparison.OrdinalIgnoreCase);
-                    currentKey = root < 0 ? null : line.Substring(root + 1).Trim();
-                    if (currentKey == null) continue;
-                    if (!result.ContainsKey(currentKey))
-                        result[currentKey] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    continue;
-                }
-                if (string.IsNullOrWhiteSpace(currentKey))
-                    continue;
-
-                string trimmed = line.Trim();
-                if (string.IsNullOrWhiteSpace(trimmed))
-                    continue;
-
-                int kindIndex = IndexOfRegistryType(trimmed);
-                if (kindIndex <= 0)
-                    continue;
-
-                string valueName = trimmed.Substring(0, kindIndex).Trim();
-                string rest = trimmed.Substring(kindIndex).Trim();
-                int dataSep = rest.IndexOf(' ');
-                string valueData = dataSep >= 0 ? rest.Substring(dataSep + 1).Trim() : "";
-                if (string.IsNullOrEmpty(valueName))
-                    valueName = "(Default)";
-
-                result[currentKey][valueName] = valueData;
+                int root = line.IndexOf(@"\Root\", StringComparison.OrdinalIgnoreCase);
+                currentKey = root < 0 ? null : line.Substring(root + 1).Trim();
+                if (currentKey == null) return true;
+                if ((budget.Paths -= currentKey.Length) < 0) return false;
+                if (!result.ContainsKey(currentKey) && result.Count >= 100000) return false;
+                if (!result.ContainsKey(currentKey))
+                    result[currentKey] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                return true;
             }
-            return result;
+            if (string.IsNullOrWhiteSpace(currentKey))
+                return true;
+            string trimmed = line.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed))
+                return true;
+            int kindIndex = IndexOfRegistryType(trimmed);
+            if (kindIndex <= 0)
+                return true;
+            string valueName = trimmed.Substring(0, kindIndex).Trim();
+            string rest = trimmed.Substring(kindIndex).Trim();
+            int dataSep = rest.IndexOf(' ');
+            string valueData = dataSep >= 0 ? rest.Substring(dataSep + 1).Trim() : "";
+            if (string.IsNullOrEmpty(valueName))
+                valueName = "(Default)";
+            if ((budget.Paths -= valueName.Length) < 0 || (budget.Output -= valueData.Length) < 0) return false;
+            result[currentKey][valueName] = valueData;
+            return true;
         }
 
         private static int IndexOfRegistryType(string text)
