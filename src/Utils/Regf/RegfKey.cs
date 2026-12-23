@@ -246,8 +246,8 @@ namespace IR_Collect.Utils.Regf
             if (!TryGetValueOffsets(out offsets))
                 return false;
 
-            string target = string.IsNullOrEmpty(name) ? RegfValue.DefaultValueName : name;
-            bool matchDefault = string.Equals(target, RegfValue.DefaultValueName, StringComparison.OrdinalIgnoreCase);
+            string target = name ?? "";
+            bool matchDefault = target.Length == 0 || string.Equals(target, RegfValue.DefaultValueName, StringComparison.OrdinalIgnoreCase);
             for (int i = 0; i < offsets.Length; i++)
             {
                 if (_hive.IsStopped) return false;

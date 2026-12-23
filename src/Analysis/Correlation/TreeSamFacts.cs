@@ -79,11 +79,19 @@ namespace IR_Collect.Analysis.Correlation
             }
             if (account)
             {
-                // The next field bounds the comment. Never read its payload.
-                byte[] next = value.ReadRange(0x30, 8);
-                int aligned = (end + 3) & ~3;
-                if (next == null || BitConverter.ToInt32(next, 0) != aligned ||
-                    aligned > value.DataLength - origin) return false;
+                // Validate successor metadata only. Stop before the credential descriptors.
+                for (int entry = 0x30; entry <= 0x90; entry += 12)
+                {
+                    byte[] pair = value.ReadRange(entry, 8);
+                    if (pair == null) return false;
+                    int start = BitConverter.ToInt32(pair, 0);
+                    int len = BitConverter.ToInt32(pair, 4);
+                    // Logon hours may use a 168-bit weekly bitmap.
+                    if (entry == 0x84 && len != 0 && len != 21) return false;
+                    if (start != ((end + 3) & ~3) || len < 0 ||
+                        (entry != 0x84 && (len & 1) != 0) || start > value.DataLength - origin - len) return false;
+                    end = start + len;
+                }
             }
             for (int i = 0; i < fields.Length; i++)
             {
@@ -93,7 +101,12 @@ namespace IR_Collect.Analysis.Correlation
                 string decoded;
                 try { decoded = SamUnicode.GetString(text); }
                 catch (DecoderFallbackException) { return false; }
-                foreach (char ch in decoded) if (char.IsControl(ch)) return false;
+                if (Array.Exists(decoded.ToCharArray(), char.IsControl))
+                {
+                    if (!account || i == 0) return false;
+                    _samIncomplete = true;
+                    continue;
+                }
                 fields[i] = decoded;
             }
             return true;
@@ -245,6 +258,7 @@ namespace IR_Collect.Analysis.Correlation
             string domain, Dictionary<string, string> accounts)
         {
             RegfKey names;
+            var accepted = new HashSet<uint>();
             var seen = new HashSet<uint>();
             var byName = new Dictionary<string, RegfKey>(StringComparer.OrdinalIgnoreCase);
             if (users.TryOpenSubkey("Names", out names))
@@ -258,11 +272,13 @@ namespace IR_Collect.Analysis.Correlation
                 uint rid;
                 if (hex.Length != 8 || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rid))
                 { _samIncomplete = true; continue; }
-                if (!seen.Add(rid)) { _samIncomplete = true; continue; }
+                if (!seen.Add(rid)) _samIncomplete = true;
+                if (accepted.Contains(rid)) continue;
                 string path = UsersPath + "\\" + hex;
                 var fixedValue = SamValue(key, path, "F");
                 byte[] f = fixedValue == null ? null : fixedValue.ReadRange(0, 0x50);
                 if (f == null || BitConverter.ToUInt32(f, 0x30) != rid) { _samIncomplete = true; continue; }
+                accepted.Add(rid);
                 var v = SamValue(key, path, "V");
                 string[] fields;
                 if (!SamStrings(v, true, out fields))
@@ -271,7 +287,7 @@ namespace IR_Collect.Analysis.Correlation
                     _samIncomplete = true;
                 }
                 string user = fields[0];
-                if (user.Length == 0 || user.IndexOfAny("\"/\\[]:;|=,+*?<>".ToCharArray()) >= 0)
+                if (user.Length == 0 || user != user.Trim() || user.IndexOfAny("\"/\\[]:;|=,+*?<>".ToCharArray()) >= 0)
                 { user = ""; _samIncomplete = true; }
                 string sid = domain == null ? null : domain + "-" + rid;
                 if (sid != null && user.Length != 0) accounts[sid] = user;
@@ -289,6 +305,7 @@ namespace IR_Collect.Analysis.Correlation
                     SamFact(store, file, UsersPath + "\\Names\\" + user, named.LastWritten, "AccountCreated", details, user, true, sid: sid);
                     if (SamStop(file)) return;
                 }
+                else if (user.Length != 0 && byName.ContainsKey(user)) _samIncomplete = true;
                 string[] actions = { "LastLogon", "PasswordLastSet", "AccountExpires", "LastFailedLogon" };
                 int index = 0;
                 foreach (int offset in new int[] { 8, 24, 32, 40 })
