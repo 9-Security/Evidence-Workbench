@@ -592,44 +592,13 @@ namespace IR_Collect.Utils
 #if INCLUDE_TESTS
         [ThreadStatic] internal static Func<ShimCacheParseResult, ShimCacheParseResult> MountForTest;
         [ThreadStatic] internal static Func<ProcessStartInfo, int> ConfigureRegForTest;
-        [ThreadStatic] internal static int QueryLimitForTest;
         [ThreadStatic] internal static Action FailRegForTest;
         [ThreadStatic] internal static bool ThrowAfterStartForTest;
 #endif
         internal const string RunFailure = "reg.exe could not be run: ";
         internal const string ExitUnconfirmed = "; process exit unconfirmed";
 
-        private static async System.Threading.Tasks.Task<string> ReadQueryOutput(Process process, int limit, Func<string, bool> consume)
-        {
-            var buffer = new char[8192];
-            var text = new StringBuilder();
-            var stream = process.StandardOutput;
-            int count;
-            while ((count = await stream.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) != 0)
-            {
-                int start = 0;
-                for (int i = 0; i < count; i++)
-                {
-                    if (buffer[i] != '\r' && buffer[i] != '\n') continue;
-                    if (i - start > limit - text.Length) return StopQuery(process);
-                    text.Append(buffer, start, i - start);
-                    if (text.Length != 0 && !consume(text.ToString())) return StopQuery(process);
-                    text.Clear();
-                    start = i + 1;
-                }
-                if (count - start > limit - text.Length) return StopQuery(process);
-                text.Append(buffer, start, count - start);
-            }
-            return text.Length == 0 || consume(text.ToString()) ? "" : StopQuery(process);
-        }
-
-        private static string StopQuery(Process process)
-        {
-            try { process.Kill(); } catch (Exception) { }
-            return null;
-        }
-
-        internal static bool RunReg(string command, out string stdErr, out bool timedOut, Func<string, bool> consume = null)
+        internal static bool RunReg(string command, out string stdErr, out bool timedOut)
         {
             timedOut = false;
 #if INCLUDE_TESTS
@@ -650,11 +619,8 @@ namespace IR_Collect.Utils
                 StandardErrorEncoding = Encoding.UTF8
             };
             IR_Collect.Collector.CommandHelper.ApplyNoDefaultCurrentDirectoryInExePath(psi);
-            bool query = command.StartsWith("query ", StringComparison.OrdinalIgnoreCase);
-            int timeout = query ? 300000 : 60000;
-            int limit = 4 * 1024 * 1024; // Bound even an unterminated query line.
+            int timeout = 60000;
 #if INCLUDE_TESTS
-            if (QueryLimitForTest > 0) limit = QueryLimitForTest;
             if (ConfigureRegForTest != null) timeout = ConfigureRegForTest(psi);
 #endif
             string verb = command.Split(' ')[0];
@@ -666,7 +632,7 @@ namespace IR_Collect.Utils
                 if (ThrowAfterStartForTest) throw new InvalidOperationException("test fault after start");
 #endif
                 var clock = Stopwatch.StartNew();
-                var output = query ? ReadQueryOutput(p, limit, consume) : p.StandardOutput.ReadToEndAsync();
+                var output = p.StandardOutput.ReadToEndAsync();
                 var error = p.StandardError.ReadToEndAsync();
                 if (!p.WaitForExit(timeout) ||
                     !System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { output, error },
@@ -677,11 +643,6 @@ namespace IR_Collect.Utils
                     stdErr = "reg " + verb + " timed out";
                     try { if (!p.WaitForExit(5000)) stdErr += ExitUnconfirmed + " after 5 seconds"; }
                     catch (Exception) { stdErr += ExitUnconfirmed; }
-                    return false;
-                }
-                if (output.Result == null)
-                {
-                    stdErr = "reg query stdout key or character limit exceeded";
                     return false;
                 }
                 stdErr = error.Result;

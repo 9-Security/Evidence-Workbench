@@ -107,7 +107,7 @@ namespace IR_Collect.Utils
 
 #if INCLUDE_TESTS
         [ThreadStatic] internal static Func<AmcacheParseResult, AmcacheParseResult> MountForTest;
-        [ThreadStatic] internal static Func<string, bool> ExistsForTest;
+        [ThreadStatic] internal static Func<string, MountedKey> OpenForTest;
         [ThreadStatic] internal static int KeyLimitForTest;
         [ThreadStatic] internal static int PathsForTest;
         [ThreadStatic] internal static int OutputForTest;
@@ -138,11 +138,7 @@ namespace IR_Collect.Utils
                 if (OutputForTest > 0) budget.Output = OutputForTest;
 #endif
                 ReadBranches(result, branch => ReadBranch(hive, branch, result, budget));
-                if (budget.Skipped > 0)
-                {
-                    result.Incomplete = true;
-                    result.ParserNotes.Add("Amcache depth limit reached; skipped subtrees: " + budget.Skipped);
-                }
+                ReportDepth(result, budget);
                 if (hive.ChecksumMismatch) result.ParserNotes.Add("Amcache hive checksum mismatch.");
                 if (hive.IsDirty || hive.LogsApplied || hive.LogsPartiallyApplied)
                     result.ParserNotes.Add("Dirty Amcache hive: logs " +
@@ -267,21 +263,32 @@ namespace IR_Collect.Utils
             if (!value.TryReadBytes(out data)) throw new InvalidDataException("Unreadable Amcache value");
             uint number;
             if (value.Type == RegfValueType.Dword && data.Length == 4 && value.TryGetDword(out number))
-                return "0x" + number.ToString("x");
+                return FormatValue(unchecked((int)number), available);
             if (value.Type == RegfValueType.Qword && data.Length == 8)
-                return "0x" + BitConverter.ToUInt64(data, 0).ToString("x");
+                return FormatValue(BitConverter.ToInt64(data, 0), available);
             if (data.Length % 2 == 0)
             {
                 string text;
                 if ((value.Type == RegfValueType.Sz || value.Type == RegfValueType.ExpandSz) && value.TryReadText(out text))
-                    return text;
+                    return FormatValue(text, available);
                 if (value.Type == RegfValueType.MultiSz)
                 {
                     text = Encoding.Unicode.GetString(data);
                     int end = text.IndexOf("\0\0", StringComparison.Ordinal);
-                    return (end < 0 ? text : text.Substring(0, end)).TrimEnd('\0').Replace("\0", @"\0");
+                    return FormatValue((end < 0 ? text : text.Substring(0, end)).TrimEnd('\0').Split('\0'), available);
                 }
             }
+            return FormatValue(data, available);
+        }
+
+        private static string FormatValue(object value, int available)
+        {
+            if (value is string) return (string)value;
+            if (value is int) return "0x" + ((int)value).ToString("x");
+            if (value is long) return "0x" + ((long)value).ToString("x");
+            if (value is string[]) return string.Join(@"\0", (string[])value);
+            var data = value as byte[];
+            if (data == null) throw new InvalidDataException("Unreadable mounted Amcache value");
             if (data.Length > available / 2) return null;
             const string digits = "0123456789ABCDEF";
             var hex = new char[data.Length * 2];
@@ -333,28 +340,8 @@ namespace IR_Collect.Utils
                 loaded = true;
 
                 var budget = new ReadBudget();
-                ReadBranches(result, branch =>
-                {
-#if INCLUDE_TESTS
-                    if (ExistsForTest != null)
-                    {
-                        if (!ExistsForTest(branch)) return null;
-                    }
-                    else
-#endif
-                    using (var key = Registry.Users.OpenSubKey(mount + "\\" + branch))
-                    {
-                        if (key == null) return null;
-                    }
-
-                    var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
-                    string currentKey = null;
-                    string error;
-                    bool timeout;
-                    if (ShimCacheParser.RunReg("query \"" + mountFull + "\\" + branch + "\" /s", out error, out timeout,
-                        line => ParseQueryLine(line, map, budget, ref currentKey))) return map;
-                    throw new IOException("reg query failed for " + branch + ": " + error);
-                });
+                ReadBranches(result, branch => ReadMountedBranch(mount, branch, result, budget));
+                ReportDepth(result, budget);
             }
             catch (Exception ex)
             {
@@ -473,49 +460,93 @@ namespace IR_Collect.Utils
             }
         }
 
-        private static bool ParseQueryLine(string line, BranchMap result, ReadBudget budget, ref string currentKey)
+        private static void ReportDepth(AmcacheParseResult result, ReadBudget budget)
         {
-            if (line.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase))
+            if (budget.Skipped > 0)
             {
-                int root = line.IndexOf(@"\Root\", StringComparison.OrdinalIgnoreCase);
-                currentKey = root < 0 ? null : line.Substring(root + 1).Trim();
-                if (currentKey == null) return true;
-                if ((budget.Paths -= currentKey.Length) < 0) return false;
-                if (!result.ContainsKey(currentKey) && result.Count >= 100000) return false;
-                if (!result.ContainsKey(currentKey))
-                    result[currentKey] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                return true;
+                result.Incomplete = true;
+                result.ParserNotes.Add("Amcache depth limit reached; skipped subtrees: " + budget.Skipped);
             }
-            if (string.IsNullOrWhiteSpace(currentKey))
-                return true;
-            string trimmed = line.Trim();
-            if (string.IsNullOrWhiteSpace(trimmed))
-                return true;
-            int kindIndex = IndexOfRegistryType(trimmed);
-            if (kindIndex <= 0)
-                return true;
-            string valueName = trimmed.Substring(0, kindIndex).Trim();
-            string rest = trimmed.Substring(kindIndex).Trim();
-            int dataSep = rest.IndexOf(' ');
-            string valueData = dataSep >= 0 ? rest.Substring(dataSep + 1).Trim() : "";
-            if (string.IsNullOrEmpty(valueName))
-                valueName = "(Default)";
-            if ((budget.Paths -= valueName.Length) < 0 || (budget.Output -= valueData.Length) < 0) return false;
-            result[currentKey][valueName] = valueData;
-            return true;
         }
 
-        private static int IndexOfRegistryType(string text)
+        internal sealed class MountedKey : IDisposable
         {
-            string[] kinds = new[] { "REG_SZ", "REG_EXPAND_SZ", "REG_DWORD", "REG_QWORD", "REG_BINARY", "REG_MULTI_SZ" };
-            int min = -1;
-            foreach (string kind in kinds)
+            public RegistryKey Handle;
+            public Func<string[]> Children, Names;
+            public Func<string, RegistryValueKind> Kind;
+            public Func<string, object> Read;
+            public void Dispose() { if (Handle != null) Handle.Dispose(); }
+        }
+
+        private static MountedKey OpenMounted(string mount, string path)
+        {
+#if INCLUDE_TESTS
+            if (OpenForTest != null) return OpenForTest(path);
+#endif
+            var key = Registry.Users.OpenSubKey(mount + "\\" + path);
+            if (key == null) return null;
+            return new MountedKey {
+                Handle = key, Children = key.GetSubKeyNames, Names = key.GetValueNames,
+                Kind = key.GetValueKind,
+                Read = name => key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames)
+            };
+        }
+
+        private static BranchMap ReadMountedBranch(string mount, string branch, AmcacheParseResult result, ReadBudget budget)
+        {
+            int remaining = 100000;
+#if INCLUDE_TESTS
+            if (KeyLimitForTest > 0) remaining = KeyLimitForTest;
+#endif
+            var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
+            var pending = new Stack<Frame>();
+            pending.Push(new Frame { Name = branch, Length = branch.Length });
+            while (pending.Count > 0)
             {
-                int idx = text.IndexOf(kind, StringComparison.OrdinalIgnoreCase);
-                if (idx < 0) continue;
-                if (min < 0 || idx < min) min = idx;
+                var item = pending.Pop();
+                string path = item.PathText();
+                using (var key = OpenMounted(mount, path))
+                {
+                    if (key == null && item.Parent == null) return null;
+                    if (key == null) throw new IOException("Unreadable mounted Amcache subkey");
+                    if (item.Parent == null && (budget.Paths -= branch.Length) < 0) return Limited(result, map);
+                    remaining--;
+                    var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string name in key.Names())
+                    {
+                        var kind = key.Kind(name);
+                        if (kind != RegistryValueKind.String && kind != RegistryValueKind.ExpandString &&
+                            kind != RegistryValueKind.MultiString && kind != RegistryValueKind.Binary &&
+                            kind != RegistryValueKind.DWord && kind != RegistryValueKind.QWord) continue;
+                        if ((budget.Paths -= name.Length) < 0) return Limited(result, map);
+                        string text = FormatValue(key.Read(name), budget.Output);
+                        if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
+                        values.Add(name, text);
+                    }
+                    if (values.Count > 0)
+                    {
+                        if ((budget.Paths -= path.Length) < 0) return Limited(result, map);
+                        map.Add(path, values);
+                    }
+                    var children = key.Children();
+                    if (item.Depth == 3)
+                    {
+                        budget.Skipped += children.Length;
+                        continue;
+                    }
+                    int available = remaining - pending.Count;
+                    if (children.Length > available) Limited(result, map);
+                    for (int i = Math.Min(available, children.Length) - 1; i >= 0; i--)
+                    {
+                        string child = children[i];
+                        if (!FitsChildPath(item.Length, child.Length) || (budget.Paths -= child.Length) < 0)
+                            return Limited(result, map);
+                        pending.Push(new Frame { Parent = item, Name = child, Depth = item.Depth + 1,
+                            Length = item.Length + 1 + child.Length });
+                    }
+                }
             }
-            return min;
+            return map;
         }
 
         private static string Pick(Dictionary<string, string> map, params string[] keys)

@@ -90,6 +90,8 @@ namespace IR_Collect.Analysis
             if (parsed.RecoveryFailed)
                 Warn(warnings, "Amcache rows come from the offline hive reader after incomplete transaction-log replay (reg load recovery failed" +
                     (parsed.RegLoadFailed ? "; elevation may be required" : "") + "); recent entries may be missing.");
+            if (parsed.Incomplete || parsed.LogsSkipped)
+                Warn(warnings, "Amcache rows may be incomplete. " + string.Join(" ", parsed.ParserNotes));
             ExecutionArtifactCsvWriter.WriteAmcacheCsvs(parsed, progCsv, fileCsv);
         }
 
