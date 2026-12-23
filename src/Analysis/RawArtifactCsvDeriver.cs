@@ -94,6 +94,12 @@ namespace IR_Collect.Analysis
             {
                 Warn(warnings, "SYSTEM hive present but no ShimCache entries parsed" +
                     (parsed != null && parsed.RegLoadFailed ? " (reg load fallback failed; elevation may be required)" : "") + NoteSuffix(parsed != null ? parsed.ParserNotes : null));
+                if (parsed != null)
+                    for (int i = 0; i < Math.Min(3, parsed.OperationalNotes.Count); i++)
+                    {
+                        string note = parsed.OperationalNotes[i];
+                        Warn(warnings, note.Length <= 300 ? note : note.Substring(0, 297) + "...");
+                    }
                 return;
             }
             ExecutionArtifactCsvWriter.WriteShimCacheEntriesCsv(parsed, entriesCsv);

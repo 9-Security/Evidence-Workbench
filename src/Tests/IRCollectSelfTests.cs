@@ -200,6 +200,11 @@ namespace IR_Collect.Tests
             failed += RunOne("ShimCache_offline_short_dword", () => CheckOfflineShim("short_dword"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_long_dword", () => CheckOfflineShim("long_dword"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_finish", () => CheckOfflineShim("finish"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_junction", () => CheckOfflineShim("junction"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_single", () => CheckOfflineShim("old_single"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_warning", () => CheckOfflineShim("old_warning"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_start_failure", () => CheckOfflineShim("start_failure"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_pressure", () => CheckOfflineShim("pressure"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_timeout", () => CheckOfflineShim("timeout"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_checksum", () => CheckOfflineShim("checksum"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_copy_failure", () => CheckOfflineShim("copy_failure"), sb) ? 0 : 1;
@@ -1363,7 +1368,8 @@ namespace IR_Collect.Tests
             builder.PrimarySequence = 11;
             builder.SecondarySequence = 10;
             builder.WriteTo(path);
-            File.WriteAllBytes(path + ".LOG1", SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));
+            File.WriteAllBytes(path + (scenario == "old_single" ? ".LOG" : ".LOG1"), SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));
+            string copyDir = null;
             int attempts = 0;
             const string label = @"HKLM\SYSTEM\ControlSet002\Control\Session Manager\AppCompatCache";
             ShimCacheParser.FailRegForTest = () => attempts++;
@@ -1373,13 +1379,14 @@ namespace IR_Collect.Tests
                 ShimCacheParser.ConfigureRegForTest = psi =>
                 {
                     bool load = psi.Arguments.StartsWith("load ");
+                    if (load) copyDir = Path.GetDirectoryName(psi.Arguments.Split('"')[3]);
                     attempts += load ? 1 : 10;
                     psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
                     psi.Arguments = load ? "/d /c for /L %i in (1,1,2147483647) do @rem wait" : "/d /c exit 0";
                     return load ? 50 : 5000;
                 };
             }
-            if (scenario == "old_success" || scenario == "old_placeholder" || scenario == "old_cleanup")
+            if (scenario == "old_warning" || scenario == "old_success" || scenario == "old_placeholder" || scenario == "old_cleanup")
                 ShimCacheParser.MountForTest = mounted =>
                 {
                     attempts++;
@@ -1402,7 +1409,16 @@ namespace IR_Collect.Tests
             var result = ShimCacheParser.ParseFromHiveFile(path);
             string notes = string.Join(" ", result.ParserNotes);
             if (scenario == "timeout")
-                return attempts == 11 && result.RegLoadFailed && notes.Contains("reg load timed out");
+                return attempts == 1 && copyDir != null && !Directory.Exists(copyDir) && result.RegLoadFailed &&
+                    notes.Contains("reg load timed out") && !notes.Contains("reg unload failed");
+            if (scenario == "old_single")
+                return attempts == 1 && result.RegLoadFailed && result.Entries.Single().Path == @"C:\Temp\shim.exe";
+            if (scenario == "old_warning")
+            {
+                var warnings = new List<string>();
+                RawArtifactCsvDeriver.DeriveInto(Path.GetDirectoryName(path), warnings);
+                return result.Entries.Count == 0 && warnings.Contains("Raw-artifact derive: reg unload failed; test");
+            }
             if (attempts != 1) return false;
             if (scenario == "old_success")
                 return !result.FallbackUsed && result.Entries.Count == 2 && result.Entries.All(e => e.RegistryPath == label) &&
@@ -1424,6 +1440,30 @@ namespace IR_Collect.Tests
             {
                 string path = Path.Combine(dir, "SYSTEM");
                 var builder = new SyntheticRegfBuilder();
+                if (scenario == "pressure")
+                {
+                    ShimCacheParser.FailRegForTest = null;
+                    ShimCacheParser.ConfigureRegForTest = psi =>
+                    {
+                        psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                        psi.Arguments = "/d /c for /L %i in (1,1,5000) do @(echo 01234567890123456789 & echo 01234567890123456789 1>&2)";
+                        return 15000;
+                    };
+                    string error;
+                    bool timeout;
+                    return ShimCacheParser.RunReg("load", out error, out timeout) && !timeout && error.Length > 65536;
+                }
+                if (scenario == "start_failure")
+                {
+                    File.WriteAllText(path, "garbage");
+                    ShimCacheParser.FailRegForTest = null;
+                    ShimCacheParser.ConfigureRegForTest = psi => { psi.FileName = path + ".missing.exe"; return 5000; };
+                    var failed = ShimCacheParser.ParseFromHiveFile(path);
+                    var warnings = new List<string>();
+                    RawArtifactCsvDeriver.DeriveInto(dir, warnings);
+                    return !failed.RegLoadFailed && failed.ParserNotes[0].StartsWith("reg.exe could not be run:") &&
+                        warnings.Any(w => w.Contains("reg.exe could not be run") && !w.Contains("elevation"));
+                }
                 if (scenario == "finish")
                 {
                     var empty = new ShimCacheParseResult();
@@ -1469,7 +1509,7 @@ namespace IR_Collect.Tests
                 if (scenario != "missing_key" && scenario != "old_key")
                 {
                     var leaf = builder.Root.EnsurePath(key);
-                    if (scenario != "missing_value" && scenario != "old_missing")
+                    if (scenario != "missing_value" && scenario != "old_missing" && scenario != "old_warning")
                     {
                         cache = SyntheticRegfValue.Binary("AppCompatCache", bytes);
                         if (scenario == "none") cache.Type = IR_Collect.Utils.Regf.RegfValueType.None;
@@ -1499,6 +1539,18 @@ namespace IR_Collect.Tests
                     File.WriteAllBytes(path, hive);
                 }
                 else builder.WriteTo(path);
+                if (scenario == "junction")
+                {
+                    string link = dir + "_link";
+                    if (!TryRunMklink("/J \"" + link + "\" \"" + dir + "\"")) return false;
+                    try
+                    {
+                        var refused = ShimCacheParser.ParseFromHiveFile(Path.Combine(link, "SYSTEM"));
+                        return calls == 0 && refused.FallbackUsed && !refused.RegLoadFailed && refused.Entries.Count == 0 &&
+                            refused.ParserNotes[0].StartsWith("Hive not read: ") && refused.ParserNotes[0].EndsWith(" SYSTEM");
+                    }
+                    finally { Directory.Delete(link); }
+                }
 
                 if (scenario == "copy_failure")
                 {
@@ -1506,7 +1558,7 @@ namespace IR_Collect.Tests
                     using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
                         RawArtifactCsvDeriver.DeriveInto(dir, warnings);
                     return calls == 0 && warnings.Any(w => w.Contains("ShimCache") &&
-                        w.Contains("copy could not be made") && !w.Contains("trying reg load"));
+                        w.Contains("Hive not read: ") && w.Contains("SYSTEM") && !w.Contains("elevation") && !w.Contains("trying reg load"));
                 }
                 if (scenario == "old_log")
                     File.WriteAllBytes(path + ".LOG1", SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));

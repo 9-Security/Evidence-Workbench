@@ -52,11 +52,28 @@ namespace IR_Collect.Utils
         // with a note so that one planted sidecar cannot suppress the whole hive.
         internal const string SparseNote = "Velociraptor sparse index present; hive was read as stored";
 
-        internal static bool HasSparseIndex(string source, bool ignoreUnreadable = false)
+        internal static bool CheckSource(string source, out string status)
         {
             long unused = 0;
-            try { return Probe(source + ".idx", null, true, ref unused); }
-            catch (HiveReadException) { if (!ignoreUnreadable) throw; return false; }
+            status = "unsafe name";
+            if (source.EndsWith(".") || source.EndsWith(" ")) return false;
+            try { return Probe(Path.GetFullPath(source), null, false, ref unused); }
+            catch (HiveReadException ex) { status = ex.Status; }
+            catch (Exception) { status = "Unreadable"; }
+            return false;
+        }
+
+        internal static bool HasCompanion(string source, string suffix)
+        {
+            try { return ProbeCompanion(source, suffix); }
+            catch (HiveReadException) { return suffix != ".idx" && File.Exists(source + suffix); }
+            catch (Exception) { return false; }
+        }
+
+        private static bool ProbeCompanion(string source, string suffix)
+        {
+            long unused = 0;
+            return Probe(source + suffix, null, true, ref unused);
         }
 
         private void CopySidecar(string source, string hiveCopy, string suffix, IList<string> notes, ref long remaining)
@@ -67,7 +84,7 @@ namespace IR_Collect.Utils
             {
                 if (suffix == ".idx")
                 {
-                    if (HasSparseIndex(source)) notes.Add(SparseNote);
+                    if (ProbeCompanion(source, suffix)) notes.Add(SparseNote);
                     return;
                 }
                 bool found = Probe(current, destination, true, ref remaining);

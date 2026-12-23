@@ -100,6 +100,7 @@ namespace IR_Collect.Utils
             if (!recover || result.Entries.Any(e => !string.IsNullOrEmpty(e.Path))) return result;
 
             // Windows could not improve on the primary hive. Preserve its rows and provenance.
+            reader.OperationalNotes.AddRange(result.OperationalNotes);
             reader.RegLoadFailed = result.RegLoadFailed;
             reader.ParserNotes.Add("reg load recovery failed: " +
                 (result.ParserNotes.Count > 0 && result.ParserNotes[0] != summary && !result.OperationalNotes.Contains(result.ParserNotes[0]) ? Shorten(result.ParserNotes[0], 300) : "no entries"));
@@ -123,11 +124,16 @@ namespace IR_Collect.Utils
                     return result;
                 }
                 string loadErr;
-                if (!RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr, out loaded))
+                bool loadTimedOut;
+                if (!RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr, out loadTimedOut))
                 {
                     result.FallbackUsed = true;
-                    result.RegLoadFailed = true;
-                    result.ParserNotes.Insert(0, "reg load failed for SYSTEM hive (admin?): " + Shorten(loadErr, 200));
+                    result.RegLoadFailed = !loadErr.StartsWith(RunFailure, StringComparison.Ordinal);
+                    result.ParserNotes.Insert(0, (result.RegLoadFailed ? "reg load failed for SYSTEM hive (admin?): " : "") + Shorten(loadErr, 200));
+                    if (loadTimedOut)
+                    {
+                        using (var key = Registry.Users.OpenSubKey(mount)) loaded = key != null;
+                    }
                     return result;
                 }
                 loaded = true;
@@ -207,6 +213,14 @@ namespace IR_Collect.Utils
         private static string ReadOffline(string path, ShimCacheParseResult result, out bool recover)
         {
             recover = false;
+            // Same screen as the copy path. A TOCTOU gap remains when TryOpen reopens the file.
+            string refusal;
+            if (!OfflineHiveCopy.CheckSource(path, out refusal))
+            {
+                result.FallbackUsed = true;
+                result.ParserNotes.Add("Hive not read: " + refusal + " SYSTEM");
+                return null;
+            }
             RegfHive hive;
             RegfOpenStatus status;
             string error;
@@ -245,8 +259,10 @@ namespace IR_Collect.Utils
                 if (assumed) result.ParserNotes.Add(AssumedControlSet);
                 if (readFailed) return "could not read AppCompatCache bytes";
                 recover = hive.IsDirty && (!hive.LogsApplied || hive.LogsPartiallyApplied) &&
-                    hive.DirtyReason != RegfLogReplay.ReasonNoLogs;
-                if (OfflineHiveCopy.HasSparseIndex(path, true)) result.ParserNotes.Add(OfflineHiveCopy.SparseNote);
+                    (hive.DirtyReason != RegfLogReplay.ReasonNoLogs ||
+                     OfflineHiveCopy.HasCompanion(path, ".LOG") || OfflineHiveCopy.HasCompanion(path, ".LOG1") ||
+                     OfflineHiveCopy.HasCompanion(path, ".LOG2"));
+                if (OfflineHiveCopy.HasCompanion(path, ".idx")) result.ParserNotes.Add(OfflineHiveCopy.SparseNote);
                 if (unexpected)
                 {
                     result.FallbackUsed = true;
@@ -558,7 +574,9 @@ namespace IR_Collect.Utils
         [ThreadStatic] internal static Func<ProcessStartInfo, int> ConfigureRegForTest;
         [ThreadStatic] internal static Action FailRegForTest;
 #endif
-        private static bool RunReg(string command, out string stdErr, out bool timedOut)
+        private const string RunFailure = "reg.exe could not be run: ";
+
+        internal static bool RunReg(string command, out string stdErr, out bool timedOut)
         {
             timedOut = false;
 #if INCLUDE_TESTS
@@ -597,6 +615,8 @@ namespace IR_Collect.Utils
                         timedOut = true;
                         try { p.Kill(); } catch (Exception) { }
                         stdErr = "reg " + command.Split(' ')[0] + " timed out";
+                        try { if (!p.WaitForExit(5000)) stdErr += "; process did not exit within 5 seconds"; }
+                        catch (Exception) { stdErr += "; process exit unconfirmed"; }
                         return false;
                     }
                     stdErr = error.Result;
@@ -605,7 +625,7 @@ namespace IR_Collect.Utils
             }
             catch (Exception ex)
             {
-                stdErr = Shorten(ex.Message, 200);
+                stdErr = RunFailure + Shorten(ex.Message, 200);
                 return false;
             }
         }
