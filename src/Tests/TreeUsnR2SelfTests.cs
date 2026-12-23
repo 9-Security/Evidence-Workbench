@@ -529,9 +529,30 @@ namespace IR_Collect.Tests
                             }
                         }
                     }
+
+                    TreeUsnFacts.MaxEmittedPathCharsForTest = 2;
+                    var unknown = new CaseData { ExtractPath = root, WindowsTree = new WindowsTree
+                        { MftPath = mftPath, UsnJournalPath = priorityJ, DriveLetter = "" } };
+                    var limited = FactStore.BuildFromCase(unknown).Facts.Where(f => f.Source == UsnNormalizer.SourceName).ToList();
+                    if (limited.Count != 4 || !limited[2].Details.Contains(@"ParentPath=\a | ") ||
+                        limited.Where((f, index) => index != 2).Any(f => f.Details.Contains("ParentPath=")) ||
+                        !unknown.LoadWarnings.Any(w => w.Contains("1 newest record")) ||
+                        !unknown.LoadWarnings.Any(w => w.Contains("2 older create/delete/rename")))
+                        return LogFailCheck(log, "TreeUsn_RelativeBudget", string.Join(" / ", limited.Select(f => f.Details)));
+
+                    TreeUsnFacts.ThrowAtOlderIndexForTest = 1;
+                    var failure = new CaseData { ExtractPath = root, WindowsTree = new WindowsTree
+                        { UsnJournalPath = priorityJ } };
+                    var partial = FactStore.BuildFromCase(failure);
+                    if (!partial.NormalizationIncomplete ||
+                        !partial.Facts.Where(f => f.Source == UsnNormalizer.SourceName).Select(f => TaskEntity(f, "FileName"))
+                            .SequenceEqual(new[] { "f0", "f2", "f3" }) ||
+                        !failure.LoadWarnings.Any(w => w.Contains("older records were lost")))
+                        return LogFailCheck(log, "TreeUsn_OlderFailure", string.Join(" / ", failure.LoadWarnings));
                 }
                 finally
                 {
+                    TreeUsnFacts.ThrowAtOlderIndexForTest = null;
                     TreeUsnJournalReader.MaxKeptRecordsForTest = null;
                     TreeUsnMftPathResolver.MaxCachedDirectoriesForTest = null;
                     TreeUsnFacts.MaxEmittedPathCharsForTest = null;
