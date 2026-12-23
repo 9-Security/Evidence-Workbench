@@ -247,14 +247,18 @@ namespace IR_Collect.Utils
             {
                 long before = DiagnosticCount(hive);
                 int first = hive.Notes.Count;
+                // The reader reports a damaged list only once, so a later miss in the same list adds no new
+                // diagnostic: judge the target lookup against the baseline taken before Select was read.
+                long start = before;
+                int startNote = first;
                 bool assumed;
                 string cs = Analysis.Correlation.TreeRegistryFacts.ResolveCurrentControlSet(hive, out assumed, requireRegDword: true);
                 string subPath = cs + @"\Control\Session Manager\AppCompatCache";
                 if (assumed && !hive.IsStopped && DiagnosticCount(hive) != before)
                     return IncompleteLookup(hive, first);
                 result.NoteRegistryPath = @"HKLM\SYSTEM\" + subPath;
-                before = DiagnosticCount(hive);
-                first = hive.Notes.Count;
+                before = start;
+                first = startNote;
                 RegfKey key;
                 RegfValue value = null;
                 bool foundKey = hive.TryOpenKey(subPath, out key);
@@ -655,6 +659,7 @@ namespace IR_Collect.Utils
                 // so the caller checks for a mount and keeps the copy if unloading fails.
                 timedOut = true;
                 try { p.Kill(); } catch (Exception) { }
+                try { p.WaitForExit(5000); } catch (Exception) { }
                 stdErr = "reg " + verb + " outcome unknown (" + Shorten(ex.Message, 200) + ")" + ExitUnconfirmed;
                 return false;
             }

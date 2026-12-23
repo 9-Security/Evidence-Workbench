@@ -91,13 +91,21 @@ namespace IR_Collect.Analysis
             string sys = tree != null ? tree.SystemHivePath : FindFirst(sourceRoot, "SYSTEM");
             if (sys == null) return;
             ShimCacheParseResult parsed = ShimCacheParser.ParseFromHiveFile(sys);
+            // A still-mounted hive or a left-behind copy needs attention whether or not rows are written, and even
+            // if writing the CSV fails below.
+            if (parsed != null)
+                for (int i = 0; i < Math.Min(3, parsed.OperationalNotes.Count); i++)
+                {
+                    string note = parsed.OperationalNotes[i];
+                    Warn(warnings, note.Length <= 300 ? note : note.Substring(0, 297) + "...");
+                }
             if (parsed == null || parsed.Entries.Count == 0)
             {
                 string recovery = parsed != null && parsed.RecoveryFailed
                     ? parsed.ParserNotes.FirstOrDefault(n => n.StartsWith("reg load recovery failed", StringComparison.Ordinal)) : null;
                 Warn(warnings, "SYSTEM hive present but no ShimCache entries parsed" +
                     (parsed != null && parsed.RegLoadFailed ? " (reg load fallback failed; elevation may be required)" : "") + NoteSuffix(parsed != null ? parsed.ParserNotes : null) +
-                    (recovery == null ? "" : "; " + (recovery.Length <= 300 ? recovery : recovery.Substring(0, 297) + "...")));
+                    (recovery == null || recovery == parsed.ParserNotes[0] ? "" : "; " + (recovery.Length <= 300 ? recovery : recovery.Substring(0, 297) + "...")));
             }
             else
             {
@@ -106,13 +114,6 @@ namespace IR_Collect.Analysis
                     Warn(warnings, "ShimCache rows come from the offline SYSTEM reader after incomplete transaction-log replay (reg load recovery failed" +
                         (parsed.RegLoadFailed ? "; elevation may be required" : "") + "); recent entries may be missing.");
             }
-            // A still-mounted hive or a left-behind copy needs attention whether or not rows were written.
-            if (parsed != null)
-                for (int i = 0; i < Math.Min(3, parsed.OperationalNotes.Count); i++)
-                {
-                    string note = parsed.OperationalNotes[i];
-                    Warn(warnings, note.Length <= 300 ? note : note.Substring(0, 297) + "...");
-                }
         }
 
         // Find a file by exact name (case-insensitive) under root; null if absent. Files under a
