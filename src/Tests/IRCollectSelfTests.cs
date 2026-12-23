@@ -278,6 +278,9 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_emptychild", () => CheckOfflineAmcache("emptychild"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_dupvalue", () => CheckOfflineAmcache("dupvalue"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_dupchild", () => CheckOfflineAmcache("dupchild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_mountthrow", () => CheckOfflineAmcache("mountthrow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_programthrow", () => CheckOfflineAmcache("programthrow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_offdup", () => CheckOfflineAmcache("offdup"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_duplicate", () => CheckOfflineAmcache("duplicate"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_bigdata", () => CheckOfflineAmcache("bigdata"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_manyvalues", () => CheckOfflineAmcache("manyvalues"), sb) ? 0 : 1;
@@ -2107,7 +2110,8 @@ namespace IR_Collect.Tests
                 if (scenario == "parity") AmcacheParser.OutputForTest = 200;
                 bool blocked = new[] { "bigdata", "manyvalues", "manykeys", "totaldata", "longnames", "link", "work", "badchild", "badvalue", "duplicate" }.Contains(scenario);
                 bool enumerated = false;
-                bool queryTest = scenario == "dupchild" || blocked || scenario == "emptyquery" || scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
+                bool mountedOnly = scenario == "dupchild" || scenario == "mountthrow";
+                bool queryTest = mountedOnly || blocked || scenario == "emptyquery" || scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
                 if (queryTest || scenario == "parity")
                 {
                     ShimCacheParser.FailRegForTest = null;
@@ -2117,9 +2121,10 @@ namespace IR_Collect.Tests
                         attempts++;
                         var values = new Dictionary<string, object>();
                         string[] children = new string[0];
-                        if (scenario == "dupchild")
+                        if (mountedOnly)
                         {
-                            if (key == program) children = new[] { "item", "ITEM" };
+                            if (key == program) children = scenario == "dupchild" ? new[] { "item", "ITEM" } : new[] { "one", "two", "bad" };
+                            else if (key == program + @"\bad") throw new IOException("child open failed");
                             else values.Add("Name", "Child");
                         }
                         else if (scenario == "duplicate")
@@ -2263,13 +2268,16 @@ namespace IR_Collect.Tests
                         .AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "bad.exe"));
                 if (scenario == "dupvalue")
                     builder.Root.EnsurePath(program + @"\parent\leaf").AddValue(SyntheticRegfValue.Sz("NAME", "Last"));
-                var damaged = scenario == "samebranch" ? builder.Root.EnsurePath(file + @"\item\broken") : null;
+                if (scenario == "offdup")
+                    builder.Root.EnsurePath(file).AddSubkey("ITEM").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "bad.exe"));
+                var damaged = scenario == "programthrow" ? builder.Root.EnsurePath(program + @"\parent") :
+                    scenario == "samebranch" ? builder.Root.EnsurePath(file + @"\item\broken") : null;
                 var bytes = builder.Build();
                 if (damaged != null) bytes[4100 + (int)damaged.WrittenOffset] = 0;
                 if (broken) bytes[4100 + (int)builder.Root.EnsurePath(file + @"\item").WrittenOffset] = 0;
                 if (scenario == "corrupt")
                     BitConverter.GetBytes(uint.MaxValue).CopyTo(bytes, 4100 + (int)builder.Root.EnsurePath(program).WrittenOffset + 0x1c);
-                File.WriteAllBytes(path, scenario == "garbage" ? new byte[10] : bytes);
+                File.WriteAllBytes(path, mountedOnly || scenario == "garbage" ? new byte[10] : bytes);
                 if (scenario == "junction")
                 {
                     string link = dir + "_link";
@@ -2294,12 +2302,15 @@ namespace IR_Collect.Tests
                 var result = AmcacheParser.ParseHive(path);
                 if (invalidChild) return attempts == 0 && result.Incomplete && result.Files.Count == 1;
                 if (scenario == "dupvalue") return attempts == 0 && result.Incomplete && result.Programs.Single().ProgramName == "Tool";
-                if (scenario == "dupchild") return attempts == 2 && result.RecoveryFailed && result.DirtyReplayFailed &&
-                    result.ParserNotes.Any(n => n.Contains("limit"));
+                if (scenario == "offdup") return attempts == 0 && result.Incomplete && result.Files.Single().RegistryKey == file + @"\item";
+                if (scenario == "mountthrow") return result.Incomplete && result.Programs.Count == 2 &&
+                    result.ParserNotes.Any(n => n.Contains("child open failed"));
+                if (scenario == "dupchild") return attempts == 2 && result.Incomplete &&
+                    result.Programs.Single().RegistryKey == program + @"\item" && result.ParserNotes.Any(n => n.Contains("limit"));
                 if (damaged != null) return result.Files.Count == 1 && result.Incomplete && attempts == 1 &&
                     result.RecoveryFailed && !result.DirtyReplayFailed && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey"));
                 if (broken) return result.Programs.Single().ProgramName == "Tool" && result.Incomplete &&
-                    (scenario == "limitthrow" ? attempts == 0 : attempts == 1 && result.RecoveryFailed &&
+                    (scenario == "limitthrow" ? attempts == 0 && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey")) : attempts == 1 && result.RecoveryFailed &&
                     result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey")));
                 if (scenario == "unsupported") return attempts == 0 && result.Incomplete && result.Programs.Count == 0;
                 if (regLimit) return attempts == 0 && result.Incomplete && result.Files.Count == 1 &&

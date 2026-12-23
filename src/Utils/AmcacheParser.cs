@@ -155,19 +155,18 @@ namespace IR_Collect.Utils
                 {
                     ReadBranches(result, branch =>
                     {
-                        if (traversalFailure != null) return null;
                         var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
                         try { return ReadBranch(hive, branch, result, budget, map); }
                         catch (Exception ex)
                         {
-                            traversalFailure = "failed: " + Shorten(ex.Message, 200);
+                            traversalFailure += (traversalFailure == null ? "" : "; ") + "failed: " + Shorten(ex.Message, 200);
                             return map;
                         }
-                    });
+                    }, () => traversalFailure != null);
                 }
                 catch (Exception ex)
                 {
-                    traversalFailure = "failed: " + Shorten(ex.Message, 200);
+                    traversalFailure += (traversalFailure == null ? "" : "; ") + "failed: " + Shorten(ex.Message, 200);
                 }
                 ReportDepth(result, budget);
                 if (hive.ChecksumMismatch) result.ParserNotes.Add("Amcache hive checksum mismatch.");
@@ -176,7 +175,11 @@ namespace IR_Collect.Utils
                         (hive.LogsPartiallyApplied ? "partially applied" : hive.LogsApplied ? "applied" : "not applied") +
                         ". " + hive.DirtyReason);
                 if (ReaderLimited(hive)) Limited(result, null);
-                if (result.Incomplete) return null;
+                if (result.Incomplete)
+                {
+                    if (traversalFailure != null) result.ParserNotes.Add("Offline Amcache reader " + traversalFailure);
+                    return null;
+                }
                 if (traversalFailure != null) return traversalFailure;
                 if (hive.IsStopped || ShimCacheParser.DiagnosticCount(hive) != before)
                     return "lookup incomplete (corrupt or limited registry entries)";
@@ -277,7 +280,9 @@ namespace IR_Collect.Utils
                 }
                 int available = limit - seen.Count - pending.Count;
                 if (skipped != 0 || offsets.Length > available) Limited(result, map);
-                for (int i = Math.Min(offsets.Length, available) - 1; i >= 0; --i)
+                var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var retained = new List<Frame>();
+                for (int i = 0; i < Math.Min(offsets.Length, available); ++i)
                 {
                     RegfKey child;
                     if (!key.TryOpenChildByOffset(offsets[i], out child))
@@ -285,12 +290,13 @@ namespace IR_Collect.Utils
                         if (ReaderLimited(hive)) return Limited(result, map);
                         throw new InvalidDataException("Unreadable Amcache subkey");
                     }
-                    if (!ValidChildName(child.Name)) { Limited(result, map); continue; }
+                    if (!ValidChildName(child.Name) || !siblings.Add(child.Name)) { Limited(result, map); continue; }
                     if (!FitsChildPath(item.Length, child.Name.Length) ||
                         (budget.Paths -= child.Name.Length) < 0) return Limited(result, map);
-                    pending.Push(new Frame { Key = child, Parent = item, Name = child.Name,
+                    retained.Add(new Frame { Key = child, Parent = item, Name = child.Name,
                         Depth = item.Depth + 1, Length = item.Length + 1 + child.Name.Length });
                 }
+                for (int i = retained.Count - 1; i >= 0; --i) pending.Push(retained[i]);
             }
             return map;
         }
@@ -410,7 +416,17 @@ namespace IR_Collect.Utils
                 if (WorkForTest > 0) budget.Work = WorkForTest;
                 if (OutputForTest > 0) budget.Output = OutputForTest;
 #endif
-                ReadBranches(result, branch => ReadMountedBranch(mount, branch, result, budget));
+                ReadBranches(result, branch =>
+                {
+                    var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
+                    try { return ReadMountedBranch(mount, branch, result, budget, map); }
+                    catch (Exception ex)
+                    {
+                        result.Incomplete = true;
+                        result.ParserNotes.Insert(0, "Amcache parser exception: " + Shorten(ex.Message, 220));
+                        return map;
+                    }
+                });
                 if (!budget.Charge(0)) Limited(result, null);
                 ReportDepth(result, budget);
             }
@@ -438,14 +454,14 @@ namespace IR_Collect.Utils
             return result;
         }
 
-        private static void ReadBranches(AmcacheParseResult result, Func<string, BranchMap> read)
+        private static void ReadBranches(AmcacheParseResult result, Func<string, BranchMap> read, Func<bool> failed = null)
         {
             var programs = read(@"Root\InventoryApplication") ?? read(@"Root\Programs");
             if (programs != null) ParseProgramBranch(result, programs);
             if (result.Incomplete) return;
             var files = read(@"Root\InventoryApplicationFile") ?? read(@"Root\File");
             if (files != null) ParseFileBranch(result, files);
-            if (result.Incomplete || result.Programs.Count + result.Files.Count > 0) return;
+            if (result.Incomplete || (failed != null && failed()) || result.Programs.Count + result.Files.Count > 0) return;
             result.FallbackUsed = true;
             result.ParserNotes.Add(programs == null && files == null
                 ? @"No Amcache program/file branch found (looked for modern Root\InventoryApplication[File] and legacy Root\Programs / Root\File)."
@@ -662,13 +678,12 @@ namespace IR_Collect.Utils
             }
         }
 
-        private static BranchMap ReadMountedBranch(string mount, string branch, AmcacheParseResult result, ReadBudget budget)
+        private static BranchMap ReadMountedBranch(string mount, string branch, AmcacheParseResult result, ReadBudget budget, BranchMap map)
         {
             int remaining = 100000;
 #if INCLUDE_TESTS
             if (KeyLimitForTest > 0) remaining = KeyLimitForTest;
 #endif
-            var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
             var pending = new Stack<Frame>();
             pending.Push(new Frame { Name = branch, Length = branch.Length });
             while (pending.Count > 0)
@@ -729,7 +744,8 @@ namespace IR_Collect.Utils
                     var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     int available = remaining - pending.Count;
                     if (children.Length > available) Limited(result, map);
-                    for (int i = Math.Min(available, children.Length) - 1; i >= 0; i--)
+                    int retained = 0;
+                    for (int i = 0; i < Math.Min(available, children.Length); i++)
                     {
                         string child = children[i];
                         if (!ValidChildName(child) || !siblings.Add(child))
@@ -739,6 +755,11 @@ namespace IR_Collect.Utils
                         }
                         if (!FitsChildPath(item.Length, child.Length) || (budget.Paths -= child.Length) < 0)
                             return Limited(result, map);
+                        children[retained++] = child;
+                    }
+                    while (retained > 0)
+                    {
+                        string child = children[--retained];
                         pending.Push(new Frame { Parent = item, Name = child, Depth = item.Depth + 1,
                             Length = item.Length + 1 + child.Length });
                     }
