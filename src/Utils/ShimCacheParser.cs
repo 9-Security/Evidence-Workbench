@@ -27,6 +27,7 @@ namespace IR_Collect.Utils
         public List<ShimCacheEntryRecord> Entries { get; private set; }
         public List<string> ParserNotes { get; private set; }
         internal string NoteRegistryPath { get; set; }
+        internal readonly List<string> OperationalNotes = new List<string>();
         internal bool RegLoadFailed { get; set; }
         public bool FallbackUsed { get; set; }
 
@@ -89,13 +90,20 @@ namespace IR_Collect.Utils
 
             result.ParserNotes.Add("Offline SYSTEM reader " +
                 (failure ?? "could not fully replay dirty hive logs") + "; trying reg load.");
-            result = ReadMounted(systemHivePath, result);
-            if (!recover || result.Entries.Count != 0) return result;
+            string summary = result.ParserNotes[0];
+#if INCLUDE_TESTS
+            if (MountForTest != null) result = MountForTest(result);
+            else
+#endif
+                result = ReadMounted(systemHivePath, result);
+            result.ParserNotes.AddRange(result.OperationalNotes);
+            if (!recover || result.Entries.Any(e => !string.IsNullOrEmpty(e.Path))) return result;
 
             // Windows could not improve on the primary hive. Preserve its rows and provenance.
             reader.RegLoadFailed = result.RegLoadFailed;
             reader.ParserNotes.Add("reg load recovery failed: " +
-                (result.ParserNotes.Count > 1 ? Shorten(result.ParserNotes[0], 300) : "no entries"));
+                (result.ParserNotes.Count > 0 && result.ParserNotes[0] != summary && !result.OperationalNotes.Contains(result.ParserNotes[0]) ? Shorten(result.ParserNotes[0], 300) : "no entries"));
+            reader.ParserNotes.AddRange(result.OperationalNotes);
             return FinishHiveParse(reader);
         }
 
@@ -107,7 +115,7 @@ namespace IR_Collect.Utils
             bool loaded = false;
             try
             {
-                copy = OfflineHiveCopy.Create(systemHivePath, result.ParserNotes);
+                copy = OfflineHiveCopy.Create(systemHivePath, result.ParserNotes, cleanupNotes: result.OperationalNotes);
                 if (copy == null)
                 {
                     result.FallbackUsed = true;
@@ -115,7 +123,7 @@ namespace IR_Collect.Utils
                     return result;
                 }
                 string loadErr;
-                if (!RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr))
+                if (!RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr, out loaded))
                 {
                     result.FallbackUsed = true;
                     result.RegLoadFailed = true;
@@ -130,6 +138,7 @@ namespace IR_Collect.Utils
                 using (var sel = Registry.Users.OpenSubKey(mount + "\\Select"))
                 {
                     object cur = sel == null ? null : sel.GetValue("Current");
+                    // RegistryKey exposes the kind but not the stored byte length.
                     if (cur is int && sel.GetValueKind("Current") == RegistryValueKind.DWord)
                         current = unchecked((uint)(int)cur);
                 }
@@ -161,11 +170,12 @@ namespace IR_Collect.Utils
                     if (loaded)
                     {
                         string unloadErr;
-                        loaded = !RunReg("unload \"" + mountFull + "\"", out unloadErr);
-                        if (loaded) copy.RecordUnloadFailure(mountFull, unloadErr, result.ParserNotes);
+                        bool timedOut;
+                        loaded = !RunReg("unload \"" + mountFull + "\"", out unloadErr, out timedOut);
+                        if (loaded) copy.RecordUnloadFailure(mountFull, unloadErr, result.OperationalNotes);
                     }
                 }
-                finally { if (copy != null) copy.Cleanup(loaded, result.ParserNotes); }
+                finally { if (copy != null) copy.Cleanup(loaded, result.OperationalNotes); }
             }
 
             return FinishHiveParse(result);
@@ -233,13 +243,16 @@ namespace IR_Collect.Utils
                     return hive.WorkLimitHit ? "hit work limit" : hive.ReadErrorHit ? "hit read error" : "stopped";
                 if (!foundValue && DiagnosticCount(hive) != before) return IncompleteLookup(hive, first);
                 if (assumed) result.ParserNotes.Add(AssumedControlSet);
+                if (readFailed) return "could not read AppCompatCache bytes";
+                recover = hive.IsDirty && (!hive.LogsApplied || hive.LogsPartiallyApplied) &&
+                    hive.DirtyReason != RegfLogReplay.ReasonNoLogs;
+                if (OfflineHiveCopy.HasSparseIndex(path, true)) result.ParserNotes.Add(OfflineHiveCopy.SparseNote);
                 if (unexpected)
                 {
                     result.FallbackUsed = true;
                     result.ParserNotes.Insert(0, "AppCompatCache value has unexpected type " + value.Type);
                     return null;
                 }
-                if (readFailed) return "could not read AppCompatCache bytes";
 
                 if (!foundKey)
                 {
@@ -250,18 +263,16 @@ namespace IR_Collect.Utils
                 {
                     ParseCacheBytes(data, result, result.NoteRegistryPath);
                 }
-                recover = hive.IsDirty && (!hive.LogsApplied || hive.LogsPartiallyApplied) &&
-                    hive.DirtyReason != RegfLogReplay.ReasonNoLogs;
                 return null;
             }
         }
 
-        private static ShimCacheParseResult FinishHiveParse(ShimCacheParseResult result)
+        internal static ShimCacheParseResult FinishHiveParse(ShimCacheParseResult result)
         {
             if (result.Entries.Count == 0 && !result.FallbackUsed)
             {
                 result.FallbackUsed = true;
-                result.ParserNotes.Insert(0, "ShimCache hive parse produced no entry-level rows.");
+                result.ParserNotes.Add("ShimCache hive parse produced no entry-level rows.");
             }
             return result;
         }
@@ -543,10 +554,13 @@ namespace IR_Collect.Utils
         }
 
 #if INCLUDE_TESTS
+        [ThreadStatic] internal static Func<ShimCacheParseResult, ShimCacheParseResult> MountForTest;
+        [ThreadStatic] internal static Func<ProcessStartInfo, int> ConfigureRegForTest;
         [ThreadStatic] internal static Action FailRegForTest;
 #endif
-        private static bool RunReg(string command, out string stdErr)
+        private static bool RunReg(string command, out string stdErr, out bool timedOut)
         {
+            timedOut = false;
 #if INCLUDE_TESTS
             if (FailRegForTest != null)
             {
@@ -565,12 +579,34 @@ namespace IR_Collect.Utils
                 StandardErrorEncoding = Encoding.UTF8
             };
             IR_Collect.Collector.CommandHelper.ApplyNoDefaultCurrentDirectoryInExePath(psi);
-            using (var p = Process.Start(psi))
+            int timeout = 60000;
+#if INCLUDE_TESTS
+            if (ConfigureRegForTest != null) timeout = ConfigureRegForTest(psi);
+#endif
+            try
             {
-                p.StandardOutput.ReadToEnd();
-                stdErr = p.StandardError.ReadToEnd();
-                p.WaitForExit();
-                return p.ExitCode == 0;
+                using (var p = Process.Start(psi))
+                {
+                    var clock = Stopwatch.StartNew();
+                    var output = p.StandardOutput.ReadToEndAsync();
+                    var error = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(timeout) ||
+                        !System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { output, error },
+                            Math.Max(0, timeout - (int)clock.ElapsedMilliseconds)))
+                    {
+                        timedOut = true;
+                        try { p.Kill(); } catch (Exception) { }
+                        stdErr = "reg " + command.Split(' ')[0] + " timed out";
+                        return false;
+                    }
+                    stdErr = error.Result;
+                    return p.ExitCode == 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                stdErr = Shorten(ex.Message, 200);
+                return false;
             }
         }
 

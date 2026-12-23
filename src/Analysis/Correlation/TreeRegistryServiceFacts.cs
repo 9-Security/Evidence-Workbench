@@ -130,7 +130,7 @@ namespace IR_Collect.Analysis.Correlation
                     RegfValue currentVal;
                     uint num;
                     if (selectKey.TryFindValue("Current", out currentVal) &&
-                        (!requireRegDword || currentVal.Type == RegfValueType.Dword) && currentVal.TryGetDword(out num))
+                        (!requireRegDword || (currentVal.Type == RegfValueType.Dword && currentVal.DataLength == 4)) && currentVal.TryGetDword(out num))
                         return ControlSetName(num, out usedFallback);
                 }
             }

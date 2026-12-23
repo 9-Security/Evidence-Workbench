@@ -16,7 +16,7 @@ namespace IR_Collect.Utils
             internal HiveReadException(string status) : base(status) { Status = status; }
         }
 
-        internal static OfflineHiveCopy Create(string source, IList<string> notes, long limit = 1073741824L)
+        internal static OfflineHiveCopy Create(string source, IList<string> notes, long limit = 1073741824L, IList<string> cleanupNotes = null)
         {
             if (string.IsNullOrEmpty(source) || source.EndsWith(".") || source.EndsWith(" ")) { notes.Add("Hive not read: unsafe name"); return null; }
             try { source = Path.GetFullPath(source); }
@@ -37,32 +37,45 @@ namespace IR_Collect.Utils
             {
                 notes.Add("Hive not read: " + (ex.Status == "copy size limit" ? "Unreadable" : ex.Status) + " " + Path.GetFileName(source));
                 if (ex.Status == "copy size limit") notes.Add("Hive and logs exceed total copy size limit (default 1 GiB).");
-                copy.Cleanup(false, notes);
+                copy.Cleanup(false, cleanupNotes ?? notes);
                 return null;
             }
             catch (Exception ex)
             {
                 notes.Add("Hive not read: temporary copy failed (" + ex.Message + ") " + Path.GetFileName(source));
-                copy.Cleanup(false, notes);
+                copy.Cleanup(false, cleanupNotes ?? notes);
                 return null;
             }
         }
 
         // Transaction logs and the Velociraptor index are optional: a refused or unreadable one is skipped
         // with a note so that one planted sidecar cannot suppress the whole hive.
+        internal const string SparseNote = "Velociraptor sparse index present; hive was read as stored";
+
+        internal static bool HasSparseIndex(string source, bool ignoreUnreadable = false)
+        {
+            long unused = 0;
+            try { return Probe(source + ".idx", null, true, ref unused); }
+            catch (HiveReadException) { if (!ignoreUnreadable) throw; return false; }
+        }
+
         private void CopySidecar(string source, string hiveCopy, string suffix, IList<string> notes, ref long remaining)
         {
-            string destination = suffix == ".idx" ? null : hiveCopy + suffix;
+            string destination = hiveCopy + suffix;
             string current = source + suffix;
             try
             {
+                if (suffix == ".idx")
+                {
+                    if (HasSparseIndex(source)) notes.Add(SparseNote);
+                    return;
+                }
                 bool found = Probe(current, destination, true, ref remaining);
                 if (!found)
                 {
                     current = source + suffix.ToLowerInvariant();
                     found = Probe(current, destination, true, ref remaining);
                 }
-                if (found && suffix == ".idx") notes.Add("Velociraptor sparse index present; hive was read as stored");
             }
             catch (HiveReadException ex)
             {
