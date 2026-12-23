@@ -29,6 +29,8 @@ namespace IR_Collect.Utils
         internal string NoteRegistryPath { get; set; }
         internal readonly List<string> OperationalNotes = new List<string>();
         internal bool RegLoadFailed { get; set; }
+        /// <summary>Windows recovery of an unreplayed dirty hive failed; entries come from the primary file.</summary>
+        internal bool RecoveryFailed { get; set; }
         public bool FallbackUsed { get; set; }
 
         public ShimCacheParseResult()
@@ -102,8 +104,13 @@ namespace IR_Collect.Utils
             // Windows could not improve on the primary hive. Preserve its rows and provenance.
             reader.OperationalNotes.AddRange(result.OperationalNotes);
             reader.RegLoadFailed = result.RegLoadFailed;
+            reader.RecoveryFailed = true;
             reader.ParserNotes.Add("reg load recovery failed: " +
                 (result.ParserNotes.Count > 0 && result.ParserNotes[0] != summary && !result.OperationalNotes.Contains(result.ParserNotes[0]) ? Shorten(result.ParserNotes[0], 300) : "no entries"));
+            // Keep why a transaction log could not be used for recovery; other mounted parser notes do not apply.
+            foreach (string note in result.ParserNotes)
+                if (note.StartsWith(OfflineHiveCopy.LogSkippedPrefix, StringComparison.Ordinal) && !reader.ParserNotes.Contains(note))
+                    reader.ParserNotes.Add(note);
             reader.ParserNotes.AddRange(result.OperationalNotes);
             return FinishHiveParse(reader);
         }
@@ -128,11 +135,19 @@ namespace IR_Collect.Utils
                 if (!RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr, out loadTimedOut))
                 {
                     result.FallbackUsed = true;
-                    result.RegLoadFailed = !loadErr.StartsWith(RunFailure, StringComparison.Ordinal);
+                    // A timeout or a reg.exe start failure is not a privilege problem.
+                    result.RegLoadFailed = !loadTimedOut && !loadErr.StartsWith(RunFailure, StringComparison.Ordinal);
                     result.ParserNotes.Insert(0, (result.RegLoadFailed ? "reg load failed for SYSTEM hive (admin?): " : "") + Shorten(loadErr, 200));
                     if (loadTimedOut)
                     {
-                        using (var key = Registry.Users.OpenSubKey(mount)) loaded = key != null;
+                        // The load may still complete if reg.exe did not exit, or the mount may be unreadable:
+                        // treat both as mounted so unload is attempted and a failed unload keeps the copy.
+                        loaded = loadErr.Contains(ExitUnconfirmed);
+                        if (!loaded)
+                        {
+                            try { using (var key = Registry.Users.OpenSubKey(mount)) loaded = key != null; }
+                            catch (Exception) { loaded = true; }
+                        }
                     }
                     return result;
                 }
@@ -575,6 +590,7 @@ namespace IR_Collect.Utils
         [ThreadStatic] internal static Action FailRegForTest;
 #endif
         private const string RunFailure = "reg.exe could not be run: ";
+        private const string ExitUnconfirmed = "; process exit unconfirmed";
 
         internal static bool RunReg(string command, out string stdErr, out bool timedOut)
         {
@@ -615,8 +631,8 @@ namespace IR_Collect.Utils
                         timedOut = true;
                         try { p.Kill(); } catch (Exception) { }
                         stdErr = "reg " + command.Split(' ')[0] + " timed out";
-                        try { if (!p.WaitForExit(5000)) stdErr += "; process did not exit within 5 seconds"; }
-                        catch (Exception) { stdErr += "; process exit unconfirmed"; }
+                        try { if (!p.WaitForExit(5000)) stdErr += ExitUnconfirmed + " after 5 seconds"; }
+                        catch (Exception) { stdErr += ExitUnconfirmed; }
                         return false;
                     }
                     stdErr = error.Result;

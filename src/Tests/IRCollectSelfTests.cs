@@ -206,6 +206,8 @@ namespace IR_Collect.Tests
             failed += RunOne("ShimCache_offline_start_failure", () => CheckOfflineShim("start_failure"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_pressure", () => CheckOfflineShim("pressure"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_timeout", () => CheckOfflineShim("timeout"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_rows_warning", () => CheckOfflineShim("old_rows_warning"), sb) ? 0 : 1;
+            failed += RunOne("ShimCache_offline_old_refused_log", () => CheckOfflineShim("old_refused_log"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_checksum", () => CheckOfflineShim("checksum"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_copy_failure", () => CheckOfflineShim("copy_failure"), sb) ? 0 : 1;
             failed += RunOne("ShimCache_offline_stopped", () => CheckOfflineShim("stopped"), sb) ? 0 : 1;
@@ -1368,7 +1370,10 @@ namespace IR_Collect.Tests
             builder.PrimarySequence = 11;
             builder.SecondarySequence = 10;
             builder.WriteTo(path);
-            File.WriteAllBytes(path + (scenario == "old_single" ? ".LOG" : ".LOG1"), SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));
+            if (scenario == "old_refused_log")
+                Directory.CreateDirectory(path + ".LOG"); // refused by the companion probe, never followed
+            else
+                File.WriteAllBytes(path + (scenario == "old_single" ? ".LOG" : ".LOG1"), SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));
             string copyDir = null;
             int attempts = 0;
             const string label = @"HKLM\SYSTEM\ControlSet002\Control\Session Manager\AppCompatCache";
@@ -1409,10 +1414,17 @@ namespace IR_Collect.Tests
             var result = ShimCacheParser.ParseFromHiveFile(path);
             string notes = string.Join(" ", result.ParserNotes);
             if (scenario == "timeout")
-                return attempts == 1 && copyDir != null && !Directory.Exists(copyDir) && result.RegLoadFailed &&
-                    notes.Contains("reg load timed out") && !notes.Contains("reg unload failed");
-            if (scenario == "old_single")
-                return attempts == 1 && result.RegLoadFailed && result.Entries.Single().Path == @"C:\Temp\shim.exe";
+                return attempts == 1 && copyDir != null && !Directory.Exists(copyDir) && !result.RegLoadFailed &&
+                    notes.Contains("reg load timed out") && !notes.Contains("reg unload failed") && !notes.Contains("(admin?)");
+            if (scenario == "old_single" || scenario == "old_refused_log")
+                return attempts == 1 && result.RegLoadFailed && result.RecoveryFailed && result.Entries.Single().Path == @"C:\Temp\shim.exe";
+            if (scenario == "old_rows_warning")
+            {
+                var warnings = new List<string>();
+                RawArtifactCsvDeriver.DeriveInto(Path.GetDirectoryName(path), warnings);
+                return result.Entries.Count == 1 && result.RecoveryFailed &&
+                    warnings.Any(w => w.Contains("ShimCache rows come from the dirty SYSTEM hive") && w.Contains("elevation may be required"));
+            }
             if (scenario == "old_warning")
             {
                 var warnings = new List<string>();

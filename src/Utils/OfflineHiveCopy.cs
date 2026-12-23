@@ -51,6 +51,7 @@ namespace IR_Collect.Utils
         // Transaction logs and the Velociraptor index are optional: a refused or unreadable one is skipped
         // with a note so that one planted sidecar cannot suppress the whole hive.
         internal const string SparseNote = "Velociraptor sparse index present; hive was read as stored";
+        internal const string LogSkippedPrefix = "Hive log skipped: ";
 
         internal static bool CheckSource(string source, out string status)
         {
@@ -65,8 +66,14 @@ namespace IR_Collect.Utils
 
         internal static bool HasCompanion(string source, string suffix)
         {
-            try { return ProbeCompanion(source, suffix); }
-            catch (HiveReadException) { return suffix != ".idx" && File.Exists(source + suffix); }
+            // A refused companion (reparse point, remote, non-regular) counts as present for logs and is never
+            // opened again: following it with File.Exists could reach a remote share.
+            try
+            {
+                string lower = suffix.ToLowerInvariant();
+                return ProbeCompanion(source, suffix) || (lower != suffix && ProbeCompanion(source, lower));
+            }
+            catch (HiveReadException) { return suffix != ".idx"; }
             catch (Exception) { return false; }
         }
 
@@ -97,7 +104,7 @@ namespace IR_Collect.Utils
             catch (HiveReadException ex)
             {
                 LogsSkipped = true;
-                notes.Add("Hive log skipped: " + (ex.Status == "copy size limit" ? "over copy size limit" : ex.Status) + " " + Path.GetFileName(current));
+                notes.Add(LogSkippedPrefix + (ex.Status == "copy size limit" ? "over copy size limit" : ex.Status) + " " + Path.GetFileName(current));
             }
         }
 
