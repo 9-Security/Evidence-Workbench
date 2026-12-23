@@ -207,7 +207,7 @@ namespace IR_Collect.Analysis
              // The archive name is unbounded; a short folder name leaves room for the paths inside it.
              string cacheDir = Path.Combine(Path.GetTempPath(), "Case_" + Guid.NewGuid().ToString("N"));
              
-             if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, true);
+             HandleTreeDelete.DeleteTree(cacheDir);
 
              ArchiveExtractionResult extraction;
              try
@@ -1591,7 +1591,7 @@ namespace IR_Collect.Analysis
             }
             catch (Exception ex)
             {
-                Logger.Warning("RemoveCase cleanup failed: " + ex.Message);
+                Logger.Warning("RemoveCase cleanup failed: " + CleanupMessage(ex));
                 return false;
             }
         }
@@ -1611,7 +1611,7 @@ namespace IR_Collect.Analysis
                 catch (Exception ex)
                 {
                     failedDeletes++;
-                    Logger.Warning("Cleanup extract path: " + (c.ExtractPath ?? "") + " - " + ex.Message);
+                    Logger.Warning("Cleanup extract path: " + HandleTreeDelete.SafeText(c.ExtractPath) + " - " + CleanupMessage(ex));
                 }
             }
             lock (_lock) { _cases.Clear(); }
@@ -1764,6 +1764,14 @@ namespace IR_Collect.Analysis
             return null;
         }
 
+        private static string CleanupMessage(Exception ex)
+        {
+            // .NET Framework omits the individual failures from AggregateException.Message.
+            var aggregate = ex as AggregateException;
+            if (aggregate == null) return HandleTreeDelete.SafeMessage(ex);
+            return string.Join("; ", aggregate.InnerExceptions.Select(HandleTreeDelete.SafeMessage));
+        }
+
         private static void DeleteTempCaseDirectory(CaseData c)
         {
             if (c == null) return;
@@ -1780,7 +1788,7 @@ namespace IR_Collect.Analysis
 
         internal static void DeleteOwnedTempDirectory(string candidate)
         {
-            if (string.IsNullOrEmpty(candidate) || !Directory.Exists(candidate)) return;
+            if (string.IsNullOrEmpty(candidate)) return;
             string tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, '/', '\\') + Path.DirectorySeparatorChar;
             string fullCandidate = Path.GetFullPath(candidate);
             if (!fullCandidate.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase)) return;
@@ -1790,47 +1798,7 @@ namespace IR_Collect.Analysis
                 tempRoot, StringComparison.OrdinalIgnoreCase)) return;
             if (!name.StartsWith("Case_", StringComparison.Ordinal) &&
                 !name.StartsWith("Analysis_", StringComparison.Ordinal)) return;
-            DeleteTreeStopOnReparsePoint(fullCandidate);
-        }
-
-        private static void DeleteTreeStopOnReparsePoint(string path)
-        {
-            // Full race-free deletion needs handle-based deletion, planned as a follow-up.
-            var directory = new DirectoryInfo(path);
-            directory.Refresh();
-            StopOnReparsePoint(directory);
-            foreach (FileSystemInfo entry in directory.EnumerateFileSystemInfos())
-            {
-                StopOnReparsePoint(entry);
-                if ((entry.Attributes & FileAttributes.Directory) != 0)
-                    DeleteTreeStopOnReparsePoint(entry.FullName);
-                else
-                {
-                    ClearListedReadOnly(entry);
-                    File.Delete(entry.FullName);
-                }
-            }
-            directory = new DirectoryInfo(path);
-            directory.Refresh();
-            StopOnReparsePoint(directory);
-            ClearListedReadOnly(directory);
-            Directory.Delete(path, false);
-        }
-
-        private static void StopOnReparsePoint(FileSystemInfo entry)
-        {
-            if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) return;
-            string warning = entry.FullName +
-                ": reparse point in temporary case folder; cleanup stopped, delete it by hand";
-            Logger.Warning(warning);
-            throw new IOException(warning);
-        }
-
-        private static void ClearListedReadOnly(FileSystemInfo entry)
-        {
-            if ((entry.Attributes & FileAttributes.ReparsePoint) == 0 &&
-                (entry.Attributes & FileAttributes.ReadOnly) != 0)
-                File.SetAttributes(entry.FullName, entry.Attributes & ~FileAttributes.ReadOnly);
+            HandleTreeDelete.DeleteTree(fullCandidate);
         }
 
         internal static CaseData LoadHeadless(string path, List<CaseData> loaded)
@@ -1850,7 +1818,7 @@ namespace IR_Collect.Analysis
             }
             if (!RemoveCase(c))
             {
-                string warning = "[!] Cleanup failed: " + c.AnalysisPath + "; " + c.CachePath;
+                string warning = "[!] Cleanup failed: " + HandleTreeDelete.SafeText(c.AnalysisPath) + "; " + HandleTreeDelete.SafeText(c.CachePath);
                 Logger.Warning(warning);
                 try { console.WriteLine(warning); } catch { }
             }
@@ -1860,12 +1828,12 @@ namespace IR_Collect.Analysis
         {
             try
             {
-                if (!string.IsNullOrEmpty(path) && Directory.Exists(path))
-                    Directory.Delete(path, true);
+                if (!string.IsNullOrEmpty(path))
+                    HandleTreeDelete.DeleteTree(path);
             }
             catch (Exception ex)
             {
-                Logger.Warning("TryDeleteDirectory " + (path ?? "") + ": " + ex.Message);
+                Logger.Warning("TryDeleteDirectory " + HandleTreeDelete.SafeText(path) + ": " + HandleTreeDelete.SafeMessage(ex));
             }
         }
     }

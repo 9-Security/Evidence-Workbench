@@ -121,15 +121,18 @@ namespace IR_Collect.Utils
         }
         internal void Cleanup(bool stillLoaded, IList<string> notes)
         {
-            if (stillLoaded || DirectoryPath == null || !Directory.Exists(DirectoryPath)) return;
+            if (stillLoaded || string.IsNullOrEmpty(DirectoryPath)) return;
             for (int attempt = 0; attempt < 4; attempt++)
             {
-                try { Directory.Delete(DirectoryPath, true); return; }
+                try { HandleTreeDelete.DeleteTree(DirectoryPath); return; }
                 catch (Exception ex)
                 {
-                    if (attempt < 3) { System.Threading.Thread.Sleep(200); continue; }
-                    string note = "Temporary hive cleanup failed: " + DirectoryPath + ": " + ex.Message;
-                    notes.Add(note); Logger.Warning(note);
+                    var unsafeEntry = ex as UnsafeTreeEntryException;
+                    if (unsafeEntry == null && attempt < 3) { System.Threading.Thread.Sleep(200); continue; }
+                    string note = "Temporary hive cleanup failed: " + HandleTreeDelete.SafeText(DirectoryPath) + ": " + HandleTreeDelete.SafeMessage(ex);
+                    notes.Add(note);
+                    if (unsafeEntry == null || !unsafeEntry.Logged) Logger.Warning(note);
+                    return;
                 }
             }
         }

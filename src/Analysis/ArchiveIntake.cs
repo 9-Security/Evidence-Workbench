@@ -1101,11 +1101,11 @@ namespace IR_Collect.Analysis
             if (string.IsNullOrEmpty(path)) return;
             try
             {
-                if (Directory.Exists(path)) Directory.Delete(path, true);
+                if (!string.IsNullOrEmpty(path)) HandleTreeDelete.DeleteTree(path);
             }
             catch (Exception ex)
             {
-                Logger.Warning("ArchiveIntake staging cleanup: " + (ex.Message ?? ""));
+                Logger.Warning("ArchiveIntake staging cleanup: " + HandleTreeDelete.SafeMessage(ex));
             }
         }
 
