@@ -36,7 +36,7 @@ namespace IR_Collect.Collectors
                 {
                     sw.WriteLine(string.Join(",", new string[]
                     {
-                        CsvUtils.EscapeField(@"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\AppCompatCache"),
+                        CsvUtils.EscapeField(parsed.NoteRegistryPath ?? @"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\AppCompatCache"),
                         CsvUtils.EscapeField(""),
                         CsvUtils.EscapeField("0"),
                         CsvUtils.EscapeField(""),

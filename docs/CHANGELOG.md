@@ -7,7 +7,7 @@
 
 ## [Unreleased]
 
-- Tree, ZIP and folder analysis now reads ShimCache from the offline SYSTEM hive without elevation through the built-in read-only hive reader (with in-memory log replay); `reg load` on a copy remains only as a fallback when the reader cannot open or read the hive.
+- Tree, ZIP and folder analysis now reads ShimCache from the offline SYSTEM hive without elevation through the built-in read-only hive reader (with in-memory log replay); `reg load` on a copy is a fallback for reader failures and incomplete dirty hive replay.
 - Security: Temporary case, analysis, staging, offline-hive and ESE cleanup requires the root to resolve to its expected location and opens children relative to pinned parent handles. Reparse points, identity changes, sharing or permission errors stop cleanup with a warning and leave remaining entries in place. Legacy cleanup refuses to clear read-only attributes shared by hard links.
 - Fix: Windows registry hive/log companion groups (with `config`/`RegBack` context for system hives, any non-`[root]` folder for user/Amcache hives) and `sru` SRUM sets stay together case-insensitively when long paths are moved to `__longpath__` (other files and UAC `[root]` folders keep their paths or per-file keys, and archive entries cannot occupy `__longpath__` at the root or below an unwrapped lone wrapper), so hive logs and SRUM logs are found; seen as missing ShellBags with a usual TEMP.
 - Windows folder trees and third-party ZIPs (KAPE, Velociraptor, CyLR) now give shortcut facts: `.lnk` files in each profile's Recent and Desktop folders are read for target path, network share, drive type, volume label and serial, and target times.

@@ -26,6 +26,7 @@ namespace IR_Collect.Utils
     {
         public List<ShimCacheEntryRecord> Entries { get; private set; }
         public List<string> ParserNotes { get; private set; }
+        internal string NoteRegistryPath { get; set; }
         internal bool RegLoadFailed { get; set; }
         public bool FallbackUsed { get; set; }
 
@@ -75,17 +76,31 @@ namespace IR_Collect.Utils
                 return result;
             }
 
+            var reader = new ShimCacheParseResult();
+            bool recover = false;
             string failure;
-            try { failure = ReadOffline(systemHivePath, result); }
+            try { failure = ReadOffline(systemHivePath, reader, out recover); }
             catch (Exception ex)
             {
-                // Unexpected reader fault: discard partial rows and let the mount path answer instead.
-                result.Entries.Clear();
-                result.FallbackUsed = false;
+                recover = false;
                 failure = "failed (" + ex.GetType().Name + "): " + Shorten(ex.Message ?? "", 200);
             }
-            if (failure == null) return FinishHiveParse(result);
-            result.ParserNotes.Insert(0, "Offline SYSTEM reader " + failure + "; trying reg load.");
+            if (failure == null && !recover) return FinishHiveParse(reader);
+
+            result.ParserNotes.Add("Offline SYSTEM reader " +
+                (failure ?? "could not fully replay dirty hive logs") + "; trying reg load.");
+            result = ReadMounted(systemHivePath, result);
+            if (!recover || result.Entries.Count != 0) return result;
+
+            // Windows could not improve on the primary hive. Preserve its rows and provenance.
+            reader.RegLoadFailed = result.RegLoadFailed;
+            reader.ParserNotes.Add("reg load recovery failed: " +
+                (result.ParserNotes.Count > 1 ? Shorten(result.ParserNotes[0], 300) : "no entries"));
+            return FinishHiveParse(reader);
+        }
+
+        private static ShimCacheParseResult ReadMounted(string systemHivePath, ShimCacheParseResult result)
+        {
             string mount = "IRCOL_SHIM_" + Guid.NewGuid().ToString("N");
             string mountFull = "HKU\\" + mount;
             OfflineHiveCopy copy = null;
@@ -93,45 +108,51 @@ namespace IR_Collect.Utils
             try
             {
                 copy = OfflineHiveCopy.Create(systemHivePath, result.ParserNotes);
-                if (copy == null) { result.FallbackUsed = true; return result; }
+                if (copy == null)
+                {
+                    result.FallbackUsed = true;
+                    result.ParserNotes.Insert(0, "SYSTEM hive copy could not be made.");
+                    return result;
+                }
                 string loadErr;
                 if (!RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr))
                 {
                     result.FallbackUsed = true;
                     result.RegLoadFailed = true;
-                    result.ParserNotes.Add("reg load failed for SYSTEM hive (admin?): " + Shorten(loadErr, 200));
+                    result.ParserNotes.Insert(0, "reg load failed for SYSTEM hive (admin?): " + Shorten(loadErr, 200));
                     return result;
                 }
                 loaded = true;
 
                 // A loaded SYSTEM hive has no CurrentControlSet link; use Select\Current to pick the set,
                 // falling back to ControlSet001.
-                string cs = "ControlSet001";
+                uint current = 0;
                 using (var sel = Registry.Users.OpenSubKey(mount + "\\Select"))
                 {
-                    if (sel != null)
-                    {
-                        object cur = sel.GetValue("Current");
-                        if (cur is int) cs = "ControlSet" + ((int)cur).ToString("D3");
-                    }
+                    object cur = sel == null ? null : sel.GetValue("Current");
+                    if (cur is int && sel.GetValueKind("Current") == RegistryValueKind.DWord)
+                        current = unchecked((uint)(int)cur);
                 }
-
+                bool assumed;
+                string cs = Analysis.Correlation.TreeRegistryFacts.ControlSetName(current, out assumed);
+                if (assumed) result.ParserNotes.Add(AssumedControlSet);
+                result.NoteRegistryPath = @"HKLM\SYSTEM\" + cs + @"\Control\Session Manager\AppCompatCache";
                 string subPath = mount + "\\" + cs + "\\Control\\Session Manager\\AppCompatCache";
                 using (var key = Registry.Users.OpenSubKey(subPath))
                 {
                     if (key == null)
                     {
                         result.FallbackUsed = true;
-                        result.ParserNotes.Add("AppCompatCache key not found in SYSTEM hive (" + cs + ").");
+                        result.ParserNotes.Insert(0, "AppCompatCache key not found in SYSTEM hive (" + cs + ").");
                         return result;
                     }
-                    ParseKeyValues(key, result, @"HKLM\SYSTEM\" + cs + @"\Control\Session Manager\AppCompatCache");
+                    ParseKeyValues(key, result, result.NoteRegistryPath);
                 }
             }
             catch (Exception ex)
             {
                 result.FallbackUsed = true;
-                result.ParserNotes.Add("ShimCache hive parse exception: " + Shorten(ex.Message, 200));
+                result.ParserNotes.Insert(0, "ShimCache hive parse exception: " + Shorten(ex.Message, 200));
             }
             finally
             {
@@ -150,9 +171,32 @@ namespace IR_Collect.Utils
             return FinishHiveParse(result);
         }
 
-        // Null means a definitive result, including absence.
-        private static string ReadOffline(string path, ShimCacheParseResult result)
+        private const string AssumedControlSet = @"Select\Current missing or invalid; assumed ControlSet001.";
+
+        // All counters are monotonic. Notes alone can be deduplicated or capped.
+        private static long DiagnosticCount(RegfHive hive)
         {
+            return (long)hive.CorruptEntriesSkipped + hive.SubkeyLimitKeys + hive.ValueLimitKeys +
+                hive.ValueDataLimitKeys + hive.OversizedValuesSkipped + (hive.DiagnosticsTruncated ? 1 : 0) +
+                hive.Notes.Count;
+        }
+
+        private static string IncompleteLookup(RegfHive hive, int first)
+        {
+            return "lookup incomplete: " + (hive.Notes.Count > first ?
+                Shorten(hive.Notes[first], 200) : "corrupt or limited registry entries");
+        }
+
+        private static bool IsTextOrNumber(RegfValueType type)
+        {
+            return type == RegfValueType.Sz || type == RegfValueType.ExpandSz || type == RegfValueType.MultiSz ||
+                type == RegfValueType.Link || type == RegfValueType.Dword || type == RegfValueType.DwordBigEndian ||
+                type == RegfValueType.Qword;
+        }
+
+        private static string ReadOffline(string path, ShimCacheParseResult result, out bool recover)
+        {
+            recover = false;
             RegfHive hive;
             RegfOpenStatus status;
             string error;
@@ -161,15 +205,23 @@ namespace IR_Collect.Utils
 
             using (hive)
             {
+                long before = DiagnosticCount(hive);
+                int first = hive.Notes.Count;
                 bool assumed;
-                string cs = Analysis.Correlation.TreeRegistryFacts.ResolveCurrentControlSet(hive, out assumed);
+                string cs = Analysis.Correlation.TreeRegistryFacts.ResolveCurrentControlSet(hive, out assumed, requireRegDword: true);
                 string subPath = cs + @"\Control\Session Manager\AppCompatCache";
+                if (assumed && !hive.IsStopped && DiagnosticCount(hive) != before)
+                    return IncompleteLookup(hive, first);
+                result.NoteRegistryPath = @"HKLM\SYSTEM\" + subPath;
+                before = DiagnosticCount(hive);
+                first = hive.Notes.Count;
                 RegfKey key;
                 RegfValue value = null;
                 bool foundKey = hive.TryOpenKey(subPath, out key);
                 bool foundValue = foundKey && key.TryFindValue("AppCompatCache", out value);
                 byte[] data = null;
-                bool readFailed = foundValue && !value.TryReadBytes(out data);
+                bool unexpected = foundValue && IsTextOrNumber(value.Type);
+                bool readFailed = foundValue && !unexpected && !value.TryReadBytes(out data);
 
                 // No note on a clean read: every parser note becomes a CSV row and a fact.
                 if (hive.ChecksumMismatch) result.ParserNotes.Add("SYSTEM hive checksum mismatch.");
@@ -179,7 +231,14 @@ namespace IR_Collect.Utils
                         ". " + hive.DirtyReason);
                 if (hive.IsStopped)
                     return hive.WorkLimitHit ? "hit work limit" : hive.ReadErrorHit ? "hit read error" : "stopped";
-                if (assumed) result.ParserNotes.Add(@"Select\Current missing or invalid; assumed ControlSet001.");
+                if (!foundValue && DiagnosticCount(hive) != before) return IncompleteLookup(hive, first);
+                if (assumed) result.ParserNotes.Add(AssumedControlSet);
+                if (unexpected)
+                {
+                    result.FallbackUsed = true;
+                    result.ParserNotes.Insert(0, "AppCompatCache value has unexpected type " + value.Type);
+                    return null;
+                }
                 if (readFailed) return "could not read AppCompatCache bytes";
 
                 if (!foundKey)
@@ -189,8 +248,10 @@ namespace IR_Collect.Utils
                 }
                 else
                 {
-                    ParseCacheBytes(foundValue && value.Type == RegfValueType.Binary ? data : null, result, @"HKLM\SYSTEM\" + subPath);
+                    ParseCacheBytes(data, result, result.NoteRegistryPath);
                 }
+                recover = hive.IsDirty && (!hive.LogsApplied || hive.LogsPartiallyApplied) &&
+                    hive.DirtyReason != RegfLogReplay.ReasonNoLogs;
                 return null;
             }
         }
@@ -200,7 +261,7 @@ namespace IR_Collect.Utils
             if (result.Entries.Count == 0 && !result.FallbackUsed)
             {
                 result.FallbackUsed = true;
-                result.ParserNotes.Add("ShimCache hive parse produced no entry-level rows.");
+                result.ParserNotes.Insert(0, "ShimCache hive parse produced no entry-level rows.");
             }
             return result;
         }
@@ -219,10 +280,18 @@ namespace IR_Collect.Utils
             if (data == null || data.Length == 0)
             {
                 result.FallbackUsed = true;
-                result.ParserNotes.Add("AppCompatCache value missing or empty under " + regPathLabel + ".");
+                result.ParserNotes.Insert(0, "AppCompatCache value missing or empty under " + regPathLabel + ".");
                 return;
             }
+            int previousNotes = result.ParserNotes.Count;
             ParseSingleValue("AppCompatCache", data, regPathLabel, result);
+            if (result.NoteRegistryPath != null && result.Entries.Count == 0 && result.ParserNotes.Count > previousNotes)
+            {
+                int last = result.ParserNotes.Count - 1;
+                string reason = result.ParserNotes[last];
+                result.ParserNotes.RemoveAt(last);
+                result.ParserNotes.Insert(0, Shorten(reason, 300));
+            }
         }
 
         /// <summary>
