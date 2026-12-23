@@ -1105,7 +1105,7 @@ namespace IR_Collect.Analysis
             }
             catch (Exception ex)
             {
-                Logger.Warning("ArchiveIntake staging cleanup: " + (ex.Message ?? ""));
+                Logger.Warning("ArchiveIntake staging cleanup: " + HandleTreeDelete.SafeText(ex.Message));
             }
         }
 

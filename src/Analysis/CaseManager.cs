@@ -1591,7 +1591,7 @@ namespace IR_Collect.Analysis
             }
             catch (Exception ex)
             {
-                Logger.Warning("RemoveCase cleanup failed: " + ex.Message);
+                Logger.Warning("RemoveCase cleanup failed: " + HandleTreeDelete.SafeText(ex.Message));
                 return false;
             }
         }
@@ -1611,7 +1611,7 @@ namespace IR_Collect.Analysis
                 catch (Exception ex)
                 {
                     failedDeletes++;
-                    Logger.Warning("Cleanup extract path: " + (c.ExtractPath ?? "") + " - " + ex.Message);
+                    Logger.Warning("Cleanup extract path: " + HandleTreeDelete.SafeText(c.ExtractPath) + " - " + HandleTreeDelete.SafeText(ex.Message));
                 }
             }
             lock (_lock) { _cases.Clear(); }
@@ -1810,7 +1810,7 @@ namespace IR_Collect.Analysis
             }
             if (!RemoveCase(c))
             {
-                string warning = "[!] Cleanup failed: " + c.AnalysisPath + "; " + c.CachePath;
+                string warning = "[!] Cleanup failed: " + HandleTreeDelete.SafeText(c.AnalysisPath) + "; " + HandleTreeDelete.SafeText(c.CachePath);
                 Logger.Warning(warning);
                 try { console.WriteLine(warning); } catch { }
             }
@@ -1825,7 +1825,7 @@ namespace IR_Collect.Analysis
             }
             catch (Exception ex)
             {
-                Logger.Warning("TryDeleteDirectory " + (path ?? "") + ": " + ex.Message);
+                Logger.Warning("TryDeleteDirectory " + HandleTreeDelete.SafeText(path) + ": " + HandleTreeDelete.SafeText(ex.Message));
             }
         }
     }

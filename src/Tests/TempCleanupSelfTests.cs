@@ -12,12 +12,63 @@ namespace IR_Collect.Tests
 {
     public static partial class IRCollectSelfTests
     {
-        [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern bool MakeLongDirectory(string path, IntPtr security);
-        [DllImport("kernel32.dll", EntryPoint = "CopyFileW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DllImport("kernel32.dll", EntryPoint = "CopyFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern bool CopyLongFile(string source, string destination, bool exclusive);
-        [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern bool MakeCleanupLink(string link, string target, IntPtr security);
+
+        private static void CleanupFixtureFailure(string path, string reason)
+        {
+            string message = HandleTreeDelete.SafeText(reason);
+            if (new DriveInfo(Path.GetPathRoot(path)).DriveFormat == "NTFS")
+                throw new InvalidOperationException(message);
+            Console.WriteLine("SKIP " + message);
+        }
+
+        private static bool TempCleanup_dir_info_layout()
+        {
+            Type t = typeof(HandleTreeDelete.DirectoryRecord);
+            string[] fields = { "NextEntryOffset", "FileAttributes", "FileNameLength", "EaSize",
+                "ShortNameLength", "ShortName", "FileId", "FileName" };
+            int[] offsets = { 0, 56, 60, 64, 68, 70, 96, 104 };
+            for (int i = 0; i < fields.Length; i++)
+                if (Marshal.OffsetOf(t, fields[i]).ToInt32() != offsets[i]) return false;
+            return true;
+        }
+
+        private static bool TempCleanup_root_final_path()
+        {
+            string alias = CreateTempDir("Alias_");
+            string target = CreateTempDir("Other_");
+            try
+            {
+                Directory.Delete(alias, false);
+                if (!MakeCleanupJunction(alias, target)) return true;
+                string leaf = "Case_" + Guid.NewGuid().ToString("N");
+                string root = Path.Combine(target, leaf);
+                Directory.CreateDirectory(root);
+                File.WriteAllText(Path.Combine(root, "seed.txt"), "synthetic");
+                HandleTreeDelete.DeleteTree(Path.Combine(alias, leaf));
+                return Directory.Exists(alias) && Directory.Exists(target) && !Directory.Exists(root);
+            }
+            finally
+            {
+                if (Directory.Exists(alias)) Directory.Delete(alias, false);
+                Directory.Delete(target, true);
+            }
+        }
+
+        private static bool TempCleanup_legacy_disposition()
+        {
+            try
+            {
+                HandleTreeDelete.ForceLegacyDispositionForTest = true;
+                return TempCleanup_boundaries() && TempCleanup_hardlink_readonly();
+            }
+            finally { HandleTreeDelete.ForceLegacyDispositionForTest = false; }
+        }
 
         private static bool TempCleanup_long_paths()
         {
@@ -30,9 +81,9 @@ namespace IR_Collect.Tests
                 while (path.Length < 410)
                 {
                     path += "\\" + new string('a', 80);
-                    if (!MakeLongDirectory(path, IntPtr.Zero)) return false;
+                    if (!MakeLongDirectory(path, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
                 }
-                if (!CopyLongFile(source, path + @"\deep.txt", true)) return false;
+                if (!CopyLongFile(source, path + @"\deep.txt", true)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
                 CaseManager.DeleteOwnedTempDirectory(root);
                 return !Directory.Exists(root);
             }
@@ -51,13 +102,13 @@ namespace IR_Collect.Tests
                 File.SetAttributes(file, FileAttributes.ReadOnly);
                 if (!MakeCleanupLink(link, file, IntPtr.Zero))
                 {
-                    Console.WriteLine("SKIP hard link creation failed");
+                    CleanupFixtureFailure(root, "hard link Win32 " + Marshal.GetLastWin32Error());
                     return true;
                 }
                 try
                 {
                     CaseManager.DeleteOwnedTempDirectory(root);
-                    if (Directory.Exists(root)) return false;
+                    if (HandleTreeDelete.ForceLegacyDispositionForTest || Directory.Exists(root)) return false;
                 }
                 catch (IOException ex)
                 {
@@ -78,13 +129,13 @@ namespace IR_Collect.Tests
         private static bool MakeCleanupJunction(string link, string target)
         {
             var start = new ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + link + "\" \"" + target + "\"")
-                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             using (var process = Process.Start(start))
             {
-                process.StandardOutput.ReadToEnd();
+                string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
                 process.WaitForExit();
                 if (process.ExitCode == 0) return true;
-                Console.WriteLine("SKIP junction creation failed");
+                CleanupFixtureFailure(link, "mklink " + process.ExitCode + ": " + output);
                 return false;
             }
         }
@@ -194,17 +245,7 @@ namespace IR_Collect.Tests
             try
             {
                 File.WriteAllText(file, "synthetic");
-                var start = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + Path.Combine(root, "link") + "\" \"" + target + "\"");
-                start.UseShellExecute = false;
-                start.CreateNoWindow = true;
-                start.RedirectStandardOutput = true;
-                start.RedirectStandardError = true;
-                using (var process = Process.Start(start))
-                {
-                    string reason = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
-                    process.WaitForExit();
-                    if (process.ExitCode != 0) { Console.WriteLine("SKIP junction: " + reason); return true; }
-                }
+                if (!MakeCleanupJunction(junction, target)) return true;
                 bool removed = CaseManager.RemoveCase(new CaseData { CachePath = root });
                 return !removed && Directory.Exists(root) && Directory.Exists(target) && File.Exists(file);
             }

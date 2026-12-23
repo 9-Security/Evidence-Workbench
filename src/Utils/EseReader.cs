@@ -292,7 +292,12 @@ namespace IR_Collect.Utils
             try { if (_attached) NativeMethods.JetDetachDatabaseW(_sesid, _dbPath); } catch { }
             try { if (_sesid != IntPtr.Zero) NativeMethods.JetEndSession(_sesid, 0); } catch { }
             try { if (_inited) NativeMethods.JetTerm(_instance); } catch { }
-            try { if (!string.IsNullOrEmpty(_tempPath)) HandleTreeDelete.DeleteTree(_tempPath); } catch { }
+            try { if (!string.IsNullOrEmpty(_tempPath)) HandleTreeDelete.DeleteTree(_tempPath); }
+            catch (Exception ex)
+            {
+                try { Logger.Warning("EseReader temp cleanup: " + HandleTreeDelete.SafeText(ex.Message)); }
+                catch { } // Dispose must remain non-throwing.
+            }
         }
 
         [StructLayout(LayoutKind.Sequential)]

@@ -340,6 +340,9 @@ namespace IR_Collect.Tests
             failed += RunOne("GuidedHunt_flags_event_log_cleared", GuidedHunt_flags_event_log_cleared, sb) ? 0 : 1;
             failed += RunOne("JsonText_roundtrip", JsonText_roundtrip, sb) ? 0 : 1;
             failed += RunOne("JsonText_contract", JsonText_contract, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_dir_info_layout", TempCleanup_dir_info_layout, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_root_final_path", TempCleanup_root_final_path, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_legacy_disposition", TempCleanup_legacy_disposition, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_boundaries", TempCleanup_boundaries, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_long_paths", TempCleanup_long_paths, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_hardlink_readonly", TempCleanup_hardlink_readonly, sb) ? 0 : 1;

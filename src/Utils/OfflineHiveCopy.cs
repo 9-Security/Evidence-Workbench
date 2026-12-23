@@ -127,9 +127,12 @@ namespace IR_Collect.Utils
                 try { HandleTreeDelete.DeleteTree(DirectoryPath); return; }
                 catch (Exception ex)
                 {
-                    if (attempt < 3) { System.Threading.Thread.Sleep(200); continue; }
-                    string note = "Temporary hive cleanup failed: " + DirectoryPath + ": " + ex.Message;
-                    notes.Add(note); Logger.Warning(note);
+                    var unsafeEntry = ex as UnsafeTreeEntryException;
+                    if (unsafeEntry == null && attempt < 3) { System.Threading.Thread.Sleep(200); continue; }
+                    string note = "Temporary hive cleanup failed: " + HandleTreeDelete.SafeText(DirectoryPath) + ": " + HandleTreeDelete.SafeText(ex.Message);
+                    notes.Add(note);
+                    if (unsafeEntry == null || !unsafeEntry.Logged) Logger.Warning(note);
+                    return;
                 }
             }
         }
