@@ -322,11 +322,12 @@ namespace IR_Collect.Tests
             failed += RunOne("TreeUsn_SparseV2V3V4AndPagePadding", TreeUsn_SparseV2V3V4AndPagePadding, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_CorruptHeadersResyncAndOutOfRangeTime", TreeUsn_CorruptHeadersResyncAndOutOfRangeTime, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_RingBufferTailWindowAndBudget", TreeUsn_RingBufferTailWindowAndBudget, sb) ? 0 : 1;
+            failed += RunOne("TreeUsn_OlderKeys", TreeUsn_OlderKeys, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_MftPathResolutionAndErrors", TreeUsn_MftPathResolutionAndErrors, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_IntakeLayoutsAndOtherVolumeWarning", TreeUsn_IntakeLayoutsAndOtherVolumeWarning, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_R2_ForbiddenNameChars", TreeUsn_R2_ForbiddenNameChars, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_R2_DriveFromEvidenceRootName", TreeUsn_R2_DriveFromEvidenceRootName, sb) ? 0 : 1;
-            failed += RunOne("TreeUsn_CacheInvalidationRevision13AndLiveCompat", TreeUsn_CacheInvalidationRevision13AndLiveCompat, sb) ? 0 : 1;
+            failed += RunOne("TreeUsn_CacheInvalidationRevision15AndLiveCompat", TreeUsn_CacheInvalidationRevision15AndLiveCompat, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_R2_LiveMftUnchangedAndStrictFileNameValidation", TreeUsn_R2_LiveMftUnchangedAndStrictFileNameValidation, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_R2_FixupAndRecordSizeValidation", TreeUsn_R2_FixupAndRecordSizeValidation, sb) ? 0 : 1;
             failed += RunOne("TreeUsn_R2_DepthCacheHitAndExtensionSequence", TreeUsn_R2_DepthCacheHitAndExtensionSequence, sb) ? 0 : 1;

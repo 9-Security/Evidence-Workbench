@@ -74,10 +74,16 @@ namespace IR_Collect.Analysis.Correlation
                     " (" + scan.SkippedPrefixBytes.ToString(CultureInfo.InvariantCulture) + " bytes) to stay within the 1 GiB read limit.");
             }
 
-            if (scan.DroppedOlderRecords > 0L)
+            if (scan.OlderRecords > 0)
             {
-                AddWarning(data, WarningPrefix + scan.DroppedOlderRecords.ToString(CultureInfo.InvariantCulture) +
-                    " older record(s) were not read; the newest 50,000 were kept.");
+                string notice = string.Format(CultureInfo.InvariantCulture,
+                    "{0:N0} older record(s) beyond the newest {1:N0}; {2:N0} older create/delete/rename record(s) were kept and {3:N0} other older record(s) were not read.",
+                    scan.OlderRecords, scan.Records.Count - scan.KeptOlderKeys, scan.KeptOlderKeys,
+                    scan.OlderRecords - scan.KeptOlderKeys - scan.DroppedOlderKeys);
+                if (scan.DroppedOlderKeys > 0)
+                    notice += " " + scan.DroppedOlderKeys.ToString("N0", CultureInfo.InvariantCulture) +
+                        " older create/delete/rename record(s) were dropped due to the limit.";
+                AddWarning(data, WarningPrefix + notice);
             }
 
             if (scan.ResyncCount > 0L)
