@@ -272,6 +272,12 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_work", () => CheckOfflineAmcache("work"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_badchild", () => CheckOfflineAmcache("badchild"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_badvalue", () => CheckOfflineAmcache("badvalue"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_samebranch", () => CheckOfflineAmcache("samebranch"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_slashchild", () => CheckOfflineAmcache("slashchild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_nulchild", () => CheckOfflineAmcache("nulchild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_emptychild", () => CheckOfflineAmcache("emptychild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_dupvalue", () => CheckOfflineAmcache("dupvalue"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_dupchild", () => CheckOfflineAmcache("dupchild"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_duplicate", () => CheckOfflineAmcache("duplicate"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_bigdata", () => CheckOfflineAmcache("bigdata"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_manyvalues", () => CheckOfflineAmcache("manyvalues"), sb) ? 0 : 1;
@@ -2099,9 +2105,9 @@ namespace IR_Collect.Tests
                 }
                 if (scenario == "work") AmcacheParser.WorkForTest = 4;
                 if (scenario == "parity") AmcacheParser.OutputForTest = 200;
-                bool blocked = new[] { "bigdata", "manyvalues", "manykeys", "totaldata", "longnames", "link", "work", "badchild", "badvalue" }.Contains(scenario);
+                bool blocked = new[] { "bigdata", "manyvalues", "manykeys", "totaldata", "longnames", "link", "work", "badchild", "badvalue", "duplicate" }.Contains(scenario);
                 bool enumerated = false;
-                bool queryTest = scenario == "duplicate" || blocked || scenario == "emptyquery" || scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
+                bool queryTest = scenario == "dupchild" || blocked || scenario == "emptyquery" || scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
                 if (queryTest || scenario == "parity")
                 {
                     ShimCacheParser.FailRegForTest = null;
@@ -2111,7 +2117,12 @@ namespace IR_Collect.Tests
                         attempts++;
                         var values = new Dictionary<string, object>();
                         string[] children = new string[0];
-                        if (scenario == "duplicate")
+                        if (scenario == "dupchild")
+                        {
+                            if (key == program) children = new[] { "item", "ITEM" };
+                            else values.Add("Name", "Child");
+                        }
+                        else if (scenario == "duplicate")
                         {
                             if (attempts > 1) return null;
                             values.Add("Name", "First");
@@ -2246,7 +2257,15 @@ namespace IR_Collect.Tests
                     builder.Root.EnsurePath(file + @"\second");
                     builder.Root.EnsurePath(file + @"\third");
                 }
+                bool invalidChild = scenario == "slashchild" || scenario == "nulchild" || scenario == "emptychild";
+                if (invalidChild)
+                    builder.Root.EnsurePath(file).AddSubkey(scenario == "slashchild" ? @"a\b" : scenario == "nulchild" ? "a\0b" : "")
+                        .AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "bad.exe"));
+                if (scenario == "dupvalue")
+                    builder.Root.EnsurePath(program + @"\parent\leaf").AddValue(SyntheticRegfValue.Sz("NAME", "Last"));
+                var damaged = scenario == "samebranch" ? builder.Root.EnsurePath(file + @"\item\broken") : null;
                 var bytes = builder.Build();
+                if (damaged != null) bytes[4100 + (int)damaged.WrittenOffset] = 0;
                 if (broken) bytes[4100 + (int)builder.Root.EnsurePath(file + @"\item").WrittenOffset] = 0;
                 if (scenario == "corrupt")
                     BitConverter.GetBytes(uint.MaxValue).CopyTo(bytes, 4100 + (int)builder.Root.EnsurePath(program).WrittenOffset + 0x1c);
@@ -2273,10 +2292,15 @@ namespace IR_Collect.Tests
                 }
                 if (scenario == "cap" || scenario == "dirtycap") AmcacheParser.KeyLimitForTest = 1;
                 var result = AmcacheParser.ParseHive(path);
+                if (invalidChild) return attempts == 0 && result.Incomplete && result.Files.Count == 1;
+                if (scenario == "dupvalue") return attempts == 0 && result.Incomplete && result.Programs.Single().ProgramName == "Tool";
+                if (scenario == "dupchild") return attempts == 2 && result.RecoveryFailed && result.DirtyReplayFailed &&
+                    result.ParserNotes.Any(n => n.Contains("limit"));
+                if (damaged != null) return result.Files.Count == 1 && result.Incomplete && attempts == 1 &&
+                    result.RecoveryFailed && !result.DirtyReplayFailed && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey"));
                 if (broken) return result.Programs.Single().ProgramName == "Tool" && result.Incomplete &&
                     (scenario == "limitthrow" ? attempts == 0 : attempts == 1 && result.RecoveryFailed &&
                     result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey")));
-                if (scenario == "duplicate") return !result.Failed && result.Programs.Single().ProgramName == "Last";
                 if (scenario == "unsupported") return attempts == 0 && result.Incomplete && result.Programs.Count == 0;
                 if (regLimit) return attempts == 0 && result.Incomplete && result.Files.Count == 1 &&
                     result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains("limit"));
@@ -2302,7 +2326,7 @@ namespace IR_Collect.Tests
                 if (scenario == "emptyquery") return attempts == 2 && result.RecoveryFailed &&
                     result.ParserNotes.Any(n => n.StartsWith("reg load recovery failed: Amcache branch present but empty"));
                 if (scenario == "missing") return attempts == 1 && !result.RecoveryFailed && result.Programs.Single().ProgramName == "Mounted";
-                if (queryTest) return !enumerated && attempts == 2 && result.Failed &&
+                if (queryTest) return !enumerated && attempts == (scenario == "duplicate" ? 1 : 2) && result.Failed &&
                     IR_Collect.Collectors.ExecutionArtifactCollector.ReportAmcacheNotes(result, n => { }, n => { }) &&
                     result.RecoveryFailed && result.Files.Count == 1 &&
                     result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains(scenario == "link" ? "symbolic link keys skipped: 1" : blocked || scenario == "overflow" ? "limit" : "Access denied"));

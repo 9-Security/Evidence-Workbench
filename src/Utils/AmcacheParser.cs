@@ -47,6 +47,7 @@ namespace IR_Collect.Utils
         public bool Incomplete { get; set; }
         public readonly List<string> OperationalNotes = new List<string>();
         public bool RegLoadFailed { get; set; }
+        internal bool DirtyReplayFailed { get; set; }
         public bool RecoveryFailed { get; set; }
         public bool LogsSkipped { get; set; }
         public bool Failed { get { return FallbackUsed || Incomplete || LogsSkipped || RecoveryFailed; } }
@@ -96,6 +97,7 @@ namespace IR_Collect.Utils
             }
 
             reader.RecoveryFailed = true;
+            reader.DirtyReplayFailed = recover;
             reader.Incomplete = true;
             if (failure != null) reader.ParserNotes.Add("Offline Amcache reader " + failure);
             reader.RegLoadFailed = result.RegLoadFailed;
@@ -149,7 +151,20 @@ namespace IR_Collect.Utils
                 if (OutputForTest > 0) budget.Output = OutputForTest;
 #endif
                 string traversalFailure = null;
-                try { ReadBranches(result, branch => ReadBranch(hive, branch, result, budget)); }
+                try
+                {
+                    ReadBranches(result, branch =>
+                    {
+                        if (traversalFailure != null) return null;
+                        var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
+                        try { return ReadBranch(hive, branch, result, budget, map); }
+                        catch (Exception ex)
+                        {
+                            traversalFailure = "failed: " + Shorten(ex.Message, 200);
+                            return map;
+                        }
+                    });
+                }
                 catch (Exception ex)
                 {
                     traversalFailure = "failed: " + Shorten(ex.Message, 200);
@@ -209,7 +224,7 @@ namespace IR_Collect.Utils
             }
         }
 
-        private static BranchMap ReadBranch(RegfHive hive, string branch, AmcacheParseResult result, ReadBudget budget)
+        private static BranchMap ReadBranch(RegfHive hive, string branch, AmcacheParseResult result, ReadBudget budget, BranchMap map)
         {
             RegfKey root;
             if (!hive.TryOpenKey(branch, out root)) return null;
@@ -217,7 +232,6 @@ namespace IR_Collect.Utils
 #if INCLUDE_TESTS
             if (KeyLimitForTest > 0) limit = KeyLimitForTest;
 #endif
-            var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
             var pending = new Stack<Frame>();
             var seen = new HashSet<uint>();
             if ((budget.Paths -= branch.Length) < 0) return Limited(result, map);
@@ -229,9 +243,11 @@ namespace IR_Collect.Utils
                 if (!seen.Add(key.CellOffset)) throw new InvalidDataException("Repeated Amcache key");
                 if (seen.Count > limit) return Limited(result, map);
                 var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var value in key.EnumerateValues())
                 {
                     if ((budget.Paths -= value.Name.Length) < 0) return Limited(result, map);
+                    if (value.Name.IndexOf('\0') >= 0 || !names.Add(value.Name)) { Limited(result, map); continue; }
                     switch (value.Type)
                     {
                         case RegfValueType.Sz:
@@ -269,6 +285,7 @@ namespace IR_Collect.Utils
                         if (ReaderLimited(hive)) return Limited(result, map);
                         throw new InvalidDataException("Unreadable Amcache subkey");
                     }
+                    if (!ValidChildName(child.Name)) { Limited(result, map); continue; }
                     if (!FitsChildPath(item.Length, child.Name.Length) ||
                         (budget.Paths -= child.Name.Length) < 0) return Limited(result, map);
                     pending.Push(new Frame { Key = child, Parent = item, Name = child.Name,
@@ -276,6 +293,11 @@ namespace IR_Collect.Utils
                 }
             }
             return map;
+        }
+
+        private static bool ValidChildName(string name)
+        {
+            return !string.IsNullOrEmpty(name) && name.IndexOf('\0') < 0 && name.IndexOf('\\') < 0;
         }
 
         internal static bool FitsChildPath(int parentLength, int nameLength)
@@ -667,6 +689,7 @@ namespace IR_Collect.Utils
                         (item.Depth < 3 && key.SubKeys > remaining - pending.Count))
                         return Limited(result, map);
                     var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     long bytes = 0;
                     for (uint i = 0; i < key.Values; i++)
                     {
@@ -675,7 +698,7 @@ namespace IR_Collect.Utils
                         string name = key.NameAt(i, capacity);
                         if (name == null || name.Length >= capacity) return Limited(result, map);
                         budget.Paths -= name.Length;
-                        if (name.IndexOf('\0') >= 0) { Limited(result, map); continue; }
+                        if (name.IndexOf('\0') >= 0 || !names.Add(name)) { Limited(result, map); continue; }
                         var info = key.Query(name);
                         if (info.Size > RegfValueReader.MaxValueDataBytes ||
                             (bytes += info.Size) > RegfKey.MaxValueDataBytesPerKey) return Limited(result, map);
@@ -703,12 +726,13 @@ namespace IR_Collect.Utils
                     }
                     if (!budget.Charge(key.SubKeys)) return Limited(result, map);
                     var children = key.Children();
+                    var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     int available = remaining - pending.Count;
                     if (children.Length > available) Limited(result, map);
                     for (int i = Math.Min(available, children.Length) - 1; i >= 0; i--)
                     {
                         string child = children[i];
-                        if (child.IndexOf('\0') >= 0 || child.IndexOf('\\') >= 0)
+                        if (!ValidChildName(child) || !siblings.Add(child))
                         {
                             Limited(result, map);
                             continue;

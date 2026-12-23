@@ -156,6 +156,8 @@ Tree shortcut parsing bounds each single-handle read to 1 MiB + 1 bytes and reje
 
 Archive intake moves a file aside only when Windows cannot hold its staging path. A hive whose transaction logs have longer names can, in rare cases at that limit, be placed apart from them; the hive is then read without its logs.
 
+Both Amcache readers skip subsequent case-insensitive duplicate value names within a key and mark the parse incomplete. Mounted traversal also skips duplicate sibling names and marks the parse incomplete.
+
 Amcache transaction sidecars `Amcache.hve.LOG1` and `Amcache.hve.LOG2` are retained beside the hive when present and included in imported case artifact lists. No `.blf` or `.regtrans-ms` files are collected by this acquisition path.
 
 Amcache raw NTFS copying supports fragmented unnamed DATA through resident or non-resident `$ATTRIBUTE_LIST`, including incremental MFT extent resolution. Lists are capped at 256 KiB / 4,096 entries, extension records at 512, and merged runs at 65,536. Invalid references, duplicate entries, VCN gaps/overlaps, split or uninitialized lists, compressed/encrypted data, and MFT extension records unreachable through already resolved runs are refused. It reflects on-disk state; the hive and transaction logs are copied at slightly different moments, not as an atomic snapshot.
