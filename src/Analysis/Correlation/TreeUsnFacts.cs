@@ -21,6 +21,8 @@ namespace IR_Collect.Analysis.Correlation
 
 #if INCLUDE_TESTS
         internal static long? MaxEmittedPathCharsForTest;
+        internal static int? ThrowAtNewestIndexForTest;
+        internal static int? ThrowAtOlderIndexForTest;
 #endif
 
         internal static bool IsLoaderWarning(string warning)
@@ -74,10 +76,16 @@ namespace IR_Collect.Analysis.Correlation
                     " (" + scan.SkippedPrefixBytes.ToString(CultureInfo.InvariantCulture) + " bytes) to stay within the 1 GiB read limit.");
             }
 
-            if (scan.DroppedOlderRecords > 0L)
+            if (scan.OlderRecords > 0)
             {
-                AddWarning(data, WarningPrefix + scan.DroppedOlderRecords.ToString(CultureInfo.InvariantCulture) +
-                    " older record(s) were not read; the newest 50,000 were kept.");
+                string notice = string.Format(CultureInfo.InvariantCulture,
+                    "{0:N0} older record(s) beyond the newest {1:N0}; {2:N0} older create/delete/rename record(s) were kept and {3:N0} other older record(s) were not retained.",
+                    scan.OlderRecords, scan.Records.Count - scan.KeptOlderKeys, scan.KeptOlderKeys,
+                    scan.OlderRecords - scan.KeptOlderKeys - scan.DroppedOlderKeys);
+                if (scan.DroppedOlderKeys > 0)
+                    notice += " " + scan.DroppedOlderKeys.ToString("N0", CultureInfo.InvariantCulture) +
+                        " older create/delete/rename record(s) were dropped due to the limit.";
+                AddWarning(data, WarningPrefix + notice);
             }
 
             if (scan.ResyncCount > 0L)
@@ -104,22 +112,76 @@ namespace IR_Collect.Analysis.Correlation
 
             try
             {
-                bool pathCharBudgetHit;
-                EmitFacts(scan.Records, origPath, hasMft, resolver, store, out pathCharBudgetHit);
-                if (pathCharBudgetHit)
+                // Resolve in the original window order before older keys consume shared budgets.
+                int split = scan.KeptOlderKeys;
+                var recent = split == 0 ? store.Facts : new List<Fact>(scan.Records.Count - split);
+                bool pathCharBudgetHit = false;
+                long emittedPathChars = 0;
+                int recentLost = 0, lost = 0;
+                int recentStart = recent.Count;
+                int olderStart = store.Facts.Count;
+                Exception newestError = null, olderError = null;
+                if (split > 0)
                 {
-                    AddWarning(data, WarningPrefix + "stopped emitting full paths after reaching the 64 Mi character Path limit; remaining facts have FileName only.");
+                    int required = store.Facts.Count + scan.Records.Count;
+                    if (store.Facts.Capacity < required)
+                        store.Facts.Capacity = required;
                 }
-                if (resolver != null)
+                try
                 {
-                    if (resolver.RecordReadBudgetHit)
+                    EmitFacts(scan.Records, split, scan.Records.Count, "TreeUsn_", origPath, hasMft,
+                        resolver, recent, ref emittedPathChars, ref pathCharBudgetHit, ref recentLost);
+                }
+                catch (Exception ex)
+                {
+                    store.NormalizationIncomplete = true;
+                    newestError = ex;
+                }
+                bool recordLimit = resolver != null && resolver.RecordReadBudgetHit;
+                bool byteLimit = resolver != null && resolver.ByteReadBudgetHit;
+                if (split > 0)
+                {
+                    try
+                    {
+                        EmitFacts(scan.Records, 0, split, "TreeUsnOld_", origPath, hasMft,
+                            resolver, store.Facts, ref emittedPathChars, ref pathCharBudgetHit, ref lost);
+                    }
+                    catch (Exception ex)
+                    {
+                        store.NormalizationIncomplete = true;
+                        olderError = ex;
+                    }
+                    finally
+                    {
+                        store.Facts.AddRange(recent);
+                    }
+                }
+                int newestCount = recent.Count - recentStart;
+                if (newestError != null)
+                    ReportFailure(data, "newest", scan.Records.Count - split - newestCount, newestError);
+                if (olderError != null)
+                    ReportFailure(data, "older", split - (store.Facts.Count - olderStart - newestCount), olderError);
+                if (lost > 0)
+                    AddWarning(data, WarningPrefix + lost.ToString("N0", CultureInfo.InvariantCulture) +
+                        " older create/delete/rename record(s) have FileName only due to Path or $MFT read limits.");
+                if (recentLost > 0)
+                {
+                    AddWarning(data, WarningPrefix + recentLost.ToString("N0", CultureInfo.InvariantCulture) +
+                        " newest record(s) have FileName only due to the 64 Mi character Path limit or $MFT read limits.");
+                }
+                if (recordLimit || byteLimit)
+                {
+                    if (recordLimit)
                     {
                         AddWarning(data, WarningPrefix + "stopped resolving paths from $MFT after reaching the 1,000,000 record read limit; remaining facts have FileName only.");
                     }
-                    else if (resolver.ByteReadBudgetHit)
+                    else
                     {
                         AddWarning(data, WarningPrefix + "stopped resolving paths from $MFT after reaching the 1 GiB MFT read limit; remaining facts have FileName only.");
                     }
+                }
+                if (resolver != null)
+                {
                     if (resolver.ReadErrorHit)
                     {
                         store.NormalizationIncomplete = true;
@@ -140,24 +202,36 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
+        private static void ReportFailure(CaseData data, string window, int missing, Exception error)
+        {
+            AddWarning(data, WarningPrefix + missing.ToString("N0", CultureInfo.InvariantCulture) +
+                " " + window + " record(s) were not emitted due to a normalization error.");
+            Logger.Warning("TreeUsnFacts " + window + " records: " + error.GetType().Name);
+        }
+
         private static void EmitFacts(
-            List<TreeUsnRecord> records,
+            List<TreeUsnRecord> records, int start, int end, string idPrefix,
             string origPath,
             bool hasMft,
             TreeUsnMftPathResolver resolver,
-            FactStore store,
-            out bool pathCharBudgetHit)
+            List<Fact> destination,
+            ref long emittedPathChars, ref bool pathCharBudgetHit, ref int lost)
         {
-            pathCharBudgetHit = false;
             long maxEmittedPathChars = MaxEmittedPathChars;
 #if INCLUDE_TESTS
             if (MaxEmittedPathCharsForTest.HasValue && MaxEmittedPathCharsForTest.Value >= 0L)
                 maxEmittedPathChars = MaxEmittedPathCharsForTest.Value;
 #endif
-            long emittedPathChars = 0L;
+
             string safeSourceFile = ShellItemHelpers.BoundAndSanitize(origPath, MaxRawRefChars);
-            for (int i = 0; i < records.Count; i++)
+            for (int i = start; i < end; i++)
             {
+#if INCLUDE_TESTS
+                if (idPrefix == "TreeUsn_" && ThrowAtNewestIndexForTest == i - start)
+                    throw new InvalidOperationException("Injected newest pass failure");
+                if (idPrefix == "TreeUsnOld_" && ThrowAtOlderIndexForTest == i)
+                    throw new InvalidOperationException("Injected older pass failure");
+#endif
                 TreeUsnRecord rec = records[i];
                 DateTime time = TreeUsnJournalReader.DecodeUsnFileTime(rec.FileTime);
                 bool hasTime = time != DateTime.MinValue;
@@ -171,17 +245,16 @@ namespace IR_Collect.Analysis.Correlation
                 string fullPath = "";
                 string parentPathNote = null;
                 bool resolvedWithoutDrive = false;
-                bool stoppedByPathCharBudget = false;
+                bool limited = false;
                 if (hasMft)
                 {
                     if (!rec.IsCleanPathName || resolver == null)
                     {
                         parentPathNote = "<unknown>";
                     }
-                    else if (resolver.HasDriveLetter && pathCharBudgetHit)
+                    else if (pathCharBudgetHit)
                     {
-                        stoppedByPathCharBudget = true;
-                        parentPathNote = "<unknown>";
+                        limited = true;
                     }
                     else
                     {
@@ -190,8 +263,17 @@ namespace IR_Collect.Analysis.Correlation
                         {
                             if (!resolver.HasDriveLetter)
                             {
-                                parentPathNote = parentDir;
-                                resolvedWithoutDrive = true;
+                                if (parentDir.Length <= maxEmittedPathChars - emittedPathChars)
+                                {
+                                    parentPathNote = parentDir;
+                                    emittedPathChars += parentDir.Length;
+                                    resolvedWithoutDrive = true;
+                                }
+                                else
+                                {
+                                    pathCharBudgetHit = true;
+                                    limited = true;
+                                }
                             }
                             else if (parentDir.Length + 1 + fileName.Length <= TreeUsnMftPathResolver.MaxResolvedPathChars)
                             {
@@ -205,7 +287,7 @@ namespace IR_Collect.Analysis.Correlation
                                 else
                                 {
                                     pathCharBudgetHit = true;
-                                    stoppedByPathCharBudget = true;
+                                    limited = true;
                                     parentPathNote = "<unknown>";
                                 }
                             }
@@ -216,13 +298,16 @@ namespace IR_Collect.Analysis.Correlation
                         }
                         else
                         {
+                            limited = resolver.LastLookupBlockedByBudget;
                             parentPathNote = "<unknown>";
                         }
                     }
                 }
+                if (limited)
+                    parentPathNote = "<unknown>";
 
                 var fact = new Fact(
-                    "TreeUsn_" + i.ToString(CultureInfo.InvariantCulture),
+                    idPrefix + (i - start).ToString(CultureInfo.InvariantCulture),
                     time,
                     UsnNormalizer.SourceName,
                     UsnNormalizer.MapReasonToAction(reason));
@@ -261,7 +346,7 @@ namespace IR_Collect.Analysis.Correlation
                     fact.FallbackUsed = true;
                     fact.ParserNote = "Parent folder path is its location in $MFT when the evidence was collected, but the volume drive letter is unknown; no Path entity was emitted.";
                 }
-                else if (stoppedByPathCharBudget)
+                else if (limited && pathCharBudgetHit)
                 {
                     fact.FallbackUsed = true;
                     fact.ParserNote = "USN emitted path text limit was reached; this fact is linked at FileName level.";
@@ -280,7 +365,8 @@ namespace IR_Collect.Analysis.Correlation
                     fact.AddEntity("UsnReason", reason);
                 fact.AddEntity("FileReference", fileRef);
 
-                store.Facts.Add(fact);
+                destination.Add(fact);
+                if (limited) lost++;
             }
         }
 

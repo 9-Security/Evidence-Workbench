@@ -256,7 +256,7 @@ namespace IR_Collect.Tests
             }
         }
 
-        private static bool TreeUsn_CacheInvalidationRevision13AndLiveCompat(StringBuilder log)
+        private static bool TreeUsn_CacheInvalidationRevision15AndLiveCompat(StringBuilder log)
         {
             string root = CreateTempDir("IRCollectTreeUsnCache_");
             CaseData c1 = null, c2 = null, c3 = null, c4 = null;
@@ -274,10 +274,10 @@ namespace IR_Collect.Tests
                 WriteSingleResyncJournal(jPath, "v1.txt", ts);
 
                 c1 = CaseManager.LoadCaseFromFolder(treeDir);
-                if (FactStoreBuildCoordinator.WindowsRulesRevision < 13 ||
-                    string.Equals(FactStoreBuildCoordinator.BuildConfigFingerprint(c1, 12),
+                if (FactStoreBuildCoordinator.WindowsRulesRevision < 15 ||
+                    string.Equals(FactStoreBuildCoordinator.BuildConfigFingerprint(c1, 14),
                         FactStoreBuildCoordinator.BuildConfigFingerprint(c1), StringComparison.Ordinal))
-                    return LogFailCheck(log, "TreeUsn_CacheRev13", "WindowsRulesRevision < 13");
+                    return LogFailCheck(log, "TreeUsn_CacheRev15", "WindowsRulesRevision < 15");
 
                 FactStoreBuildResult b1 = FactStoreBuildCoordinator.Build(c1, true, true, cacheRoot);
                 if (b1.BuildMode != "Full" || !b1.CacheWritten ||
@@ -318,13 +318,13 @@ namespace IR_Collect.Tests
                     !synthCase.LoadWarnings.Any(w => w.StartsWith(TreeScheduledTaskFacts.SkipsWarningPrefix, StringComparison.Ordinal)))
                     return LogFailCheck(log, "TreeUsn_CacheDropStaleWarning", "stale USN warning not dropped");
 
-                // Persisted cache stamped with rev 12 is NOT reused.
+                // Persisted cache stamped with rev 14 is NOT reused.
                 string json;
                 using (var fs = new FileStream(b3.CachePath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 using (var gz = new GZipStream(fs, CompressionMode.Decompress))
                 using (var sr = new StreamReader(gz, Encoding.UTF8))
                     json = sr.ReadToEnd();
-                string oldFp = FactStoreBuildCoordinator.BuildConfigFingerprint(c3, 12);
+                string oldFp = FactStoreBuildCoordinator.BuildConfigFingerprint(c3, 14);
                 string curFp = FactStoreBuildCoordinator.BuildConfigFingerprint(c3);
                 using (var fs = new FileStream(b3.CachePath, FileMode.Create, FileAccess.Write, FileShare.None))
                 using (var gz = new GZipStream(fs, CompressionMode.Compress))
@@ -333,7 +333,7 @@ namespace IR_Collect.Tests
                 c4 = CaseManager.LoadCaseFromFolder(treeDir);
                 FactStoreBuildResult b4 = FactStoreBuildCoordinator.Build(c4, true, true, cacheRoot);
                 if (b4.BuildMode != "Full")
-                    return LogFailCheck(log, "TreeUsn_CacheRev12Rejected", "rev 12 cache was reused");
+                    return LogFailCheck(log, "TreeUsn_CacheRev14Rejected", "rev 14 cache was reused");
 
                 // Live CSV normalizer output must remain 100% unchanged.
                 string liveCsv = Path.Combine(root, ArtifactNames.UsnJournalCsv);
