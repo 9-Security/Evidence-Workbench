@@ -69,6 +69,14 @@ namespace IR_Collect.Tests
                 if ((fault == "duplicate" || fault == "badFirst" || fault == "badLast") && i == 0)
                     b.Root.EnsurePath(account + @"\Users").AddSubkey("000003e8")
                         .AddValue(SyntheticRegfValue.Binary("F", fault == "badLast" ? new byte[32] : f)).AddValue(SyntheticRegfValue.Binary("V", v));
+                if (fault == "first" || fault == "last")
+                {
+                    var names = b.Root.EnsurePath(account + @"\Users\Names");
+                    foreach (bool match in new[] { fault == "first", fault != "first" })
+                        names.AddSubkey(match ? user : user.ToUpperInvariant(), lastWritten: time)
+                            .AddValue(new SyntheticRegfValue { Name = "", Type = (RegfValueType)(match ? 1000 + i : 42), Data = new byte[0] });
+                    continue;
+                }
                 if (!untimed && fault != "missing") b.Root.EnsurePath(account + @"\Users\Names\" + user.Replace(';', ','), time)
                     .AddValue(new SyntheticRegfValue { Name = fault == "literal" ? "(Default)" : "", Type = (RegfValueType)(fault == "rid" ? 42 : 1000 + i), Data = new byte[0] });
             }
@@ -81,6 +89,16 @@ namespace IR_Collect.Tests
             c[88] = 21;
             BitConverter.GetBytes(1000).CopyTo(c, 104);
             b.Root.EnsurePath(@"SAM\Domains\Builtin\Aliases\0000022b", time).AddValue(SyntheticRegfValue.Binary("C", c));
+            if (fault == "extra" || fault == "cap")
+            {
+                var aliases = b.Root.EnsurePath(@"SAM\Domains\Builtin\Aliases");
+                aliases.AddSubkey("Members");
+                aliases.AddSubkey("Names");
+                aliases.AddSubkey("000002ZZ");
+                if (fault == "cap")
+                    for (int j = 4; j < 10000; j++) aliases.AddSubkey("skip" + j);
+                aliases.AddSubkey("0000023D", lastWritten: time).AddValue(SyntheticRegfValue.Binary("C", c));
+            }
             return b.Build();
         }
 
@@ -183,12 +201,24 @@ namespace IR_Collect.Tests
                     if (store.Facts.Count != 10 ||
                         store.Facts.Count(f => f.Action == "LastLogon") != 1) throw new Exception("SAM duplicate RID");
                 }
-                foreach (string fault in new[] { "missing", "literal", "forged", "overrun", "identity", "nul", "control", "surrogate", "rid" })
+                foreach (string scenario in new[] { "extra", "cap" })
+                {
+                    File.WriteAllBytes(file, SamFixture(false, false, fault: scenario));
+                    store = new FactStore();
+                    TreeRegistryFacts.Load(data, store);
+                    if (store.NormalizationIncomplete != (scenario == "cap") ||
+                        store.Facts.Count(f => f.Action == "GroupMembership" && f.Details.Contains("GroupRID=573;")) !=
+                            (scenario == "cap" ? 0 : 1)) throw new Exception("SAM alias " + scenario);
+                }
+                foreach (string fault in new[] { "missing", "literal", "forged", "overrun", "identity", "nul", "control", "surrogate", "rid", "first", "last" })
                 {
                     File.WriteAllBytes(file, SamFixture(false, false, fault: fault));
                     ranges.Clear();
                     store = new FactStore();
                     TreeRegistryFacts.Load(data, store);
+                    if ((fault == "first" || fault == "last") &&
+                        store.Facts.Any(f => !f.EntityRefs.Any(e => e.Type == "UserSid")))
+                        throw new Exception("SAM ambiguous SID");
                     string headers = ",F0/80,V0/8,V12/8,V24/8,V36/8,V48/8" + (fault == "forged" ? ",V60/8" : "");
                     if ((fault == "overrun" || fault == "forged") && string.Join(",", ranges) !=
                         "V16/24" + headers + headers + ",C40/12,C16/8,C52/28,C80/8,C88/20")

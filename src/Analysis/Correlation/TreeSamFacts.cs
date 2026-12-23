@@ -227,11 +227,16 @@ namespace IR_Collect.Analysis.Correlation
                     if (hive.TryOpenKey(UsersPath, out key)) ReadUsers(key, original, store, domain, accounts);
                     else _samIncomplete = true;
                 }
-                foreach (uint alias in new uint[] { 0x220, 0x22b, 0x227, 0x221 })
+                if (!SamStop(original) && hive.TryOpenKey(AliasesPath, out key))
                 {
-                    if (SamStop(original)) break;
-                    string path = AliasesPath + "\\" + alias.ToString("X8");
-                    if (hive.TryOpenKey(path, out key)) ReadAlias(key, path, alias, ref members, store, original, accounts);
+                    foreach (var child in SamChildren(key, 10000, original))
+                    {
+                        uint alias;
+                        if (child.Name.Length != 8 || !uint.TryParse(child.Name, NumberStyles.AllowHexSpecifier,
+                            CultureInfo.InvariantCulture, out alias)) continue;
+                        string path = AliasesPath + "\\" + alias.ToString("X8");
+                        ReadAlias(child, path, alias, ref members, store, original, accounts);
+                    }
                 }
                 if (hive.IsStopped || hive.DiagnosticsTruncated || hive.CorruptEntriesSkipped != 0 || hive.OversizedValuesSkipped != 0 ||
                     hive.SubkeyLimitKeys != 0 || hive.ValueLimitKeys != 0 || hive.ValueDataLimitKeys != 0)
@@ -261,8 +266,17 @@ namespace IR_Collect.Analysis.Correlation
             var accepted = new HashSet<uint>();
             var seen = new HashSet<uint>();
             var byName = new Dictionary<string, RegfKey>(StringComparer.OrdinalIgnoreCase);
+            var ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (users.TryOpenSubkey("Names", out names))
-                foreach (var name in SamChildren(names, 10000, file)) byName[name.Name] = name;
+                foreach (var name in SamChildren(names, 10000, file))
+                {
+                    if (byName.ContainsKey(name.Name))
+                    {
+                        ambiguous.Add(name.Name);
+                        _samIncomplete = true;
+                    }
+                    else byName.Add(name.Name, name);
+                }
             else _samIncomplete = true;
             int count = 0;
             foreach (var key in SamChildren(users, 10001, file))
@@ -298,6 +312,7 @@ namespace IR_Collect.Analysis.Correlation
                     "; ACB=0x" + flags.ToString("X4") + " " + (SamFlags)(flags & 0x615) +
                     "; LogonCount=" + BitConverter.ToUInt16(f, 66) + "; FailedLogonCount=" + BitConverter.ToUInt16(f, 64);
                 int before = _samSeq;
+                if (ambiguous.Contains(user)) user = "";
                 RegfKey named;
                 RegfValue mapping;
                 if (user.Length == 0 || !byName.TryGetValue(user, out named) ||
