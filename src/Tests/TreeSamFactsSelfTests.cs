@@ -12,7 +12,7 @@ namespace IR_Collect.Tests
 {
     public static partial class IRCollectSelfTests
     {
-        private static byte[] SamFixture(bool dirty, bool corrupt, bool untimed = false, bool redirect = false, bool invalidSid = false)
+        private static byte[] SamFixture(bool dirty, bool corrupt, bool untimed = false, bool redirect = false, bool invalidSid = false, string fault = "")
         {
             var b = new SyntheticRegfBuilder { PrimarySequence = 11u, SecondarySequence = dirty ? 10u : 11u };
             var time = new DateTime(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
@@ -28,6 +28,7 @@ namespace IR_Collect.Tests
             for (int i = 0; i < 2; i++)
             {
                 string user = i == 0 ? (dirty ? "carol" : "alice") : "guest";
+                if (fault == "identity") user = "a;b";
                 byte[] f = new byte[80], v = new byte[300];
                 foreach (int p in new int[] { 8, 24, 32, 40 })
                     if (!untimed && (i == 0 || p != 8)) BitConverter.GetBytes(time.AddDays(p).ToFileTimeUtc()).CopyTo(f, p);
@@ -47,6 +48,11 @@ namespace IR_Collect.Tests
                     entry += 12;
                 }
                 Encoding.Unicode.GetBytes(marker).CopyTo(v, 260);
+                v[48] = (byte)pos;
+                if (fault == "overrun") v[40] = 40;
+                if (fault == "nul") v[216] = 0;
+                if (fault == "control") v[216] = 1;
+                if (fault == "surrogate") v[217] = 0xd8;
                 if (redirect) v[12] = 56;
                 if (corrupt && i == 0) v[36] = 250;
                 var key = b.Root.EnsurePath(account + @"\Users\" + (1000 + i).ToString("X8"), time);
@@ -54,7 +60,11 @@ namespace IR_Collect.Tests
                     key.AddValue(SyntheticRegfValue.Sz(other, marker));
                 key.AddValue(SyntheticRegfValue.Binary("F", corrupt && i == 1 ? new byte[32] : f))
                    .AddValue(SyntheticRegfValue.Binary("V", v));
-                if (!untimed) b.Root.EnsurePath(account + @"\Users\Names\" + user, time);
+                if (fault == "duplicate" && i == 0)
+                    b.Root.EnsurePath(account + @"\Users").AddSubkey("000003e8")
+                        .AddValue(SyntheticRegfValue.Binary("F", f)).AddValue(SyntheticRegfValue.Binary("V", v));
+                if (!untimed) b.Root.EnsurePath(account + @"\Users\Names\" + user.Replace(';', ','), time)
+                    .AddValue(new SyntheticRegfValue { Name = "", Type = (RegfValueType)(fault == "rid" ? 42 : 1000 + i), Data = new byte[0] });
             }
             var c = new byte[108];
             c[20] = c[40] = c[44] = 28;
@@ -105,7 +115,7 @@ namespace IR_Collect.Tests
                 TreeRegistryFacts.SamLookup = (path, name) => reads.Add(path + ":" + name);
                 var store = new FactStore();
                 TreeRegistryFacts.Load(data, store);
-                const string accountReads = ",F0/80,V0/8,V12/8,V24/8,V36/8,V216/10,V228/18,V248/8";
+                const string accountReads = ",F0/80,V0/8,V12/8,V24/8,V36/8,V48/8,V216/10,V228/18,V248/8";
                 if (string.Join(",", ranges) != "V16/24" + accountReads + accountReads + ",C40/12,C16/8,C52/28,C80/8,C88/20")
                     throw new Exception(string.Join(",", ranges));
                 if (reads.Count != 6 || reads.Any(r => !System.Text.RegularExpressions.Regex.IsMatch(r,
@@ -130,7 +140,8 @@ namespace IR_Collect.Tests
                     throw new Exception("RID collision");
                 var member = store.Facts.Single(f => f.Action == "GroupMembership");
                 const string sid = "S-1-5-21-0-0-0-1000";
-                if (!member.EntityRefs.Any(e => e.Type == "User" && e.Value == "alice") ||
+                if (!member.Details.Contains("not when this member was added") ||
+                    !member.EntityRefs.Any(e => e.Type == "User" && e.Value == "alice") ||
                     !logon.EntityRefs.Any(e => e.Type == "UserSid" && e.Value == sid))
                     throw new Exception("SAM account link");
                 var observed = CreateFact("Observed", expected, "EventLog:Security", "Logon", "User", @"DOMAIN\other", "UserSid", sid);
@@ -145,6 +156,29 @@ namespace IR_Collect.Tests
                 var json = new StringWriter();
                 if (ParserCli.Run("sam", file, json) != 0 || !json.ToString().Contains("alice") ||
                     json.ToString().Contains("NEVER_EXPORT")) throw new Exception("SAM CLI " + json);
+                File.WriteAllBytes(file, SamFixture(false, false, fault: "duplicate"));
+                store = new FactStore();
+                TreeRegistryFacts.Load(data, store);
+                if (!store.NormalizationIncomplete || store.Facts.Count != 10 ||
+                    store.Facts.Count(f => f.Action == "LastLogon") != 1) throw new Exception("SAM duplicate RID");
+                foreach (string fault in new[] { "overrun", "identity", "nul", "control", "surrogate", "rid" })
+                {
+                    File.WriteAllBytes(file, SamFixture(false, false, fault: fault));
+                    ranges.Clear();
+                    store = new FactStore();
+                    TreeRegistryFacts.Load(data, store);
+                    const string headers = ",F0/80,V0/8,V12/8,V24/8,V36/8,V48/8";
+                    if (fault == "overrun" && string.Join(",", ranges) !=
+                        "V16/24" + headers + headers + ",C40/12,C16/8,C52/28,C80/8,C88/20")
+                        throw new Exception("SAM comment bounds");
+                    if (store.Facts.Count != 8 || store.Facts.Any(f => f.Action == "AccountCreated") ||
+                        (fault != "rid" && (!store.NormalizationIncomplete ||
+                            store.Facts.Any(f => f.EntityRefs.Any(e => e.Type == "User")))))
+                        throw new Exception("SAM " + fault);
+                    json = new StringWriter();
+                    if (ParserCli.Run("sam", file, json) != (fault == "rid" ? 0 : 1) || json.ToString().Contains("NEVER_EXPORT") ||
+                        data.LoadWarnings.Any(w => w.Contains("NEVER_EXPORT"))) throw new Exception("SAM output " + fault);
+                }
                 File.WriteAllBytes(file, SamFixture(false, false, invalidSid: true));
                 store = new FactStore();
                 TreeRegistryFacts.Load(data, store);

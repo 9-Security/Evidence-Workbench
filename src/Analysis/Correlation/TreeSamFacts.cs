@@ -43,6 +43,13 @@ namespace IR_Collect.Analysis.Correlation
             return null;
         }
 
+        private static readonly Encoding SamUnicode = new UnicodeEncoding(false, false, true);
+
+        private static string SamDisplay(string text)
+        {
+            return ShellItemHelpers.BoundAndSanitize(text, 256).Replace(';', ',');
+        }
+
         private bool SamStrings(RegfValue value, bool account, out string[] fields)
         {
             int origin = account ? 0xcc : 0x34;
@@ -65,17 +72,29 @@ namespace IR_Collect.Analysis.Correlation
                 if (pair == null) return false;
                 int start = offsets[i] = BitConverter.ToInt32(pair, 0);
                 int len = lengths[i] = BitConverter.ToInt32(pair, 4);
-                if (start < 0 || len < 0 || ((start | len) & 1) != 0 ||
+                if (start < 0 || len < 0 || len > (account && i == 0 ? 40 : 512) || ((start | len) & 1) != 0 ||
                     start > value.DataLength - origin - len ||
                     (account && start != ((end + 3) & ~3))) return false;
                 end = start + len;
             }
+            if (account)
+            {
+                // The next field bounds the comment. Never read its payload.
+                byte[] next = value.ReadRange(0x30, 8);
+                int aligned = (end + 3) & ~3;
+                if (next == null || BitConverter.ToInt32(next, 0) != aligned ||
+                    aligned > value.DataLength - origin) return false;
+            }
             for (int i = 0; i < fields.Length; i++)
             {
                 if (lengths[i] == 0) continue;
-                byte[] text = value.ReadRange(origin + offsets[i], Math.Min(lengths[i], 512));
+                byte[] text = value.ReadRange(origin + offsets[i], lengths[i]);
                 if (text == null) return false;
-                fields[i] = ShellItemHelpers.BoundAndSanitize(Encoding.Unicode.GetString(text), 256).Replace(';', ',');
+                string decoded;
+                try { decoded = SamUnicode.GetString(text); }
+                catch (DecoderFallbackException) { return false; }
+                foreach (char ch in decoded) if (char.IsControl(ch)) return false;
+                fields[i] = decoded;
             }
             return true;
         }
@@ -151,7 +170,8 @@ namespace IR_Collect.Analysis.Correlation
                 string member;
                 accounts.TryGetValue(sid, out member);
                 SamFact(store, file, path, key.LastWritten, "GroupMembership",
-                    "Group=" + group + "; GroupRID=" + alias + "; MemberSID=" + sid, member, true, group, sid);
+                    "Group=" + SamDisplay(group) + "; GroupRID=" + alias + "; MemberSID=" + sid +
+                    "; Time reflects the alias key's last write, not when this member was added.", member, true, group, sid);
                 if (SamStop(file)) return;
             }
             if (size != 0) _samIncomplete = true;
@@ -225,9 +245,10 @@ namespace IR_Collect.Analysis.Correlation
             string domain, Dictionary<string, string> accounts)
         {
             RegfKey names;
-            var times = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<uint>();
+            var byName = new Dictionary<string, RegfKey>(StringComparer.OrdinalIgnoreCase);
             if (users.TryOpenSubkey("Names", out names))
-                foreach (var name in SamChildren(names, 10000, file)) times[name.Name] = name.LastWritten;
+                foreach (var name in SamChildren(names, 10000, file)) byName[name.Name] = name;
             int count = 0;
             foreach (var key in SamChildren(users, 10001, file))
             {
@@ -237,6 +258,7 @@ namespace IR_Collect.Analysis.Correlation
                 uint rid;
                 if (hex.Length != 8 || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rid))
                 { _samIncomplete = true; continue; }
+                if (!seen.Add(rid)) { _samIncomplete = true; continue; }
                 string path = UsersPath + "\\" + hex;
                 var fixedValue = SamValue(key, path, "F");
                 byte[] f = fixedValue == null ? null : fixedValue.ReadRange(0, 0x50);
@@ -249,18 +271,22 @@ namespace IR_Collect.Analysis.Correlation
                     _samIncomplete = true;
                 }
                 string user = fields[0];
+                if (user.Length == 0 || user.IndexOfAny("\"/\\[]:;|=,+*?<>".ToCharArray()) >= 0)
+                { user = ""; _samIncomplete = true; }
                 string sid = domain == null ? null : domain + "-" + rid;
                 if (sid != null && user.Length != 0) accounts[sid] = user;
                 ushort flags = BitConverter.ToUInt16(f, 56);
-                string details = "User=" + user + "; FullName=" + fields[1] +
-                    "; Comment=" + fields[2] + "; RID=" + rid + "; SID=" + (sid ?? "...-" + rid) +
+                string details = "User=" + SamDisplay(fields[0]) + "; FullName=" + SamDisplay(fields[1]) +
+                    "; Comment=" + SamDisplay(fields[2]) + "; RID=" + rid + "; SID=" + (sid ?? "...-" + rid) +
                     "; ACB=0x" + flags.ToString("X4") + " " + (SamFlags)(flags & 0x615) +
                     "; LogonCount=" + BitConverter.ToUInt16(f, 66) + "; FailedLogonCount=" + BitConverter.ToUInt16(f, 64);
                 int before = _samSeq;
-                DateTime created;
-                if (user.Length != 0 && times.TryGetValue(user, out created))
+                RegfKey named;
+                RegfValue mapping;
+                if (user.Length != 0 && byName.TryGetValue(user, out named) &&
+                    named.TryFindValue("", out mapping) && (uint)mapping.Type == rid)
                 {
-                    SamFact(store, file, UsersPath + "\\Names\\" + user, created, "AccountCreated", details, user, true, sid: sid);
+                    SamFact(store, file, UsersPath + "\\Names\\" + user, named.LastWritten, "AccountCreated", details, user, true, sid: sid);
                     if (SamStop(file)) return;
                 }
                 string[] actions = { "LastLogon", "PasswordLastSet", "AccountExpires", "LastFailedLogon" };

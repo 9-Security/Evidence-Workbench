@@ -23,6 +23,7 @@ Load-time key-event supplements use the existing `EventLogs/*_filtered.csv` sche
 
 ## 二、使用者與帳號活動 (User Activity)
 - [!] **本機/網域帳號清單**: Windows 收集端不列舉帳號與群組，只保留原始 `SAM` hive（`Registry\`）供離線分析；UAC（Linux/macOS）案卷另有 `uac_accounts.csv`.
+- **Windows tree SAM**. GroupMembership records current hive membership. Its timestamp is the alias key's last write and cannot establish when a member was added. Legacy SAM.LOG is fingerprinted only for cache invalidation and is never replayed.
 - [!] **最近登入紀錄**: 需解析 Event Log 4624/4625 (實作上只抓最近 N 筆).
 - [!] **特權帳號**: 不直接列舉 Administrators 群組成員；需由原始 `SAM` hive 離線分析.
 - [!] **RDP/SMB/VPN**: Event Log 仍是重要來源，但已另外補入 `logon_sessions.csv`、`network_resources.csv`、`server_connections.csv`、`stored_credentials.txt` (`cmdkey /list`) 與 `kerberos_tickets.txt` (`klist`) 等非 Event-Log 線索，可在弱日誌情境下保留部分身分與橫向移動可觀測性。
