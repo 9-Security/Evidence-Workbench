@@ -88,8 +88,69 @@ namespace IR_Collect.Tests
             }
         }
 
+        private static bool TempCleanup_guid_final_path()
+        {
+            string root = CreateTempDir("Case_");
+            try
+            {
+                File.WriteAllText(Path.Combine(root, "test.txt"), "fixture");
+                Tree.FailDosFinalPathForTest = true;
+                bool guid = false;
+                Tree.FinalPathForTest = path =>
+                {
+                    guid = path.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase);
+                    return path;
+                };
+                CaseManager.DeleteOwnedTempDirectory(root);
+                return guid && !Directory.Exists(root) && TempCleanup_root_mismatch();
+            }
+            finally
+            {
+                Tree.FinalPathForTest = null;
+                Tree.FailDosFinalPathForTest = false;
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        private static bool TempCleanup_inaccessible_root()
+        {
+            string root = CreateTempDir("Case_");
+            string keep = Path.Combine(root, "keep.txt");
+            try
+            {
+                File.WriteAllText(keep, "safe");
+                var acl = Directory.GetAccessControl(root, AccessControlSections.Access);
+                byte[] original = acl.GetSecurityDescriptorBinaryForm();
+                using (var user = WindowsIdentity.GetCurrent())
+                    acl.AddAccessRule(new FileSystemAccessRule(user.User, FileSystemRights.ListDirectory |
+                        FileSystemRights.Delete | FileSystemRights.ReadAttributes, AccessControlType.Deny));
+                Directory.SetAccessControl(root, acl);
+                bool removed;
+                try
+                {
+                    if (Tree.RootOpenErrorForTest(root) != 5) return false;
+                    removed = CaseManager.RemoveCase(new CaseData { CachePath = root });
+                }
+                finally
+                {
+                    acl.SetSecurityDescriptorBinaryForm(original, AccessControlSections.Access);
+                    Directory.SetAccessControl(root, acl);
+                }
+                return !removed && Directory.Exists(root) && File.ReadAllText(keep) == "safe";
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
         private static bool TempCleanup_race_swap_plain()
         {
+            if (new DriveInfo(Path.GetPathRoot(Path.GetTempPath())).DriveFormat != "NTFS")
+            {
+                Console.WriteLine("SKIP plain swap needs NTFS file IDs");
+                return true;
+            }
             return CheckPlainSwap(true) && CheckPlainSwap(false);
         }
 
@@ -145,10 +206,10 @@ namespace IR_Collect.Tests
             return data;
         }
 
-        private static bool RejectCleanupRecord(byte[] data)
+        private static bool RejectCleanupRecord(byte[] data, string expected)
         {
             try { Tree.ParseNames(data, "fixture", new List<Tree.Entry>()); }
-            catch (UnsafeTreeEntryException) { return true; }
+            catch (UnsafeTreeEntryException ex) { return ex.Message.Contains(expected); }
             return false;
         }
 
@@ -164,16 +225,18 @@ namespace IR_Collect.Tests
             foreach (int next in new[] { RecordSize - 1, Tree.NameOffset - 8, RecordSize * 3 })
             {
                 byte[] data = CleanupRecords("a", "b");
+                if (next < RecordSize) CleanupRecords("b").CopyTo(data, next);
                 BitConverter.GetBytes(next).CopyTo(data, Tree.NextOffset);
-                if (!RejectCleanupRecord(data)) return false;
+                if (!RejectCleanupRecord(data, "invalid directory offset")) return false;
             }
             foreach (int length in new[] { 3, RecordSize - Tree.NameOffset + 2 })
             {
                 byte[] data = CleanupRecords("a", "b");
                 BitConverter.GetBytes(length).CopyTo(data, Tree.LengthOffset);
-                if (!RejectCleanupRecord(data)) return false;
+                if (!RejectCleanupRecord(data, "invalid directory name length")) return false;
             }
-            return RejectCleanupRecord(new byte[Tree.NameOffset - 1]) && RejectCleanupRecord(CleanupRecords(@"a\b"));
+            return RejectCleanupRecord(new byte[Tree.NameOffset - 1], "truncated directory record") &&
+                RejectCleanupRecord(CleanupRecords(@"a\b"), "invalid child name");
         }
 
         private static bool TempCleanup_dir_info_layout()

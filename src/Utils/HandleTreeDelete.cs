@@ -23,6 +23,7 @@ namespace IR_Collect.Utils
         private const uint Share = 3; // read and write, never delete
 #if INCLUDE_TESTS
         internal static Func<string, string> FinalPathForTest;
+        internal static bool FailDosFinalPathForTest;
         internal static bool ForceLegacyDispositionForTest;
         internal static Action<string> BeforeOpenChildForTest;
 #endif
@@ -61,13 +62,26 @@ namespace IR_Collect.Utils
             return new IOException(SafeText(path) + ": cleanup failed (Win32 " + error + ")");
         }
 
+        private static SafeFileHandle OpenRoot(string path)
+        {
+            return CreateFileW(Extended(path), Access, Share, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+        }
+
+#if INCLUDE_TESTS
+        internal static int RootOpenErrorForTest(string path)
+        {
+            using (var handle = OpenRoot(path))
+                return handle.IsInvalid ? Marshal.GetLastWin32Error() : 0;
+        }
+#endif
+
         /// <summary>Missing roots are ignored. On failure earlier deletions stand and the root remains.</summary>
         internal static void DeleteTree(string root)
         {
             string path = Path.GetFullPath(root);
             if (path.Length <= Path.GetPathRoot(path).Length) throw new IOException("Refusing volume root");
             path = path.TrimEnd('\\');
-            using (var handle = CreateFileW(Extended(path), Access, Share, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero))
+            using (var handle = OpenRoot(path))
             {
                 if (handle.IsInvalid)
                 {
@@ -102,6 +116,9 @@ namespace IR_Collect.Utils
 
         private static string FinalPath(SafeFileHandle handle, uint flags, bool isRoot)
         {
+#if INCLUDE_TESTS
+            if (flags == 0 && FailDosFinalPathForTest) return null;
+#endif
             var buffer = new System.Text.StringBuilder(32768);
             uint length = Native.GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, flags);
             if (length == 0 || length >= buffer.Capacity) return null;
@@ -177,7 +194,8 @@ namespace IR_Collect.Utils
                     if (current.VolumeSerialNumber != info.VolumeSerialNumber)
                         throw new UnsafeTreeEntryException(SafeText(display) + ": volume changed");
                     ulong id = ((ulong)current.IndexHigh << 32) | current.IndexLow;
-                    if (entry.FileId != 0 && entry.FileId != id)
+                    // Skip zero and FILE_INVALID_FILE_ID. We do not compare 128-bit ReFS IDs.
+                    if (entry.FileId != 0 && entry.FileId != ulong.MaxValue && entry.FileId != id)
                         throw new UnsafeTreeEntryException(SafeText(display) + ": entry identity changed");
                     if ((current.Attributes & FileAttributes.Directory) != 0)
                         DeleteDirectory(child, display, current, depth + 1, buffer);

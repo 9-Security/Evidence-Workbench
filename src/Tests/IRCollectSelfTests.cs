@@ -343,6 +343,8 @@ namespace IR_Collect.Tests
             failed += RunOne("TempCleanup_read_denied_file", TempCleanup_read_denied_file, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_missing", TempCleanup_missing, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_root_mismatch", TempCleanup_root_mismatch, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_guid_final_path", TempCleanup_guid_final_path, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_inaccessible_root", TempCleanup_inaccessible_root, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_race_swap_plain", TempCleanup_race_swap_plain, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_dir_record_parser", TempCleanup_dir_record_parser, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_dir_info_layout", TempCleanup_dir_info_layout, sb) ? 0 : 1;
