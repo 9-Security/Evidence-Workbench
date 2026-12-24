@@ -43,11 +43,20 @@ namespace IR_Collect.Tests
             }
             var rotation = MediaMatch(sequence);
             int slot = 0;
-            foreach (int index in new[] { 8, 9, 6, 7, 4, 5, 2, 3 })
+            foreach (int index in new[] { 9, 8, 7, 6, 5, 4, 3, 2 })
             {
                 string evidence = rotation.Evidence[slot++];
                 if (!evidence.Contains("item" + index) || evidence.Length != 512) return false;
             }
+            var nine = Enumerable.Range(0, 9).Select(i => VolumeInput("removable",
+                i.ToString("X8"), "", @"E:\item" + i)).ToArray();
+            for (int i = 0; i < nine.Length; i++) nine[i].Time = DateTime.UtcNow.Date.AddMinutes(i);
+            nine[8].Details = new string('a', 116) + "\U0001F600tail";
+            var latest = MediaMatch(nine);
+            string detail = latest.Evidence.First();
+            if (!latest.Summary.Contains("serial=00000000") || latest.Summary.Contains("serial=00000008") ||
+                !detail.Contains("item8") || !detail.Contains("detail=" + new string('a', 116) + "...") ||
+                detail.Any(char.IsSurrogate)) return false;
             var conflict = MediaMatch(system, VolumeInput("fixed", "ca0c7a48"));
             if (conflict.Severity != "Medium" || !conflict.Summary.Contains("conflicting fixed volume")) return false;
             var full = Enumerable.Range(0, 257).Select(i => VolumeInput("fixed", i.ToString("X8"), "", @"C:\x")).ToList();
@@ -148,11 +157,18 @@ namespace IR_Collect.Tests
             }
             foreach (string cmd in new[] { "echo cmd /c wevtutil cl Security", "echo powershell -c sdelete",
                 "powershell -File x.ps1 wevtutil cl", "powershell -enc AAAA", "powershell -e AAAA -c sdelete",
+                "pwsh -c Write-Output ok; Write-Output 'example; wevtutil cl Security'",
+                "powershell -Command \"'sdelete'\"", "powershell -Command \"'Clear-EventLog'\"",
+                "cmd /c echo x ^& vssadmin delete shadows",
+                "powershell -c \"Write-Host \\\"a; vssadmin delete shadows \\\"\"",
                 "cmd /c cmd /c sdelete", "cmd x /c sdelete", "powershell.exe -Command \"Write-Output 'example; wevtutil cl Security'\"",
                 "pwsh -c Write-Output 'it''s; wevtutil cl Security'", "echo&" + "vssadmin delete shadows".PadLeft(32763) + "-backup",
                 "sdelete \"" + new string('x', 32768) + "\"" })
                 if (RuleSeverity(rule, HuntInput("Process", "CommandLine", cmd)) != "none") return false;
             foreach (string cmd in new[] { "cmd /c \"vssadmin delete shadows /all\"", "cmd.exe /k sdelete64a",
+                "powershell -Command \"& 'C:\\x\\sdelete.exe' -p 3 f\"",
+                "pwsh -c echo ok && sdelete", "powershell -Command \"  wevtutil cl Security\"",
+                "cmd /c \" vssadmin delete shadows /all\"", "cmd /c sd^elete",
                 "cmd /q /c vssadmin delete shadows", "cmd /c \"\"C:\\x\\vssadmin.exe\" delete shadows\"",
                 "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Clear-EventLog Security\"",
                 "pwsh -w hidden \"wevtutil cl Security\"", "pwsh -ep Bypass sdelete", "cmd /c echo 'x; sdelete y'",

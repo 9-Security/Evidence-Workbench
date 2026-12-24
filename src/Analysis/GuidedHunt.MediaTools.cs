@@ -139,7 +139,8 @@ namespace IR_Collect.Analysis
                 (volumes.Count > 5 ? " (+" + (volumes.Count - 5) + " more volumes)" : "") +
                 (limited ? " (volume limit reached)" : "") + (overflow ? " " + warning : "");
             match.Explanation = "Shortcuts and Jump Lists show files or folders opened from these volumes. They do not show copy direction. A non-system fixed volume may also be a second internal disk. A conflicting fixed volume may reflect a subst drive, a changed drive letter or a cloned disk. Correlate with USN, ShellBags and device-connection logs.";
-            var examples = Enumerable.Range(0, 8).SelectMany(i => volumes.Where(g => g.Recent.Count > i)
+            var newest = volumes.OrderByDescending(g => g.Last).ToList();
+            var examples = Enumerable.Range(0, 8).SelectMany(i => newest.Where(g => g.Recent.Count > i)
                 .Select(g => g.Recent[i])).Take(8);
             HuntEvidence(match, examples.Concat(ids).Distinct(), total);
             AddHypothesis(result, "GH-HYP-USB", "Establish what moved over external media",
@@ -212,17 +213,28 @@ namespace IR_Collect.Analysis
             var buffer = new System.Text.StringBuilder();
             string tool = null, first = null, second = null;
             bool nested = false, wipe = false, skipValue = false, blocked = false;
-            bool ps = false, doubled = false;
+            bool ps = false, doubled = false, payloadStart = false, call = false;
             int wrapperEnd = -1;
             for (int i = 0; i <= end; )
             {
+                // A lone command-position & invokes the following PowerShell token.
+                if (ps && tool == null && !call && i < end && line[i] == '&' &&
+                    (i + 1 == end || line[i + 1] != '&') && (i == 0 || line[i - 1] != '&'))
+                {
+                    call = true;
+                    payloadStart = false;
+                    i++;
+                    continue;
+                }
                 if (i == end || CommandEnd(line[i]))
                 {
                     if (i == end && end < line.Length && (wrapperEnd >= i || doubled)) yield break;
                     string hit = CommandHit(tool, first, second, wipe);
                     if (hit != null) { yield return hit; if (++hits == 16) yield break; }
                     if (++segments == 64) yield break;
-                    nested = i < wrapperEnd || doubled;
+                    nested = i < wrapperEnd || doubled ||
+                        (ps && wrapperEnd < 0 && i < end && line[i] != '\r' && line[i] != '\n');
+                    payloadStart = call = false;
                     ps = ps && nested;
                     wipe = skipValue = blocked = false;
                     tool = first = second = null;
@@ -235,10 +247,12 @@ namespace IR_Collect.Analysis
                 bool shell = !nested && !blocked && (tool == "powershell" || tool == "pwsh");
                 if (shell && !skipValue && line[i] != '-')
                 {
-                    ps = nested = true;
+                    payloadStart = ps = nested = true;
                     tool = null;
                 }
-                if (nested && tool == null && i > wrapperEnd && !doubled && line[i] == '"')
+                bool opening = payloadStart;
+                payloadStart = false;
+                if (opening && line[i] == '"')
                 {
                     if (!ps && i + 1 < end && line[i + 1] == '"')
                     {
@@ -248,19 +262,38 @@ namespace IR_Collect.Analysis
                     else
                     {
                         int close = line.IndexOf('"', i + 1, end - i - 1);
+                        while (ps && close >= 0 && line[close - 1] == '\\')
+                            close = line.IndexOf('"', close + 1, end - close - 1);
                         if (close >= 0 && PayloadEnd(line, close + 1, end))
                         {
                             wrapperEnd = close;
                             i++;
+                            continue;
                         }
                     }
                 }
                 buffer.Clear();
-                bool quoted = false, literal = false;
+                bool quoted = false, literal = false, printed = false;
+                bool stringValue = ps && !call && line[i] == '\'';
                 while (i < end)
                 {
-                    if (i == wrapperEnd) { i++; break; }
+                    if (i == wrapperEnd) { ps = false; i++; break; }
                     char c = line[i];
+                    if (!ps && !quoted && c == '^' && i + 1 < end)
+                    {
+                        buffer.Append(line[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    // Preserve literal quotes and shield text between a printed pair.
+                    if (ps && i < wrapperEnd && c == '\\' && i + 1 < wrapperEnd && line[i + 1] == '"')
+                    {
+                        buffer.Append('"');
+                        if (!literal) printed = !printed;
+                        i += 2;
+                        continue;
+                    }
+                    if (printed) { buffer.Append(c); i++; continue; }
                     if (!quoted && !literal && (CommandEnd(c) || c == ' ' || c == '\t')) break;
                     i++;
                     if (ps && !quoted && c == '\'')
@@ -283,8 +316,9 @@ namespace IR_Collect.Analysis
                     if (skipValue) { skipValue = false; continue; }
                     if (shell ? token == "-command" || token == "-c" : token == "/c" || token == "/k")
                     {
+                        wrapperEnd = -1;
                         ps = shell;
-                        nested = true;
+                        payloadStart = nested = true;
                         tool = null;
                     }
                     else if (shell)
@@ -301,7 +335,7 @@ namespace IR_Collect.Analysis
                     else if (!token.StartsWith("/", StringComparison.Ordinal)) blocked = true;
                     continue;
                 }
-                if (tool == null) tool = CommandName(token);
+                if (tool == null) tool = stringValue ? "" : CommandName(token);
                 else
                 {
                     if (first == null) first = token;
