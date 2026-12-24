@@ -485,17 +485,19 @@ Within each class, select one file from every family, then each family's second 
 
 ### Files opened from removable, optical or non-system volumes (GH-USB-001)
 
-**Inputs.** Tree or ZIP RecentFiles and JumpList facts with DriveType. Live collections do not normalize shortcuts and live Jump Lists lack volume fields. Group by drive type and upper-case serial. Fixed C: paths (Path or LocalBasePath) establish system serials. A different fixed drive qualifies only with a known, different serial and a nonempty system set.
+**Inputs.** Tree or ZIP RecentFiles and JumpList facts with DriveType. Live collections do not normalize shortcuts and live Jump Lists lack volume fields. Group by drive type and upper-case serial. Fixed C: paths (Path or LocalBasePath) establish system serials. With a nonempty system set, a fixed drive other than C: with a known serial is a conflicting fixed volume if the serial also occurs on C:, otherwise a non-system fixed volume. Use LocalBasePath when Path lacks a drive letter.
 
 | Observation | Severity |
 |---|---|
-| Removable, CD-ROM or qualifying non-system fixed volume | Medium |
+| Removable, CD-ROM or qualifying non-system or conflicting fixed volume | Medium |
 
-**Limits.** T1052.001 is an investigation lead. Access cannot establish copy direction or distinguish a second internal disk. Check USN, ShellBags and device logs. Track 256 matching volumes and 256 system serials (disable fixed inference on system overflow). Show the earliest five volumes, three letters each, quoted labels up to 32 characters, counts and UTC ranges. Missing serials group together by type. Eight newest-first examples rotate across volumes. Retain up to 200 fact IDs.
+**Limits.** T1052.001 is an investigation lead. Access cannot establish copy direction or distinguish a second internal disk. Check USN, ShellBags and device logs. Track 256 matching volumes and 256 system serials (on system overflow disable fixed inference and flag it in Notes and any remaining match summary). Show the earliest five volumes, three letters each, quoted labels up to 32 characters, counts and UTC ranges. Missing serials group together by type. Eight newest-first examples rotate across volumes. Retain up to 200 fact IDs.
+
+Both GH-USB-001 and GH-ANTIFOR-001 convert Local times to UTC. Evidence shows Unspecified wall times without a zone suffix and excludes them from UTC ranges and recency comparisons. If no comparable time exists the range reads "time unavailable". Windows evidence sanitization replaces embedded pipes with slashes and neutralizes controls, invisible formatting and malformed surrogates. Truncation preserves surrogate pairs. Evidence lines are capped at 512 UTF-16 units.
 
 ### Anti-forensic or secure-deletion tool use (GH-ANTIFOR-001)
 
-**Inputs.** Exact FileName or Path basenames from Prefetch, BAM, DAM, Process, UserAssist and SRUMApp indicate execution. Amcache and ShimCache indicate presence. Versioned CCSetup, Eraser and BleachBit installers and PrivaZer installers are reported as installer executed or installer present according to source. Installer execution alone does not establish tool use. Process and EventLog CommandLine matches cover cipher /w:, SDelete, USN journal deletion, shadow or backup catalog deletion and event log clearing commands.
+**Inputs.** Exact FileName or Path basenames from Prefetch, BAM, DAM, Process, UserAssist and SRUMApp indicate execution. Amcache and ShimCache indicate presence. Versioned CCSetup, Eraser and BleachBit installers and PrivaZer installers are reported as installer executed or installer present according to source. Installer execution alone does not establish tool use. Process and process-creation EventLog CommandLine matches (Microsoft-Windows-Security-Auditing 4688 or Microsoft-Windows-Sysmon 1) cover cipher /w:, SDelete, USN journal deletion, shadow or backup catalog deletion and event log clearing commands.
 
 | Strongest observation | Severity |
 |---|---|
@@ -503,7 +505,9 @@ Within each class, select one file from every family, then each family's second 
 | BleachBit, CCleaner or PrivaZer execution, or wiper or timestamp tool presence | Medium |
 | Cleaner presence or installers alone (even if executed) | Low |
 
-**Limits.** T1070.004 is a lead. Legitimate maintenance can explain these records. Check USN, GH-LOGCLEAR-001 and the timeline. Compare basenames up to 255 characters and scan up to 32,768 command characters. Command matching uses token patterns, without shell expansion or 4104 script text. Count groups and matching facts, then show up to six strongest groups with an omitted count. Use execution UTC ranges when available and list presence sources separately. Only presence-only groups use inventory times. Show up to eight execution-first examples and up to 200 fact IDs.
+**Limits.** T1070.004 is a lead. Legitimate maintenance can explain these records. Check USN, GH-LOGCLEAR-001 and the timeline. Compare basenames up to 255 characters and scan up to 32,768 command characters. Scan at most 64 segments and 16 command hits, counting each tool once per fact. Unquoted spaces and tabs delimit tokens and unquoted ampersands, pipes, semicolons, CR and LF end segments. Double quotes preserve token contents. Match the first basename case-insensitively with optional .exe, allowing one nested cmd /c or /k or PowerShell/pwsh -Command or -c payload per segment, including a quoted payload. No shell expansion or 4104 script text. Require exact leading arguments for fsutil usn deletejournal, vssadmin delete shadows, wmic shadowcopy delete, wbadmin delete catalog and wevtutil cl or clear-log. Match any cipher argument beginning /w:, Clear-EventLog and SDelete (including 64 and 64a variants). SetMACE and Timestomp form separate groups.
+
+Installer basenames must match `ccsetup\d{3,4}(_[a-z]+)?`, `eraser[ _-]?\d+(\.\d+){1,3}(_setup)?`, `bleachbit-\d+(\.\d+){1,3}-setup` or `privazer_?(free_)?installer` followed by .exe, case-insensitively. Count groups and matching facts, then show up to six strongest groups with an omitted count. Use execution UTC ranges when available and list presence sources separately. Only presence-only groups use inventory times. Show up to eight execution-first examples and up to 200 fact IDs.
 
 ### Loaded modules (GH-MODULE-SIDELOAD-001)
 

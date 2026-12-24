@@ -606,7 +606,7 @@ namespace IR_Collect.Analysis
 
         private static string BuildEvidenceLine(Fact fact, bool unix = false, Func<Fact, string> modules = null, bool utc = false)
         {
-            string time = FactTimeMetadata.HasUsableTime(fact.Time) ? (utc ? HuntUtc(fact.Time) : fact.Time).ToString("o") : "(time unavailable)";
+            string time = FactTimeMetadata.HasUsableTime(fact.Time) ? (utc && fact.Time.Kind != DateTimeKind.Unspecified ? HuntUtc(fact.Time) : fact.Time).ToString("o") : "(time unavailable)";
             string user = FirstEntity(fact, "User");
             if (string.IsNullOrWhiteSpace(user))
                 user = FirstEntity(fact, "TargetUser");
@@ -643,6 +643,7 @@ namespace IR_Collect.Analysis
                 parts.Add("path=" + (unix ? QuoteUnixEvidence(path) : path));
             if (!string.IsNullOrWhiteSpace(detail))
                 parts.Add("detail=" + (unix ? UntrustedText.SanitizeUtf8String(detail).Replace(" | ", " \u00a6 ") : detail));
+            if (utc) return string.Join(" | ", parts.Select(BoundedWindowsEvidence));
             return string.Join(" | ", parts.ToArray());
         }
 

@@ -10,13 +10,21 @@ namespace IR_Collect.Analysis
     {
         private static string HuntText(string value, int limit)
         {
-            return new string(value.Where(c => !char.IsControl(c) && c != '\u2028' && c != '\u2029')
-                .Take(limit).ToArray()).Replace('"', '\'');
+            string clean = BoundedWindowsEvidence(value).Replace('"', '\'');
+            return ClipHuntText(clean, limit);
+        }
+
+        private static string ClipHuntText(string clean, int limit)
+        {
+            if (clean.Length <= limit) return clean;
+            return clean.Substring(0, char.IsHighSurrogate(clean[limit - 1]) ? limit - 1 : limit);
         }
 
         private static DateTime HuntUtc(DateTime time)
         {
-            return time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : DateTime.SpecifyKind(time, DateTimeKind.Utc);
+            if (!FactTimeMetadata.HasUsableTime(time) || time.Kind == DateTimeKind.Unspecified)
+                return DateTime.MinValue;
+            return time.ToUniversalTime();
         }
 
         private sealed class HuntGroup
@@ -57,7 +65,7 @@ namespace IR_Collect.Analysis
             foreach (Fact f in ordered.Take(200))
             {
                 match.FactIds.Add(f.Id ?? "");
-                if (match.Evidence.Count < 8) match.Evidence.Add(HuntText(BuildEvidenceLine(f, utc: true), 512));
+                if (match.Evidence.Count < 8) match.Evidence.Add(ClipHuntText(BuildEvidenceLine(f, utc: true), 512));
             }
             if (total > 200) match.Explanation += " Fact IDs limited to 200.";
         }
@@ -92,7 +100,9 @@ namespace IR_Collect.Analysis
             var groups = new Dictionary<string, HuntGroup>();
             var ids = new List<Fact>();
             int total = 0;
-            bool limited = overflow;
+            bool limited = false;
+            const string warning = "(fixed-volume inference disabled: system serial limit reached)";
+            if (overflow) result.Notes.Add("GH-USB-001 " + warning);
             foreach (Fact f in inputs)
             {
                 string type = FirstEntity(f, "DriveType").ToLowerInvariant();
@@ -103,7 +113,8 @@ namespace IR_Collect.Analysis
                 if (type == "removable") kind = "removable";
                 else if (type == "cd-rom") kind = "optical";
                 else if (type == "fixed" && !overflow && system.Count > 0 && serial != "" &&
-                    !system.Contains(serial) && drive != "" && drive != "C:") kind = "non-system fixed volume";
+                    drive != "" && drive != "C:")
+                    kind = system.Contains(serial) ? "conflicting fixed volume" : "non-system fixed volume";
                 else continue;
 
                 string key = type + ":" + serial;
@@ -126,7 +137,7 @@ namespace IR_Collect.Analysis
                 string.Join("; ", volumes.Take(5).Select(g => g.Name + " \"" + g.Label + "\" drives=" +
                     string.Join(",", g.Seen) + " records=" + g.Count + " " + g.Range())) +
                 (volumes.Count > 5 ? " (+" + (volumes.Count - 5) + " more volumes)" : "") +
-                (limited ? " (volume limit reached)" : "");
+                (limited ? " (volume limit reached)" : "") + (overflow ? " " + warning : "");
             match.Explanation = "Shortcuts and Jump Lists show files or folders opened from these volumes. They do not show copy direction. A non-system fixed volume may also be a second internal disk. Correlate with USN, ShellBags and device-connection logs.";
             var examples = Enumerable.Range(0, 8).SelectMany(i => volumes.Where(g => g.Recent.Count > i)
                 .Select(g => g.Recent[i])).Take(8);
@@ -140,58 +151,133 @@ namespace IR_Collect.Analysis
 
         private const RegexOptions ToolOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         private static readonly Regex InstallerName = new Regex(
-            @"\A(?:(ccsetup)\d.*|(eraser)[ _-]?\d+\.\d.*|(bleachbit)-?\d+\.\d[\d.]*-setup|(privazer)_?(?:free_)?installer)\.exe\z", ToolOptions);
+            @"\A(?:(ccsetup)\d{3,4}(?:_[a-z]+)?|(eraser)[ _-]?\d+(?:\.\d+){1,3}(?:_setup)?|(bleachbit)-\d+(?:\.\d+){1,3}-setup|(privazer)_?(?:free_)?installer)\.exe\z", ToolOptions, TimeSpan.FromMilliseconds(100));
 
         private static string CatalogueTool(string path)
         {
             int start = Math.Max(path.LastIndexOf('\\'), path.LastIndexOf('/')) + 1;
             if (path.Length - start > 255) return null;
             string name = path.Substring(start).ToLowerInvariant();
+            if (name.EndsWith(".exe", StringComparison.Ordinal) && IsSDelete(name.Substring(0, name.Length - 4))) return "SDelete (wiper)";
             switch (name)
             {
                 case "eraser.exe": case "eraserl.exe": return "Eraser (wiper)";
-                case "sdelete.exe": case "sdelete64.exe": case "sdelete64a.exe": return "SDelete (wiper)";
                 case "bleachbit.exe": case "bleachbit_console.exe": return "BleachBit (cleaner)";
                 case "ccleaner.exe": case "ccleaner64.exe": return "CCleaner (cleaner)";
                 case "privazer.exe": return "PrivaZer (cleaner)";
-                case "timestomp.exe": case "setmace.exe": return "Timestomp (timestomp)";
+                case "setmace.exe": return "SetMACE (timestomp)";
+                case "timestomp.exe": return "Timestomp (timestomp)";
             }
-            Match m = InstallerName.Match(name);
+            Match m;
+            try { m = InstallerName.Match(name); }
+            catch (RegexMatchTimeoutException) { return null; }
             if (!m.Success) return null;
             return (m.Groups[1].Success ? "CCleaner" : m.Groups[2].Success ? "Eraser" :
                 m.Groups[3].Success ? "BleachBit" : "PrivaZer") + " installer";
         }
 
-        // Restrict matches to command positions and complete executable tokens.
-        private static readonly Regex ToolCommand = new Regex(
-            @"(?:^|[&|;\r\n]|[ \t](?:/[ck]|-command)[ \t]+)[ \t]*[""']?(?:[^""'\s&|;]*?[\\/])?" +
-            @"(cipher|sdelete(?:64)?|fsutil|vssadmin|wmic|wbadmin|wevtutil|Clear-EventLog)(?:\.exe)?[""']?(?=\s|$|[&|;])",
-            ToolOptions, TimeSpan.FromMilliseconds(100));
-
-        private static IEnumerable<string> CommandTools(string command)
+        private static bool IsSDelete(string name)
         {
-            if (command.Length > 32768) command = command.Substring(0, 32768);
-            MatchCollection matches = ToolCommand.Matches(command);
-            try { matches.GetEnumerator(); var ignored = matches.Count; }
-            catch (RegexMatchTimeoutException) { yield break; }
-            foreach (Match m in matches)
+            return name == "sdelete" || name == "sdelete64" || name == "sdelete64a";
+        }
+
+        private static string CommandName(string token)
+        {
+            int start = Math.Max(token.LastIndexOf('\\'), token.LastIndexOf('/')) + 1;
+            string name = token.Substring(start);
+            return name.EndsWith(".exe", StringComparison.Ordinal) ? name.Substring(0, name.Length - 4) : name;
+        }
+
+        private static string CommandHit(string tool, string first, string second, bool wipe)
+        {
+            if (IsSDelete(tool)) return "SDelete (wiper)";
+            if (tool == "cipher" && wipe) return "cipher /w (command)";
+            if ((tool == "fsutil" && first == "usn" && second == "deletejournal") ||
+                (tool == "vssadmin" && first == "delete" && second == "shadows") ||
+                (tool == "wmic" && first == "shadowcopy" && second == "delete") ||
+                (tool == "wbadmin" && first == "delete" && second == "catalog") ||
+                (tool == "wevtutil" && (first == "cl" || first == "clear-log")) ||
+                tool == "clear-eventlog") return tool + " (command)";
+            return null;
+        }
+
+        private static bool CommandEnd(char c)
+        {
+            return c == '&' || c == '|' || c == ';' || c == '\r' || c == '\n';
+        }
+
+        private static IEnumerable<string> CommandTools(string line)
+        {
+            int end = Math.Min(line.Length, 32768), segments = 0, hits = 0;
+            var buffer = new System.Text.StringBuilder();
+            string tool = null, first = null, second = null, previous = null;
+            bool nested = false, wipe = false;
+            int wrapperEnd = -1;
+            for (int i = 0; i <= end; )
             {
-                string tool = m.Groups[1].Value.ToLowerInvariant();
-                if (tool.StartsWith("sdelete")) { yield return "SDelete (wiper)"; continue; }
-                string args = command.Substring(m.Index + m.Length);
-                string pattern;
-                switch (tool)
+                if (i == end || CommandEnd(line[i]))
                 {
-                    case "cipher": pattern = @"^[^&|;\r\n]*[ \t]/w:"; break;
-                    case "fsutil": pattern = @"^\s+usn\s+deletejournal\b"; break;
-                    case "vssadmin": pattern = @"^\s+delete\s+shadows\b"; break;
-                    case "wmic": pattern = @"^\s+shadowcopy\s+delete\b"; break;
-                    case "wbadmin": pattern = @"^\s+delete\s+catalog\b"; break;
-                    case "wevtutil": pattern = @"^\s+(cl|clear-log)(?=\s|$|[&|;])"; break;
-                    default: pattern = "^"; break;
+                    string hit = CommandHit(tool, first, second, wipe);
+                    if (hit != null) { yield return hit; if (++hits == 16) yield break; }
+                    if (++segments == 64) yield break;
+                    nested = wipe = false;
+                    tool = first = second = previous = null;
+                    i++;
+                    continue;
                 }
-                if (Regex.IsMatch(args, pattern, ToolOptions)) yield return tool + " (command)";
+                if (line[i] == ' ' || line[i] == '\t') { i++; continue; }
+
+                // A shell may wrap its entire payload in quotes. Only unwrap a
+                // standalone payload, preserving quoted executable paths with arguments.
+                if (nested && tool == null && line[i] == '"')
+                {
+                    int close = line.IndexOf('"', i + 1, end - i - 1);
+                    if (close >= 0)
+                    {
+                        int after = close + 1;
+                        while (after < end && (line[after] == ' ' || line[after] == '\t')) after++;
+                        if (after == end || CommandEnd(line[after])) { wrapperEnd = close; i++; }
+                    }
+                }
+                buffer.Clear();
+                bool quoted = false;
+                while (i < end)
+                {
+                    if (i == wrapperEnd) { i++; break; }
+                    char c = line[i];
+                    if (!quoted && (CommandEnd(c) || c == ' ' || c == '\t')) break;
+                    i++;
+                    if (c == '"') quoted = !quoted;
+                    else buffer.Append(c);
+                }
+                string token = buffer.ToString().ToLowerInvariant();
+                if (!nested && ((previous == "cmd" && (token == "/c" || token == "/k")) ||
+                    ((previous == "powershell" || previous == "pwsh") && (token == "-command" || token == "-c"))))
+                {
+                    string hit = CommandHit(tool, first, second, wipe);
+                    if (hit != null) { yield return hit; if (++hits == 16) yield break; }
+                    if (++segments == 64) yield break;
+                    nested = true;
+                    wipe = false;
+                    tool = first = second = previous = null;
+                    continue;
+                }
+                previous = CommandName(token);
+                if (tool == null) tool = previous;
+                else
+                {
+                    if (first == null) first = token;
+                    else if (second == null) second = token;
+                    if (token.StartsWith("/w:", StringComparison.Ordinal)) wipe = true;
+                }
             }
+        }
+
+        private static bool CreationEvent(Fact f)
+        {
+            string id = FirstEntity(f, "EventId"), provider = FirstEntity(f, "Provider");
+            return (id == "4688" && provider.Equals("Microsoft-Windows-Security-Auditing", StringComparison.OrdinalIgnoreCase)) ||
+                (id == "1" && provider.Equals("Microsoft-Windows-Sysmon", StringComparison.OrdinalIgnoreCase));
         }
 
         private sealed class ToolGroup
@@ -224,7 +310,7 @@ namespace IR_Collect.Analysis
                 bool inventory = source == "Amcache" || source == "ShimCache";
                 bool names = inventory || source == "Prefetch" || source == "BAM" || source == "DAM" ||
                     source == "Process" || source == "UserAssist" || source == "SRUMApp";
-                if (!names && source != "EventLog") continue;
+                if (!names && (source != "EventLog" || !CreationEvent(f))) continue;
                 var hits = new Dictionary<string, int>();
                 if (names)
                 {
