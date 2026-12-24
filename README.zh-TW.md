@@ -104,6 +104,22 @@ UAC `hash_executables.{md5,sha1,sha256}` 與 `hash_running_processes.{md5,sha1,s
 
 **最強場景：** Windows 端點事件的**初判**、**範圍界定**、**橫向移動追查**，以及**交接前的證據整理**。
 
+## Evidence Workbench 與 HostWitness
+
+nine-security 維護兩個搭配使用的工具：Evidence Workbench 回答**事件影響範圍有多大**，[HostWitness](https://github.com/9-Security/HostWitness) 在那台主機上執行，回答**一台 Windows 主機現在正在發生什麼、之前發生過什麼**。
+
+| | Evidence Workbench | HostWitness |
+|---|---|---|
+| 回答的問題 | 哪些主機受影響、攻擊者怎麼橫向移動、哪些證據沒收到 | 這台主機現在正在執行什麼、發生過什麼、哪些活動可疑 |
+| 結論 | 只陳述事實；Guided Hunt 規則是界定範圍的提示，不是判定 | 偵測命中：Sigma 規則與關聯 hunt，集中在 Detections 分頁 |
+| 執行位置 | 在現場收集（單一可攜 exe，.NET Framework 4.5，Windows 7 以上）；分析可以在任何機器上做 | 在被調查的主機上、趁它還在執行時：即時讀取程序、網路連線、ETW 和事件記錄，磁碟上的證據以 raw 或 VSS 讀取。遠端採集 Agent 為維護模式 |
+| 範圍 | 多台主機：Windows，以及透過 UAC 收集的 Linux、macOS | 單一 Windows 10／11 主機 |
+
+- **用 Evidence Workbench**：現場收集、多台主機或 Linux／macOS、主機之間的關聯、案件交接。
+- **用 HostWitness**：趁可疑主機還在執行時使用，查看它的程序（簽章、token、記憶體傾印）、網路連線和 ETW 活動，找出執行中的系統和磁碟記錄不一致的地方，跑 Sigma 規則和關聯 hunt，深入分析它的時間軸。
+
+常見流程：先用 Evidence Workbench 收集並界定範圍，再趁重點主機還在執行時，在上面執行 HostWitness。主機已經關機或碰不到時，HostWitness 仍可從 File 選單讀它的收集檔案，用來對照或替代：事件記錄（`EventLogs\*.evtx`）、登錄檔 hive（`Registry\SYSTEM`、`SOFTWARE`、`NTUSER_<SID>.dat`、`UsrClass_<SID>.dat`）、`Prefetch` 資料夾、`MFT_Dump.bin`、`Amcache.hve` 和 `SRUDB.dat`。檔案由你挑選；HostWitness 不辨識收集包的目錄結構。
+
 ---
 
 ## 文件
