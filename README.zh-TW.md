@@ -104,6 +104,22 @@ UAC `hash_executables.{md5,sha1,sha256}` 與 `hash_running_processes.{md5,sha1,s
 
 **最強場景：** Windows 端點事件的**初判**、**範圍界定**、**橫向移動追查**，以及**交接前的證據整理**。
 
+## Evidence Workbench 與 HostWitness
+
+nine-security 維護兩個搭配使用的工具：Evidence Workbench 回答**事件影響範圍有多大**，[HostWitness](https://github.com/9-Security/HostWitness) 回答**一台 Windows 主機上發生了什麼**。
+
+| | Evidence Workbench | HostWitness |
+|---|---|---|
+| 回答的問題 | 哪些主機受影響、攻擊者怎麼橫向移動、哪些證據沒收到 | 這台主機上發生了什麼、哪些活動可疑 |
+| 結論 | 只陳述事實；Guided Hunt 規則是界定範圍的提示，不是判定 | 偵測命中：Sigma 規則與關聯 hunt，集中在 Detections 分頁 |
+| 收集 | 可攜的現場收集工具（單一 exe，.NET Framework 4.5，Windows 7 以上） | 即時檢視執行中的主機；遠端採集 Agent 為維護模式 |
+| 範圍 | 多台主機：Windows，以及透過 UAC 收集的 Linux、macOS | 單一 Windows 10／11 主機 |
+
+- **用 Evidence Workbench**：現場收集、多台主機或 Linux／macOS、主機之間的關聯、案件交接。
+- **用 HostWitness**：在單一主機上跑 Sigma 規則和關聯 hunt、即時觀察主機、深入分析一台主機的時間軸。
+
+常見流程：先用 Evidence Workbench 收集並界定範圍，再用 HostWitness 打開重點主機。目前 HostWitness 可以從 File 選單逐一載入收集包裡的事件記錄（`EventLogs\*.evtx`）、`MFT_Dump.bin`、`Amcache.hve` 和 `SRUDB.dat`；一次打開整個收集包（含登錄檔 hive 和 Prefetch）在規劃中。
+
 ---
 
 ## 文件
