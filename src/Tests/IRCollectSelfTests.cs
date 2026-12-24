@@ -1,3 +1,4 @@
+using RegistryValueKind = Microsoft.Win32.RegistryValueKind;
 #if INCLUDE_TESTS
 using System;
 using System.Collections.Generic;
@@ -242,6 +243,59 @@ namespace IR_Collect.Tests
             failed += RunOne("AnalyzeFolder_uac_native_journal_parses_events_and_auth", AnalyzeFolder_uac_native_journal_parses_events_and_auth, sb) ? 0 : 1;
             failed += RunOne("UacJournalReader_synthetic_edge_cases", UacJournalReader_synthetic_edge_cases, sb) ? 0 : 1;
             failed += JournalSelfTests.RunAll(sb);
+            failed += RunOne("Amcache_offline_modern", () => CheckOfflineAmcache("modern"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_legacy", () => CheckOfflineAmcache("legacy"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_absent", () => CheckOfflineAmcache("absent"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_corrupt", () => CheckOfflineAmcache("corrupt"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_garbage", () => CheckOfflineAmcache("garbage"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_replay", () => CheckOfflineAmcache("replay"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_recovery", () => CheckOfflineAmcache("recovery"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_junction", () => CheckOfflineAmcache("junction"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_idx", () => CheckOfflineAmcache("idx"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_cap", () => CheckOfflineAmcache("cap"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_depth", () => CheckOfflineAmcache("depth"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_path", () => CheckOfflineAmcache("path"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_names", () => CheckOfflineAmcache("names"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_hex", () => CheckOfflineAmcache("hex"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_siblings", () => CheckOfflineAmcache("siblings"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_skipped", () => CheckOfflineAmcache("skipped"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_queryfail", () => CheckOfflineAmcache("queryfail"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_emptyquery", () => CheckOfflineAmcache("emptyquery"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_parity", () => CheckOfflineAmcache("parity"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_regcount", () => CheckOfflineAmcache("regcount"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_regsize", () => CheckOfflineAmcache("regsize"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_regtotal", () => CheckOfflineAmcache("regtotal"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_readerfail", () => CheckOfflineAmcache("readerfail"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_readerempty", () => CheckOfflineAmcache("readerempty"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_limitthrow", () => CheckOfflineAmcache("limitthrow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_unsupported", () => CheckOfflineAmcache("unsupported"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_work", () => CheckOfflineAmcache("work"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_badchild", () => CheckOfflineAmcache("badchild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_badvalue", () => CheckOfflineAmcache("badvalue"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_samebranch", () => CheckOfflineAmcache("samebranch"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_slashchild", () => CheckOfflineAmcache("slashchild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_nulchild", () => CheckOfflineAmcache("nulchild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_emptychild", () => CheckOfflineAmcache("emptychild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_dupvalue", () => CheckOfflineAmcache("dupvalue"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_dupchild", () => CheckOfflineAmcache("dupchild"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_mountthrow", () => CheckOfflineAmcache("mountthrow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_failurecap", () => CheckOfflineAmcache("failurecap"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_badsibling", () => CheckOfflineAmcache("badsibling"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_programthrow", () => CheckOfflineAmcache("programthrow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_offdup", () => CheckOfflineAmcache("offdup"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_duplicate", () => CheckOfflineAmcache("duplicate"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_bigdata", () => CheckOfflineAmcache("bigdata"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_manyvalues", () => CheckOfflineAmcache("manyvalues"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_manykeys", () => CheckOfflineAmcache("manykeys"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_totaldata", () => CheckOfflineAmcache("totaldata"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_longnames", () => CheckOfflineAmcache("longnames"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_link", () => CheckOfflineAmcache("link"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_overflow", () => CheckOfflineAmcache("overflow"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_missing", () => CheckOfflineAmcache("missing"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_partial", () => CheckOfflineAmcache("partial"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_types", () => CheckOfflineAmcache("types"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_cleanup", () => CheckOfflineAmcache("cleanup"), sb) ? 0 : 1;
+            failed += RunOne("Amcache_offline_dirtycap", () => CheckOfflineAmcache("dirtycap"), sb) ? 0 : 1;
             failed += RunOne("Amcache_copy_failures", AmcacheCopyFailures, sb) ? 0 : 1;
             failed += RunOne("RawNtfs_synthetic", RawNtfsSelfTests.Run, sb) ? 0 : 1;
             failed += RunOne("TreeJumpLists", TreeJumpLists, sb) ? 0 : 1;
@@ -2002,6 +2056,351 @@ namespace IR_Collect.Tests
             catch
             {
                 return false;
+            }
+        }
+
+        private static bool CheckOfflineAmcache(string scenario)
+        {
+            string dir = CreateTempDir("IRCollectAmcache_");
+            int attempts = 0;
+            ShimCacheParser.FailRegForTest = () => attempts++;
+            try
+            {
+                string path = Path.Combine(dir, "Amcache.hve");
+                var builder = new SyntheticRegfBuilder();
+                bool legacy = scenario == "legacy";
+                string program = legacy ? @"Root\Programs" : @"Root\InventoryApplication";
+                string file = legacy ? @"Root\File" : @"Root\InventoryApplicationFile";
+                string hash = new string('a', 40);
+                const string multiline = "Tool\r\nHKEY_USERS\\Test\\Root\\InventoryApplication\\fake\r\n    Name    REG_SZ    x";
+                var name = SyntheticRegfValue.Sz("Name", scenario == "parity" ? multiline + "\0Hidden" : "Tool");
+                if (scenario == "cleanup")
+                {
+                    var parsed = new AmcacheParseResult();
+                    parsed.OperationalNotes.Add("copy retained");
+                    var printed = new List<string>();
+                    var logged = new List<string>();
+                    return IR_Collect.Collectors.ExecutionArtifactCollector.ReportAmcacheNotes(parsed, printed.Add, logged.Add)
+                        && printed.Single().Contains("copy retained") && logged.Single().Contains("copy retained");
+                }
+                if (scenario == "depth")
+                    foreach (string suffix in new[] { @"\a\b\c\d", @"\a\b\c\e" })
+                        builder.Root.EnsurePath(program + suffix).AddValue(name);
+                // REGF caps each component at 255, so three levels cannot reach this guard.
+                if (scenario == "path")
+                    return AmcacheParser.FitsChildPath(768, 255) && !AmcacheParser.FitsChildPath(769, 255);
+                if (scenario == "types")
+                    foreach (int type in new[] { 0, 6, 8, 99 })
+                    {
+                        var v = SyntheticRegfValue.Binary("Name", new byte[] { 1 });
+                        v.Type = (IR_Collect.Utils.Regf.RegfValueType)type;
+                        builder.Root.EnsurePath(program + "\\other" + type).AddValue(v);
+                    }
+                if (scenario == "hex")
+                {
+                    builder.Root.EnsurePath(program).AddValue(SyntheticRegfValue.Binary("Name", new byte[] { 1, 2 }));
+                    AmcacheParser.OutputForTest = 3;
+                }
+                if (scenario == "names") AmcacheParser.PathsForTest = program.Length + 9;
+                if (scenario == "unsupported")
+                {
+                    var unknown = SyntheticRegfValue.Sz("Unsupported", "");
+                    unknown.Type = (IR_Collect.Utils.Regf.RegfValueType)99;
+                    builder.Root.EnsurePath(program).AddValue(unknown);
+                    builder.Root.EnsurePath(program).AddValue(SyntheticRegfValue.Sz("Name", "Visible"));
+                    AmcacheParser.PathsForTest = program.Length * 2 + 4;
+                }
+                if (scenario == "work") AmcacheParser.WorkForTest = 4;
+                if (scenario == "parity") AmcacheParser.OutputForTest = 200;
+                bool blocked = new[] { "bigdata", "manyvalues", "manykeys", "totaldata", "longnames", "link", "work", "badchild", "badvalue", "duplicate" }.Contains(scenario);
+                bool enumerated = false;
+                bool mountedOnly = scenario == "dupchild" || scenario == "mountthrow";
+                bool queryTest = mountedOnly || blocked || scenario == "emptyquery" || scenario == "queryfail" || scenario == "overflow" || scenario == "missing";
+                if (queryTest || scenario == "parity")
+                {
+                    ShimCacheParser.FailRegForTest = null;
+                    AmcacheParser.OpenForTest = key =>
+                    {
+                        if (scenario == "missing" && key != @"Root\Programs") return null;
+                        attempts++;
+                        var values = new Dictionary<string, object>();
+                        string[] children = new string[0];
+                        if (mountedOnly)
+                        {
+                            if (key == program) children = scenario == "dupchild" ? new[] { "item", "ITEM" } : new[] { "one", "bad", "two" };
+                            else if (key == program + @"\bad") throw new IOException("child open failed");
+                            else if (key == file) children = new[] { "item" };
+                            else if (key == file + @"\item") values.Add("LowerCaseLongPath", @"c:\tool.exe");
+                            else values.Add("Name", "Child");
+                        }
+                        else if (scenario == "duplicate")
+                        {
+                            if (attempts > 1) return null;
+                            values.Add("Name", "First");
+                            values.Add("NAME", "Last");
+                        }
+                        else if (scenario == "parity")
+                        {
+                            if (key == program) children = new[] { "parent" };
+                            else if (key == program + @"\parent") children = new[] { "leaf" };
+                            else if (key == program + @"\parent\leaf")
+                            {
+                                values.Add("Name", multiline + "\0Hidden");
+                                values.Add("SymbolicLinkValue", "ordinary");
+                                values.Add("Publisher", "%TEMP%\0Hidden");
+                                values.Add("ProductName", new[] { "one", "two" });
+                                values.Add("Version", 15);
+                                values.Add("InstallDate", 0x100000001L);
+                                values.Add("ProgramId", new byte[] { 0, 255 });
+                            }
+                            else if (key == file) children = new[] { "item" };
+                            else if (key == file + @"\item")
+                            {
+                                values.Add("FileId", "0000" + hash);
+                                values.Add("LowerCaseLongPath", @"c:\tool.exe");
+                            }
+                            else throw new IOException("Unexpected path");
+                        }
+                        else if (scenario != "emptyquery")
+                        {
+                            if (attempts == 1) values.Add("Name", "Mounted");
+                            else if (blocked)
+                            {
+                                Func<string[]> forbidden = () => { enumerated = true; throw new IOException(); };
+                                if (scenario == "work") return new AmcacheParser.MountedKey {
+                                    Values = 5, NameAt = (i, cap) => i == 0 ? "" : forbidden()[0],
+                                    Query = n => new AmcacheParser.ValueInfo { Type = 99 }, Children = forbidden };
+                                if (scenario == "badchild") return new AmcacheParser.MountedKey {
+                                    SubKeys = 2, Children = () => new[] { "a\0b", @"a\b" } };
+                                if (scenario == "badvalue") return new AmcacheParser.MountedKey {
+                                    Values = 1, NameAt = (i, cap) => "a\0b", Children = () => children,
+                                    Query = n => { forbidden(); return new AmcacheParser.ValueInfo(); } };
+                                return new AmcacheParser.MountedKey {
+                                    LinkType = scenario == "link" ? 6u : 0u, Children = forbidden,
+                                    NameAt = (i, capacity) => scenario == "longnames" && capacity == 16384 ? null : "v" + i,
+                                    Query = n => new AmcacheParser.ValueInfo { Type = 3,
+                                        Size = scenario == "bigdata" ? 1048577u : 1048576u },
+                                    Read = (n, info) => scenario == "totaldata" && n != "v8" ? (object)new byte[0] : forbidden(),
+                                    Values = scenario == "manyvalues" ? 16385u : scenario == "totaldata" ? 9u : 1u,
+                                    SubKeys = scenario == "manykeys" ? 100001u : 0u
+                                };
+                            }
+                            else if (scenario == "overflow") children = new[] { new string('x', 1024) };
+                            else throw new IOException("Access denied");
+                        }
+                        return new AmcacheParser.MountedKey {
+                            SubKeys = (uint)children.Length, Values = (uint)values.Count,
+                            MaxChild = (uint)children.Select(c => c.Length).DefaultIfEmpty().Max(),
+                            Children = () => children, NameAt = (i, capacity) => values.Keys.ElementAt((int)i),
+                            LinkType = values.ContainsKey("SymbolicLinkValue") ? 1u : 0u,
+                            Read = (n, info) => values[n],
+                            Query = n => new AmcacheParser.ValueInfo { Size = values[n] is string ? (uint)(2 + 2 * ((string)values[n]).Length) : 0u,
+                                Type = (uint)(n == "Publisher" ? RegistryValueKind.ExpandString :
+                                values[n] is int ? RegistryValueKind.DWord : values[n] is long ? RegistryValueKind.QWord :
+                                values[n] is byte[] ? RegistryValueKind.Binary : values[n] is string[] ?
+                                RegistryValueKind.MultiString : RegistryValueKind.String) }
+                        };
+                    };
+                    ShimCacheParser.ConfigureRegForTest = psi =>
+                    {
+                        psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                        psi.Arguments = "/d /c exit /b 0";
+                        return 5000;
+                    };
+                }
+                if (scenario == "siblings")
+                {
+                    AmcacheParser.KeyLimitForTest = 3;
+                    for (int i = 0; i < 3; i++)
+                        builder.Root.EnsurePath(program + "\\s" + i).AddValue(SyntheticRegfValue.Sz("Name", "Sibling" + i));
+                }
+                if (scenario == "partial" || scenario == "skipped") AmcacheParser.MountForTest = mounted =>
+                {
+                    attempts++;
+                    mounted.Programs.Add(new AmcacheProgramRecord { ProgramName = "Partial" });
+                    mounted.Incomplete = scenario == "partial";
+                    mounted.LogsSkipped = scenario == "skipped";
+                    mounted.ParserNotes.Add("branch present but empty");
+                    if (mounted.LogsSkipped) mounted.ParserNotes.Add(OfflineHiveCopy.LogSkippedPrefix + "test");
+                    return mounted;
+                };
+                if (scenario != "absent" && scenario != "siblings")
+                {
+                    var leaf = builder.Root.EnsurePath(program + @"\parent\leaf");
+                    leaf.AddValue(name);
+                    if (scenario == "parity") leaf.AddValue(SyntheticRegfValue.Sz("SymbolicLinkValue", "ordinary"));
+                    leaf.AddValue(SyntheticRegfValue.ExpandSz("Publisher", "%TEMP%\0Hidden"));
+                    leaf.AddValue(SyntheticRegfValue.MultiSz("ProductName", "one", "two"));
+                    leaf.AddValue(SyntheticRegfValue.Dword("Version", 15));
+                    leaf.AddValue(SyntheticRegfValue.Qword("InstallDate", 0x100000001UL));
+                    leaf.AddValue(SyntheticRegfValue.Binary("ProgramId", new byte[] { 0, 255 }));
+                    var item = builder.Root.EnsurePath(file + @"\item");
+                    item.AddValue(SyntheticRegfValue.Sz("FileId", "0000" + hash));
+                    item.AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", @"c:\tool.exe"));
+                }
+                bool regLimit = scenario == "regcount" || scenario == "regsize" || scenario == "regtotal";
+                if (regLimit)
+                {
+                    var extra = builder.Root.EnsurePath(file + @"\z");
+                    int count = scenario == "regcount" ? 16385 : scenario == "regtotal" ? 9 : 1;
+                    var payload = new byte[scenario == "regcount" ? 1 : scenario == "regsize" ? 1048577 : 1048576];
+                    for (int i = 0; i < count; i++)
+                        extra.AddValue(SyntheticRegfValue.Binary("v" + i, payload));
+                }
+                if (scenario == "replay" || scenario == "recovery" || scenario == "partial" || scenario == "skipped" || queryTest || scenario == "dirtycap")
+                {
+                    builder.PrimarySequence = 11;
+                    builder.SecondarySequence = 10;
+                    if (scenario == "replay")
+                    {
+                        var after = builder.Build();
+                        name.Data = SyntheticRegfValue.Sz("Name", "Gone").Data;
+                        var entry = SyntheticRegfLogBuilder.DiffHivesToEntry(10, builder.Build(), after);
+                        File.WriteAllBytes(path + ".LOG1", SyntheticRegfLogBuilder.BuildNewFormatLog(10, entry));
+                    }
+                    else File.WriteAllBytes(path + ".LOG1", SyntheticRegfLogBuilder.BuildOldFormatLog(10, 1, true));
+                }
+                bool broken = scenario == "readerfail" || scenario == "readerempty" || scenario == "limitthrow";
+                if (scenario == "readerempty") AmcacheParser.MountForTest = mounted => { attempts++; return mounted; };
+                if (scenario == "limitthrow")
+                {
+                    AmcacheParser.KeyLimitForTest = 3;
+                    builder.Root.EnsurePath(file + @"\second");
+                    builder.Root.EnsurePath(file + @"\third");
+                }
+                bool invalidChild = scenario == "slashchild" || scenario == "nulchild" || scenario == "emptychild";
+                if (invalidChild)
+                    builder.Root.EnsurePath(file).AddSubkey(scenario == "slashchild" ? @"a\b" : scenario == "nulchild" ? "a\0b" : "")
+                        .AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "bad.exe"));
+                if (scenario == "dupvalue")
+                    builder.Root.EnsurePath(program + @"\parent\leaf").AddValue(SyntheticRegfValue.Sz("NAME", "Last"));
+                if (scenario == "offdup")
+                    builder.Root.EnsurePath(file).AddSubkey("ITEM").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "bad.exe"));
+                if (scenario == "failurecap")
+                {
+                    var group = builder.Root.EnsurePath(file + @"\group");
+                    for (int i = 0; i < 80; i++) group.AddSubkey("bad" + i);
+                    builder.Root.EnsurePath(file + @"\after").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "after.exe"));
+                }
+                var damaged = scenario == "badsibling" ? builder.Root.EnsurePath(file + @"\broken") :
+                    scenario == "programthrow" ? builder.Root.EnsurePath(program + @"\parent") :
+                    scenario == "samebranch" ? builder.Root.EnsurePath(file + @"\item\broken") : null;
+                if (scenario == "badsibling")
+                    builder.Root.EnsurePath(file + @"\after").AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", "after.exe"));
+                var bytes = builder.Build();
+                if (scenario == "failurecap")
+                    for (int i = 0; i < 80; i++)
+                        bytes[4100 + (int)builder.Root.EnsurePath(file + @"\group\bad" + i).WrittenOffset] = 0;
+                if (damaged != null) bytes[4100 + (int)damaged.WrittenOffset] = 0;
+                if (broken) bytes[4100 + (int)builder.Root.EnsurePath(file + @"\item").WrittenOffset] = 0;
+                if (scenario == "corrupt")
+                    BitConverter.GetBytes(uint.MaxValue).CopyTo(bytes, 4100 + (int)builder.Root.EnsurePath(program).WrittenOffset + 0x1c);
+                File.WriteAllBytes(path, mountedOnly || scenario == "garbage" ? new byte[10] : bytes);
+                if (scenario == "junction")
+                {
+                    string link = dir + "_link";
+                    if (!TryRunMklink("/J \"" + link + "\" \"" + dir + "\"")) return false;
+                    try
+                    {
+                        var refused = AmcacheParser.ParseHive(Path.Combine(link, "Amcache.hve"));
+                        return attempts == 0 && refused.Failed && refused.ParserNotes.Single().StartsWith("Hive not read: ");
+                    }
+                    finally { Directory.Delete(link); }
+                }
+                if (scenario == "idx")
+                {
+                    Directory.CreateDirectory(path + ".idx");
+                    var notes = new List<string>();
+                    var copy = OfflineHiveCopy.Create(path, notes);
+                    if (copy == null) return false;
+                    try { if (copy.LogsSkipped || notes.Any(n => n.StartsWith(OfflineHiveCopy.LogSkippedPrefix))) return false; }
+                    finally { copy.Cleanup(false, notes); }
+                }
+                if (scenario == "cap" || scenario == "dirtycap") AmcacheParser.KeyLimitForTest = 1;
+                var result = AmcacheParser.ParseHive(path);
+                if (invalidChild) return attempts == 0 && result.Incomplete && result.Files.Count == 1;
+                if (scenario == "dupvalue") return result.Files.Count == 1 && attempts == 0 && result.Incomplete && result.Programs.Single().ProgramName == "Tool";
+                if (scenario == "offdup") return attempts == 0 && result.Incomplete && result.Files.Single().RegistryKey == file + @"\item";
+                if (scenario == "mountthrow") return result.Incomplete && result.Programs.Count == 2 &&
+                    result.Files.Single().RegistryKey == file + @"\item" &&
+                    result.ParserNotes.Any(n => n.Contains("child open failed"));
+                if (scenario == "failurecap") return result.Incomplete && result.RecoveryFailed && attempts == 1 &&
+                    result.Files.Single().RegistryKey == file + @"\item" && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey"));
+                if (scenario == "dupchild") return attempts == 4 && result.Files.Single().RegistryKey == file + @"\item" && result.Incomplete &&
+                    result.Programs.Single().RegistryKey == program + @"\item" && result.ParserNotes.Any(n => n.Contains("duplicate"));
+                if (damaged != null) return result.Files.Count == (scenario == "badsibling" ? 2 : 1) && result.Incomplete && attempts == 1 &&
+                    result.RecoveryFailed && !result.DirtyReplayFailed && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey"));
+                if (broken) return result.Programs.Single().ProgramName == "Tool" && result.Incomplete &&
+                    (scenario == "limitthrow" ? attempts == 0 && result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey")) : attempts == 1 && result.RecoveryFailed &&
+                    result.ParserNotes.Any(n => n.Contains("Unreadable Amcache subkey")));
+                if (scenario == "unsupported") return attempts == 0 && result.Incomplete && result.Programs.Count == 0;
+                if (regLimit) return attempts == 0 && result.Incomplete && result.Files.Count == 1 &&
+                    result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains("limit"));
+                if (scenario == "parity")
+                {
+                    File.WriteAllBytes(path, new byte[10]);
+                    var other = AmcacheParser.ParseHive(path);
+                    return attempts == 5 && !result.Failed && !other.Failed &&
+                        other.Programs.Single().ProgramName == EventLogDataHelper.SanitizeSingleLine(multiline) &&
+                        typeof(AmcacheProgramRecord).GetProperties().All(prop =>
+                            object.Equals(prop.GetValue(result.Programs.Single()), prop.GetValue(other.Programs.Single()))) &&
+                        typeof(AmcacheFileRecord).GetProperties().All(prop =>
+                            object.Equals(prop.GetValue(result.Files.Single()), prop.GetValue(other.Files.Single())));
+                }
+                if (scenario == "depth" || scenario == "skipped")
+                {
+                    var warnings = new List<string>();
+                    RawArtifactCsvDeriver.DeriveInto(dir, warnings);
+                    if (!warnings.Any(w => w.Contains(scenario == "depth" ? "skipped subtrees: 2" :
+                        OfflineHiveCopy.LogSkippedPrefix + "test"))) return false;
+                }
+                if (scenario == "siblings") return result.Incomplete && result.Programs.Count == 2 && result.ParserNotes.Single().Contains("limit");
+                if (scenario == "emptyquery") return attempts == 2 && result.RecoveryFailed &&
+                    result.ParserNotes.Any(n => n.StartsWith("reg load recovery failed: Amcache branch present but empty"));
+                if (scenario == "missing") return attempts == 1 && !result.RecoveryFailed && result.Programs.Single().ProgramName == "Mounted";
+                if (queryTest) return !enumerated && attempts == (scenario == "duplicate" ? 3 : 2) && result.Failed &&
+                    IR_Collect.Collectors.ExecutionArtifactCollector.ReportAmcacheNotes(result, n => { }, n => { }) &&
+                    result.RecoveryFailed && result.Files.Count == 1 &&
+                    result.Programs.Single().ProgramName == "Tool" && result.ParserNotes.Any(n => n.Contains(scenario == "link" ? "symbolic link keys skipped: 1" :
+                        scenario == "duplicate" || scenario == "badchild" || scenario == "badvalue" ? "Invalid or duplicate" :
+                        blocked || scenario == "overflow" ? "limit" : "Access denied"));
+                if (scenario == "partial" || scenario == "skipped") return attempts == (scenario == "skipped" ? 2 : 1) && result.RecoveryFailed &&
+                    result.Programs.Single().ProgramName == "Tool" && result.Files.Count == 1 && !result.ParserNotes.Contains("branch present but empty") &&
+                    result.ParserNotes.Count(n => n.StartsWith("reg load recovery failed:")) == 1 &&
+                    result.ParserNotes.Contains(OfflineHiveCopy.LogSkippedPrefix + "test") == (scenario == "skipped");
+                if (scenario == "dirtycap") return attempts == 0 && result.Incomplete && result.ParserNotes.Any(n => n.Contains("Dirty Amcache"));
+                if (scenario == "depth") return attempts == 0 && result.Incomplete && result.ParserNotes.Single().EndsWith("subtrees: 2")
+                    && result.Programs.Count == 1 && result.Files.Count == 1;
+                if (scenario == "names" || scenario == "hex")
+                    return attempts == 0 && result.Incomplete && result.ParserNotes.Single().Contains("limit") && result.Programs.Count == 0;
+                if (scenario == "corrupt" || scenario == "garbage") return attempts == 1 && result.RegLoadFailed;
+                if (scenario == "recovery")
+                {
+                    var warnings = new List<string>();
+                    RawArtifactCsvDeriver.DeriveInto(dir, warnings);
+                    return attempts == 2 && result.RecoveryFailed && result.Files.Count == 1 &&
+                        warnings.Any(w => w.Contains("Amcache rows come from the offline hive reader") && w.Contains("elevation may be required"));
+                }
+                if (attempts != 0) return false;
+                if (scenario == "cap") return result.Incomplete && result.ParserNotes.Single().Contains("limit");
+                if (scenario == "absent") return result.Failed && result.ParserNotes.Single().StartsWith("No Amcache program/file branch");
+                var p = result.Programs.Single();
+                var f = result.Files.Single();
+                return !result.Failed && (scenario == "replay" || result.ParserNotes.Count == 0) &&
+                    p.RegistryKey == program + @"\parent\leaf" && f.RegistryKey == file + @"\item" &&
+                    p.ProgramName == "Tool" && p.Publisher == "%TEMP%" && p.ProductName == @"one\0two" &&
+                    p.Version == "0xf" && p.InstallDate == "0x100000001" && p.ProgramId == "00FF" &&
+                    f.Hash == hash && f.Path == @"c:\tool.exe";
+            }
+            finally
+            {
+                AmcacheParser.OpenForTest = null;
+                AmcacheParser.MountForTest = null;
+                ShimCacheParser.ConfigureRegForTest = null;
+                AmcacheParser.WorkForTest = AmcacheParser.PathsForTest = AmcacheParser.OutputForTest = 0;
+                AmcacheParser.KeyLimitForTest = 0;
+                ShimCacheParser.FailRegForTest = null;
+                Directory.Delete(dir, true);
             }
         }
 

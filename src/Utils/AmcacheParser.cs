@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using IR_Collect.Utils.Regf;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+using BranchMap = System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<string, string>>;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -41,8 +45,12 @@ namespace IR_Collect.Utils
         public List<string> ParserNotes { get; private set; }
         public bool FallbackUsed { get; set; }
         public bool Incomplete { get; set; }
+        public readonly List<string> OperationalNotes = new List<string>();
+        public bool RegLoadFailed { get; set; }
+        internal bool DirtyReplayFailed { get; set; }
+        public bool RecoveryFailed { get; set; }
         public bool LogsSkipped { get; set; }
-        public bool Failed { get { return FallbackUsed || Incomplete || LogsSkipped; } }
+        public bool Failed { get { return FallbackUsed || Incomplete || LogsSkipped || RecoveryFailed; } }
 
         public AmcacheParseResult()
         {
@@ -64,77 +72,452 @@ namespace IR_Collect.Utils
                 return result;
             }
 
-            string mountKey = "HKU\\IRCOL_AMCACHE_" + Guid.NewGuid().ToString("N");
+            var reader = new AmcacheParseResult();
+            bool recover;
+            string failure;
+            try { failure = ReadOffline(hivePath, reader, out recover); }
+            catch (Exception ex)
+            {
+                if (IsCritical(ex)) throw;
+                recover = false;
+                failure = "failed: " + Shorten(ex.Message, 200);
+            }
+            if (failure == null && !recover) return reader;
+
+            string fallbackNote = "Offline Amcache reader " +
+                (failure ?? "could not fully replay dirty hive logs") + "; trying reg load.";
+#if INCLUDE_TESTS
+            if (MountForTest != null) result = MountForTest(result);
+            else
+#endif
+                result = ReadMounted(hivePath, result);
+            if ((!recover && reader.Programs.Count + reader.Files.Count == 0) || (!result.Failed && !result.RegLoadFailed && result.Programs.Count + result.Files.Count > 0))
+            {
+                result.ParserNotes.Add(fallbackNote);
+                return result;
+            }
+
+            reader.RecoveryFailed = true;
+            reader.DirtyReplayFailed = recover;
+            reader.Incomplete = true;
+            if (failure != null) reader.ParserNotes.Add("Offline Amcache reader " + failure);
+            reader.RegLoadFailed = result.RegLoadFailed;
+            reader.LogsSkipped = result.LogsSkipped;
+            reader.OperationalNotes.AddRange(result.OperationalNotes);
+            reader.ParserNotes.Add("reg load recovery failed: " +
+                (result.ParserNotes.Count > 0 ? Shorten(result.ParserNotes[0], 300) : "no entries"));
+            foreach (string note in result.ParserNotes)
+                if (note.StartsWith(OfflineHiveCopy.LogSkippedPrefix, StringComparison.Ordinal) && !reader.ParserNotes.Contains(note))
+                    reader.ParserNotes.Add(note);
+            return reader;
+        }
+
+#if INCLUDE_TESTS
+        [ThreadStatic] internal static Func<AmcacheParseResult, AmcacheParseResult> MountForTest;
+        [ThreadStatic] internal static Func<string, MountedKey> OpenForTest;
+        [ThreadStatic] internal static int KeyLimitForTest;
+        [ThreadStatic] internal static int PathsForTest, WorkForTest;
+        [ThreadStatic] internal static int OutputForTest;
+#endif
+        private static string ReadOffline(string path, AmcacheParseResult result, out bool recover)
+        {
+            recover = false;
+            // Same screen as the copy path. A TOCTOU gap remains when TryOpen reopens the file.
+            string refusal;
+            if (!OfflineHiveCopy.CheckSource(path, out refusal))
+            {
+                result.FallbackUsed = true;
+                result.ParserNotes.Add("Hive not read: " + refusal + " Amcache.hve");
+                return null;
+            }
+            RegfHive hive;
+            RegfOpenStatus status;
+            string error;
+            if (!RegfHive.TryOpen(path, out hive, out status, out error))
+            {
+                if (status == RegfOpenStatus.WorkLimit || status == RegfOpenStatus.TooLarge)
+                {
+                    Limited(result, null);
+                    return null;
+                }
+                return "open failed (" + status + "): " + Shorten(error ?? "", 200);
+            }
+
+            using (hive)
+            {
+                long before = ShimCacheParser.DiagnosticCount(hive);
+                var budget = new ReadBudget();
+#if INCLUDE_TESTS
+                if (PathsForTest > 0) budget.Paths = PathsForTest;
+                if (OutputForTest > 0) budget.Output = OutputForTest;
+#endif
+                try
+                {
+                    ReadBranches(result, branch =>
+                    {
+                        var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
+                        try { return ReadBranch(hive, branch, result, budget, map); }
+                        catch (Exception ex)
+                        {
+                            if (IsCritical(ex)) throw;
+                            budget.RecordFailure(ex);
+                            return map;
+                        }
+                    }, () => budget.InvalidNames || budget.Failure != null);
+                }
+                catch (Exception ex)
+                {
+                    if (IsCritical(ex)) throw;
+                    budget.RecordFailure(ex);
+                }
+                ReportDepth(result, budget);
+                if (hive.ChecksumMismatch) result.ParserNotes.Add("Amcache hive checksum mismatch.");
+                if (hive.IsDirty || hive.LogsApplied || hive.LogsPartiallyApplied)
+                    result.ParserNotes.Add("Dirty Amcache hive: logs " +
+                        (hive.LogsPartiallyApplied ? "partially applied" : hive.LogsApplied ? "applied" : "not applied") +
+                        ". " + hive.DirtyReason);
+                if (ReaderLimited(hive)) Limited(result, null);
+                if (result.Incomplete)
+                {
+                    if (budget.Failure != null) result.ParserNotes.Add("Offline Amcache reader " + budget.Failure);
+                    return null;
+                }
+                if (budget.Failure != null) return "failed: " + budget.Failure;
+                if (hive.IsStopped || ShimCacheParser.DiagnosticCount(hive) != before)
+                    return "lookup incomplete (corrupt or limited registry entries)";
+                recover = hive.IsDirty && (!hive.LogsApplied || hive.LogsPartiallyApplied) &&
+                    (hive.DirtyReason != RegfLogReplay.ReasonNoLogs ||
+                     OfflineHiveCopy.HasCompanion(path, ".LOG") || OfflineHiveCopy.HasCompanion(path, ".LOG1") ||
+                     OfflineHiveCopy.HasCompanion(path, ".LOG2"));
+                if (OfflineHiveCopy.HasCompanion(path, ".idx")) result.ParserNotes.Add(OfflineHiveCopy.SparseNote);
+                return null;
+            }
+        }
+
+        private static bool ReaderLimited(RegfHive hive)
+        {
+            return hive.WorkLimitHit || hive.SubkeyLimitKeys != 0 || hive.ValueLimitKeys != 0 ||
+                hive.ValueDataLimitKeys != 0 || hive.OversizedValuesSkipped != 0;
+        }
+
+        private const int MaxBranchFailures = 64;
+
+        private static bool IsCritical(Exception ex)
+        {
+            return ex is OutOfMemoryException || ex is StackOverflowException ||
+                ex is AccessViolationException || ex is System.Threading.ThreadAbortException ||
+                ex is AppDomainUnloadedException || ex is System.Runtime.InteropServices.SEHException;
+        }
+
+        private sealed class ReadBudget
+        {
+            // Conservative cumulative charges include popped frames and both branch maps.
+            public long Work = RegfStorage.MaxCellReadsPerHive;
+            private readonly System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
+
+            public bool Charge(long units)
+            {
+                return (Work -= units) >= 0 && elapsed.ElapsedMilliseconds < 300000;
+            }
+
+            public int Paths = 16 * 1024 * 1024;
+            public int Output = 32 * 1024 * 1024;
+            public long Skipped, Links;
+
+            // Bound diagnostics even when every sibling is unreadable.
+            public bool InvalidNames;
+            public string Failure;
+            public void RecordFailure(Exception ex)
+            {
+                if (Failure == null) Failure = Shorten(ex.Message, 200) ?? "";
+            }
+        }
+
+        private sealed class Frame
+        {
+            public RegfKey Key;
+            public Frame Parent;
+            public int Depth, Length;
+            public string Name;
+
+            public string PathText()
+            {
+                return Parent == null ? Name : Parent.PathText() + "\\" + Name;
+            }
+        }
+
+        private static BranchMap ReadBranch(RegfHive hive, string branch, AmcacheParseResult result, ReadBudget budget, BranchMap map)
+        {
+            RegfKey root;
+            if (!hive.TryOpenKey(branch, out root)) return null;
+            int limit = 100000;
+#if INCLUDE_TESTS
+            if (KeyLimitForTest > 0) limit = KeyLimitForTest;
+#endif
+            var pending = new Stack<Frame>();
+            var seen = new HashSet<uint>();
+            int failures = 0;
+            if ((budget.Paths -= branch.Length) < 0) return Limited(result, map);
+            pending.Push(new Frame { Key = root, Name = branch, Length = branch.Length });
+            while (pending.Count != 0 && !hive.IsStopped)
+            {
+                if (!budget.Charge(0)) return Limited(result, map);
+                var item = pending.Pop();
+                try
+                {
+                    var key = item.Key;
+                    if (!seen.Add(key.CellOffset)) throw new InvalidDataException("Repeated Amcache key");
+                    if (seen.Count > limit) return Limited(result, map);
+                    var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var value in key.EnumerateValues())
+                    {
+                        if ((budget.Paths -= value.Name.Length) < 0) return Limited(result, map);
+                        if (value.Name.IndexOf('\0') >= 0 || !names.Add(value.Name)) { budget.InvalidNames = true; continue; }
+                        switch (value.Type)
+                        {
+                            case RegfValueType.Sz:
+                            case RegfValueType.ExpandSz:
+                            case RegfValueType.MultiSz:
+                            case RegfValueType.Dword:
+                            case RegfValueType.Qword:
+                            case RegfValueType.Binary:
+                                break;
+                            default: continue;
+                        }
+                        string text = ValueText(value, budget.Output, hive);
+                        if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
+                        values[value.Name] = text;
+                    }
+                    if (values.Count != 0)
+                    {
+                        if ((budget.Paths -= item.Length) < 0) return Limited(result, map);
+                        map.Add(item.PathText(), values);
+                    }
+                    int skipped;
+                    var offsets = key.ReadSubkeyOffsets(limit, out skipped);
+                    if (item.Depth == 3)
+                    {
+                        budget.Skipped += (long)offsets.Length + skipped;
+                        continue;
+                    }
+                    int available = limit - seen.Count - pending.Count;
+                    if (skipped != 0 || offsets.Length > available) Limited(result, map);
+                    var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var retained = new List<Frame>();
+                    for (int i = 0; i < Math.Min(offsets.Length, available); ++i)
+                    {
+                        if (!budget.Charge(1)) return Limited(result, map);
+                        try
+                        {
+                            RegfKey child;
+                            if (!key.TryOpenChildByOffset(offsets[i], out child))
+                            {
+                                if (ReaderLimited(hive)) return Limited(result, map);
+                                if (budget.Failure == null) budget.Failure = "Unreadable Amcache subkey";
+                                if (++failures >= MaxBranchFailures) return map;
+                                continue;
+                            }
+                            if (!ValidChildName(child.Name) || !siblings.Add(child.Name)) { budget.InvalidNames = true; continue; }
+                            if (!FitsChildPath(item.Length, child.Name.Length) ||
+                                (budget.Paths -= child.Name.Length) < 0) return Limited(result, map);
+                            retained.Add(new Frame { Key = child, Parent = item, Name = child.Name,
+                                Depth = item.Depth + 1, Length = item.Length + 1 + child.Name.Length });
+                        }
+                        catch (Exception ex)
+                        {
+                            if (IsCritical(ex)) throw;
+                            budget.RecordFailure(ex);
+                            if (++failures >= MaxBranchFailures) return map;
+                        }
+                    }
+                    for (int i = retained.Count - 1; i >= 0; --i) pending.Push(retained[i]);
+                }
+                catch (Exception ex)
+                {
+                    if (IsCritical(ex)) throw;
+                    budget.RecordFailure(ex);
+                    if (++failures >= MaxBranchFailures) return map;
+                }
+            }
+            return map;
+        }
+
+        private static bool ValidChildName(string name)
+        {
+            return !string.IsNullOrEmpty(name) && name.IndexOf('\0') < 0 && name.IndexOf('\\') < 0;
+        }
+
+        internal static bool FitsChildPath(int parentLength, int nameLength)
+        {
+            return nameLength <= 1024 - parentLength - 1;
+        }
+
+        private static BranchMap Limited(AmcacheParseResult result, BranchMap map)
+        {
+            result.Incomplete = true;
+            const string note = "Amcache registry reader limit reached; results incomplete.";
+            if (!result.ParserNotes.Contains(note)) result.ParserNotes.Add(note);
+            return map;
+        }
+
+        private static string ValueText(RegfValue value, int available, RegfHive hive)
+        {
+            if (value.Type == RegfValueType.Binary && value.DataLength > available / 2) return null;
+            byte[] data;
+            if (!value.TryReadBytes(out data))
+            {
+                if (ReaderLimited(hive)) return null;
+                throw new InvalidDataException("Unreadable Amcache value");
+            }
+            uint number;
+            if (value.Type == RegfValueType.Dword && data.Length == 4 && value.TryGetDword(out number))
+                return FormatValue(unchecked((int)number), available);
+            if (value.Type == RegfValueType.Qword && data.Length == 8)
+                return FormatValue(BitConverter.ToInt64(data, 0), available);
+            if (data.Length % 2 == 0)
+            {
+                string text;
+                if ((value.Type == RegfValueType.Sz || value.Type == RegfValueType.ExpandSz) && value.TryReadText(out text))
+                    return FormatValue(text, available);
+                if (value.Type == RegfValueType.MultiSz)
+                {
+                    text = Encoding.Unicode.GetString(data);
+                    int end = text.IndexOf("\0\0", StringComparison.Ordinal);
+                    return FormatValue((end < 0 ? text : text.Substring(0, end)).TrimEnd('\0').Split('\0'), available);
+                }
+            }
+            return FormatValue(data, available);
+        }
+
+        private static string FormatValue(object value, int available)
+        {
+            if (value is string)
+            {
+                string text = (string)value;
+                int end = text.IndexOf('\0');
+                return end < 0 ? text : text.Substring(0, end);
+            }
+            if (value is int) return "0x" + ((int)value).ToString("x");
+            if (value is long) return "0x" + ((long)value).ToString("x");
+            if (value is string[]) return string.Join(@"\0", (string[])value);
+            var data = value as byte[];
+            if (data == null) throw new InvalidDataException("Unreadable mounted Amcache value");
+            if (data.Length > available / 2) return null;
+            const string digits = "0123456789ABCDEF";
+            var hex = new char[data.Length * 2];
+            for (int i = 0; i < data.Length; i++)
+            {
+                hex[i * 2] = digits[data[i] >> 4];
+                hex[i * 2 + 1] = digits[data[i] & 15];
+            }
+            return new string(hex);
+        }
+
+        private static AmcacheParseResult ReadMounted(string hivePath, AmcacheParseResult result)
+        {
+            string mount = "IRCOL_AMCACHE_" + Guid.NewGuid().ToString("N");
+            string mountFull = "HKU\\" + mount;
             OfflineHiveCopy copy = null;
-            bool mounted = false;
+            bool loaded = false;
             try
             {
-                copy = OfflineHiveCopy.Create(hivePath, result.ParserNotes);
-                if (copy == null) { result.FallbackUsed = true; return result; }
-                result.LogsSkipped = copy.LogsSkipped;
-                string loadErr;
-                if (!RunRegCommand("load \"" + mountKey + "\" \"" + copy.HivePath + "\"", out loadErr))
+                copy = OfflineHiveCopy.Create(hivePath, result.ParserNotes, cleanupNotes: result.OperationalNotes);
+                if (copy == null)
                 {
                     result.FallbackUsed = true;
-                    result.ParserNotes.Add("reg load failed for Amcache hive: " + Shorten(loadErr, 220));
+                    result.ParserNotes.Insert(0, "Amcache hive copy could not be made.");
                     return result;
                 }
-                mounted = true;
-
-                // Modern Amcache (Win10 1607+/Win11) stores programs under Root\InventoryApplication and
-                // files under Root\InventoryApplicationFile. Legacy hives (Win8/early Win10) used
-                // Root\Programs and Root\File. Query the modern branch first and fall back to legacy, so we
-                // are not silently empty on every current host (the legacy-only query was).
-                bool progOk = ParseProgramBranch(result, mountKey + "\\Root\\InventoryApplication");
-                if (!progOk) progOk = ParseProgramBranch(result, mountKey + "\\Root\\Programs");
-                bool fileOk = ParseFileBranch(result, mountKey + "\\Root\\InventoryApplicationFile");
-                if (!fileOk) fileOk = ParseFileBranch(result, mountKey + "\\Root\\File");
-
-                if (!progOk && !fileOk)
+                result.LogsSkipped = copy.LogsSkipped;
+                string loadErr;
+                bool loadTimedOut;
+                if (!ShimCacheParser.RunReg("load \"" + mountFull + "\" \"" + copy.HivePath + "\"", out loadErr, out loadTimedOut))
                 {
                     result.FallbackUsed = true;
-                    result.ParserNotes.Add("No Amcache program/file branch found (looked for modern Root\\InventoryApplication[File] and legacy Root\\Programs / Root\\File).");
+                    // A timeout or a reg.exe start failure is not a privilege problem.
+                    result.RegLoadFailed = !loadTimedOut && !loadErr.StartsWith(ShimCacheParser.RunFailure, StringComparison.Ordinal);
+                    result.ParserNotes.Insert(0, (result.RegLoadFailed ? "reg load failed for Amcache hive (admin?): " : "") + Shorten(loadErr, 200));
+                    if (loadTimedOut)
+                    {
+                        // The load may still complete if reg.exe did not exit, or the mount may be unreadable:
+                        // treat both as mounted so unload is attempted and a failed unload keeps the copy.
+                        loaded = loadErr.Contains(ShimCacheParser.ExitUnconfirmed);
+                        if (!loaded)
+                        {
+                            try { using (var key = Registry.Users.OpenSubKey(mount)) loaded = key != null; }
+                            catch (Exception) { loaded = true; }
+                        }
+                    }
+                    return result;
                 }
-                else if (result.Programs.Count == 0 && result.Files.Count == 0)
+                loaded = true;
+
+                var budget = new ReadBudget();
+#if INCLUDE_TESTS
+                if (WorkForTest > 0) budget.Work = WorkForTest;
+                if (OutputForTest > 0) budget.Output = OutputForTest;
+#endif
+                ReadBranches(result, branch =>
                 {
-                    result.FallbackUsed = true;
-                    result.ParserNotes.Add("Amcache branch present but empty after parsing; schema variant?");
+                    var map = new BranchMap(StringComparer.OrdinalIgnoreCase);
+                    try { return ReadMountedBranch(mount, branch, result, budget, map); }
+                    catch (Exception ex)
+                    {
+                        if (IsCritical(ex)) throw;
+                        budget.RecordFailure(ex);
+                        return map;
+                    }
+                }, () => budget.InvalidNames || budget.Failure != null);
+                if (budget.Failure != null)
+                {
+                    result.Incomplete = true;
+                    result.ParserNotes.Insert(0, "Amcache parser exception: " + budget.Failure);
                 }
+                if (!budget.Charge(0)) Limited(result, null);
+                ReportDepth(result, budget);
             }
             catch (Exception ex)
             {
+                if (IsCritical(ex)) throw;
                 result.FallbackUsed = true;
                 result.Incomplete = true;
-                result.ParserNotes.Add("Amcache parser exception: " + Shorten(ex.Message, 220));
+                result.ParserNotes.Insert(0, "Amcache parser exception: " + Shorten(ex.Message, 220));
             }
             finally
             {
                 try
                 {
-                    if (mounted)
+                    if (loaded)
                     {
                         string unloadErr;
-                        mounted = !RunRegCommand("unload \"" + mountKey + "\"", out unloadErr);
-                        if (mounted) copy.RecordUnloadFailure(mountKey, unloadErr, result.ParserNotes);
+                        bool timeout;
+                        loaded = !ShimCacheParser.RunReg("unload \"" + mountFull + "\"", out unloadErr, out timeout);
+                        if (loaded) copy.RecordUnloadFailure(mountFull, unloadErr, result.OperationalNotes);
                     }
                 }
-                finally { if (copy != null) copy.Cleanup(mounted, result.ParserNotes); }
+                finally { if (copy != null) copy.Cleanup(loaded, result.OperationalNotes); }
             }
 
             return result;
         }
 
-        // Returns true if the branch key existed and was queried (whether or not rows were extracted),
-        // false if the key is absent — so the caller can fall back to the other schema without flagging
-        // a hard failure.
-        private static bool ParseProgramBranch(AmcacheParseResult result, string branchKey)
+        private static void ReadBranches(AmcacheParseResult result, Func<string, BranchMap> read, Func<bool> failed = null)
         {
-            string output;
-            string error;
-            if (!RunRegQuery(branchKey, out output, out error))
-                return false;
+            var programs = read(@"Root\InventoryApplication") ?? read(@"Root\Programs");
+            if (programs != null) ParseProgramBranch(result, programs);
+            if (result.Incomplete) return;
+            var files = read(@"Root\InventoryApplicationFile") ?? read(@"Root\File");
+            if (files != null) ParseFileBranch(result, files);
+            if (result.Incomplete || (failed != null && failed()) || result.Programs.Count + result.Files.Count > 0) return;
+            result.FallbackUsed = true;
+            result.ParserNotes.Add(programs == null && files == null
+                ? @"No Amcache program/file branch found (looked for modern Root\InventoryApplication[File] and legacy Root\Programs / Root\File)."
+                : "Amcache branch present but empty after parsing; schema variant?");
+        }
 
-            var map = ParseRegQueryMap(output);
+        private static void ParseProgramBranch(AmcacheParseResult result, BranchMap map)
+        {
             foreach (var kv in map)
             {
                 var values = kv.Value;
@@ -161,17 +544,10 @@ namespace IR_Collect.Utils
                     ParserNote = "Program row reconstructed from Amcache program branch; fields vary by Windows build."
                 });
             }
-            return true;
         }
 
-        private static bool ParseFileBranch(AmcacheParseResult result, string branchKey)
+        private static void ParseFileBranch(AmcacheParseResult result, BranchMap map)
         {
-            string output;
-            string error;
-            if (!RunRegQuery(branchKey, out output, out error))
-                return false;
-
-            var map = ParseRegQueryMap(output);
             foreach (var kv in map)
             {
                 var values = kv.Value;
@@ -217,103 +593,236 @@ namespace IR_Collect.Utils
                     ParserNote = string.Join("; ", noteParts.ToArray())
                 });
             }
-            return true;
         }
 
-        private static Dictionary<string, Dictionary<string, string>> ParseRegQueryMap(string output)
+        private static void ReportDepth(AmcacheParseResult result, ReadBudget budget)
         {
-            var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrWhiteSpace(output))
-                return result;
-
-            string currentKey = null;
-            var lines = output.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
-            foreach (string raw in lines)
+            if (budget.InvalidNames)
             {
-                string line = raw ?? "";
-                if (line.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase))
+                result.Incomplete = true;
+                result.ParserNotes.Add("Invalid or duplicate Amcache registry names skipped.");
+            }
+            if (budget.Links > 0)
+            {
+                result.Incomplete = true;
+                result.ParserNotes.Add("Amcache symbolic link keys skipped: " + budget.Links);
+            }
+            if (budget.Skipped > 0)
+            {
+                result.Incomplete = true;
+                result.ParserNotes.Add("Amcache depth limit reached; skipped subtrees: " + budget.Skipped);
+            }
+        }
+
+        internal sealed class MountedKey : IDisposable
+        {
+            public RegistryKey Handle;
+            public uint SubKeys, MaxChild, Values, MaxName, MaxData;
+            public uint LinkType;
+            public Func<string[]> Children;
+            public Func<uint, int, string> NameAt;
+            public Func<string, ValueInfo> Query;
+            public Func<string, ValueInfo, object> Read;
+            public void Dispose() { if (Handle != null) Handle.Dispose(); }
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegOpenKeyEx(SafeRegistryHandle parent, string name, int options,
+            int access, out SafeRegistryHandle key);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegQueryValueEx(SafeRegistryHandle key, string name, IntPtr reserved,
+            out uint type, [Out] byte[] data, ref uint size);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegEnumValue(SafeRegistryHandle key, uint index, [Out] char[] name,
+            ref uint length, IntPtr reserved, IntPtr type, IntPtr data, IntPtr size);
+
+        internal struct ValueInfo
+        {
+            public uint Type, Size;
+        }
+
+        private static object ReadMountedValue(SafeRegistryHandle handle, string name, ValueInfo info)
+        {
+            uint size = info.Size, type;
+            var data = new byte[Math.Max(1u, size)];
+            int error = RegQueryValueEx(handle, name, IntPtr.Zero, out type, data, ref size);
+            if (error == 234) return null;
+            if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+            if (type != info.Type || size != info.Size) return null;
+            if (size == 0) data = new byte[0];
+            if (type == 4 && size == 4) return BitConverter.ToInt32(data, 0);
+            if (type == 11 && size == 8) return BitConverter.ToInt64(data, 0);
+            if ((type == 1 || type == 2 || type == 7) && size % 2 == 0)
+            {
+                string text = Encoding.Unicode.GetString(data);
+                if (type != 7) return text;
+                int end = text.IndexOf("\0\0", StringComparison.Ordinal);
+                return (end < 0 ? text : text.Substring(0, end)).TrimEnd('\0').Split('\0');
+            }
+            return data;
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegQueryInfoKey(SafeRegistryHandle key, IntPtr cls, IntPtr length,
+            IntPtr reserved, out uint children, out uint maxChild, IntPtr maxClass, out uint values,
+            out uint maxName, out uint maxData, IntPtr security, IntPtr written);
+
+        private static MountedKey OpenMounted(string mount, string path)
+        {
+#if INCLUDE_TESTS
+            if (OpenForTest != null) return OpenForTest(path);
+#endif
+            // OPEN_LINK protects only the last component of each open.
+            using (var root = Registry.Users.Handle)
+                return OpenComponent(root, (mount + "\\" + path).Split('\\'), 0);
+        }
+
+        private static MountedKey OpenComponent(SafeRegistryHandle parent, string[] parts, int index)
+        {
+            const int OpenLink = 8, KeyRead = 0x20019;
+            SafeRegistryHandle handle;
+            int error = RegOpenKeyEx(parent, parts[index], OpenLink, KeyRead, out handle);
+            var result = new MountedKey();
+            bool transferred = false;
+            try
+            {
+                if (error == 2) return null;
+                if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+                uint size = 0, type;
+                error = RegQueryValueEx(handle, "SymbolicLinkValue", IntPtr.Zero, out type, null, ref size);
+                if (error == 0 && type == 6) return new MountedKey { LinkType = type };
+                if (error != 0 && error != 2) throw new System.ComponentModel.Win32Exception(error);
+                if (index + 1 < parts.Length) return OpenComponent(handle, parts, index + 1);
+
+                error = RegQueryInfoKey(handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
+                    out result.SubKeys, out result.MaxChild, IntPtr.Zero, out result.Values,
+                    out result.MaxName, out result.MaxData, IntPtr.Zero, IntPtr.Zero);
+                if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+                var key = RegistryKey.FromHandle(handle);
+                result.Handle = key;
+                // Subkey names are bounded by Windows at 255 chars and we cap the count first.
+                result.Children = key.GetSubKeyNames;
+                char[] buffer = null;
+                result.NameAt = (i, capacity) =>
                 {
-                    currentKey = line.Trim();
-                    if (!result.ContainsKey(currentKey))
-                        result[currentKey] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    continue;
+                    if (buffer == null) buffer = new char[capacity];
+                    uint length = (uint)capacity;
+                    int code = RegEnumValue(handle, i, buffer, ref length, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                    if (code == 234) return null;
+                    if (code != 0) throw new System.ComponentModel.Win32Exception(code);
+                    return new string(buffer, 0, (int)length);
+                };
+                result.Query = name =>
+                {
+                    var info = new ValueInfo();
+                    int code = RegQueryValueEx(handle, name, IntPtr.Zero, out info.Type, null, ref info.Size);
+                    if (code != 0) throw new System.ComponentModel.Win32Exception(code);
+                    return info;
+                };
+                result.Read = (name, info) => ReadMountedValue(handle, name, info);
+                transferred = true;
+                return result;
+            }
+            finally
+            {
+                if (!transferred && handle != null) handle.Dispose();
+            }
+        }
+
+        private static BranchMap ReadMountedBranch(string mount, string branch, AmcacheParseResult result, ReadBudget budget, BranchMap map)
+        {
+            int remaining = 100000;
+#if INCLUDE_TESTS
+            if (KeyLimitForTest > 0) remaining = KeyLimitForTest;
+#endif
+            var pending = new Stack<Frame>();
+            pending.Push(new Frame { Name = branch, Length = branch.Length });
+            while (pending.Count > 0)
+            {
+                var item = pending.Pop();
+                string path = item.PathText();
+                // Child keys were charged before enumerating the parent.
+                if (!budget.Charge(item.Parent == null ? 1 : 0)) return Limited(result, map);
+                try
+                {
+                    using (var key = OpenMounted(mount, path))
+                    {
+                        if (key == null && item.Parent == null) return null;
+                        if (key == null) throw new IOException("Unreadable mounted Amcache subkey");
+                        if (item.Parent == null && (budget.Paths -= branch.Length) < 0) return Limited(result, map);
+                        remaining--;
+                        if (key.LinkType == 6) { budget.Links++; continue; }
+                        // Cached nk maxima are untrusted. Charge each actual value before allocation.
+                        if (key.Values > RegfKey.MaxValuesPerKey ||
+                            (item.Depth < 3 && key.SubKeys > remaining - pending.Count))
+                            return Limited(result, map);
+                        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        long bytes = 0;
+                        for (uint i = 0; i < key.Values; i++)
+                        {
+                            if (!budget.Charge(1)) return Limited(result, map);
+                            int capacity = Math.Min(RegfValueReader.MaxValueNameChars + 1, budget.Paths + 1);
+                            string name = key.NameAt(i, capacity);
+                            if (name == null || name.Length >= capacity) return Limited(result, map);
+                            budget.Paths -= name.Length;
+                            if (name.IndexOf('\0') >= 0 || !names.Add(name)) { budget.InvalidNames = true; continue; }
+                            var info = key.Query(name);
+                            if (info.Size > RegfValueReader.MaxValueDataBytes ||
+                                (bytes += info.Size) > RegfKey.MaxValueDataBytesPerKey) return Limited(result, map);
+                            var kind = (RegistryValueKind)info.Type;
+                            if (kind != RegistryValueKind.String && kind != RegistryValueKind.ExpandString &&
+                                kind != RegistryValueKind.MultiString && kind != RegistryValueKind.Binary &&
+                                kind != RegistryValueKind.DWord && kind != RegistryValueKind.QWord) continue;
+                            if (kind == RegistryValueKind.Binary && info.Size * 2L > budget.Output)
+                                return Limited(result, map);
+                            object raw = key.Read(name, info);
+                            if (raw == null) return Limited(result, map);
+                            string text = FormatValue(raw, budget.Output);
+                            if (text == null || (budget.Output -= text.Length) < 0) return Limited(result, map);
+                            values[name] = text;
+                        }
+                        if (values.Count > 0)
+                        {
+                            if ((budget.Paths -= path.Length) < 0) return Limited(result, map);
+                            map.Add(path, values);
+                        }
+                        if (item.Depth == 3)
+                        {
+                            budget.Skipped += key.SubKeys;
+                            continue;
+                        }
+                        if (!budget.Charge(key.SubKeys)) return Limited(result, map);
+                        var children = key.Children();
+                        var siblings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        int available = remaining - pending.Count;
+                        if (children.Length > available) Limited(result, map);
+                        int retained = 0;
+                        for (int i = 0; i < Math.Min(available, children.Length); i++)
+                        {
+                            string child = children[i];
+                            if (!ValidChildName(child) || !siblings.Add(child))
+                            {
+                                budget.InvalidNames = true;
+                                continue;
+                            }
+                            if (!FitsChildPath(item.Length, child.Length) || (budget.Paths -= child.Length) < 0)
+                                return Limited(result, map);
+                            children[retained++] = child;
+                        }
+                        while (retained > 0)
+                        {
+                            string child = children[--retained];
+                            pending.Push(new Frame { Parent = item, Name = child, Depth = item.Depth + 1,
+                                Length = item.Length + 1 + child.Length });
+                        }
+                    }
                 }
-                if (string.IsNullOrWhiteSpace(currentKey))
-                    continue;
-
-                string trimmed = line.Trim();
-                if (string.IsNullOrWhiteSpace(trimmed))
-                    continue;
-
-                int kindIndex = IndexOfRegistryType(trimmed);
-                if (kindIndex <= 0)
-                    continue;
-
-                string valueName = trimmed.Substring(0, kindIndex).Trim();
-                string rest = trimmed.Substring(kindIndex).Trim();
-                int dataSep = rest.IndexOf(' ');
-                string valueData = dataSep >= 0 ? rest.Substring(dataSep + 1).Trim() : "";
-                if (string.IsNullOrEmpty(valueName))
-                    valueName = "(Default)";
-
-                result[currentKey][valueName] = valueData;
+                catch (Exception ex) { if (IsCritical(ex)) throw; budget.RecordFailure(ex); }
             }
-            return result;
-        }
-
-        private static int IndexOfRegistryType(string text)
-        {
-            string[] kinds = new[] { "REG_SZ", "REG_EXPAND_SZ", "REG_DWORD", "REG_QWORD", "REG_BINARY", "REG_MULTI_SZ" };
-            int min = -1;
-            foreach (string kind in kinds)
-            {
-                int idx = text.IndexOf(kind, StringComparison.OrdinalIgnoreCase);
-                if (idx < 0) continue;
-                if (min < 0 || idx < min) min = idx;
-            }
-            return min;
-        }
-
-        private static bool RunRegQuery(string keyPath, out string output, out string error)
-        {
-            var psi = new ProcessStartInfo(IR_Collect.Collector.CommandHelper.ResolveSystemTool("reg"), "query \"" + keyPath + "\" /s")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            IR_Collect.Collector.CommandHelper.ApplyNoDefaultCurrentDirectoryInExePath(psi);
-            using (var p = Process.Start(psi))
-            {
-                output = p.StandardOutput.ReadToEnd();
-                error = p.StandardError.ReadToEnd();
-                p.WaitForExit();
-                return p.ExitCode == 0;
-            }
-        }
-
-        private static bool RunRegCommand(string command, out string stdErr)
-        {
-            var psi = new ProcessStartInfo(IR_Collect.Collector.CommandHelper.ResolveSystemTool("reg"), command)
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            IR_Collect.Collector.CommandHelper.ApplyNoDefaultCurrentDirectoryInExePath(psi);
-            using (var p = Process.Start(psi))
-            {
-                p.StandardOutput.ReadToEnd();
-                stdErr = p.StandardError.ReadToEnd();
-                p.WaitForExit();
-                return p.ExitCode == 0;
-            }
+            return map;
         }
 
         private static string Pick(Dictionary<string, string> map, params string[] keys)

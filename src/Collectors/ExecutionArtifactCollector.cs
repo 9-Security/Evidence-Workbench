@@ -416,13 +416,8 @@ namespace IR_Collect.Collectors
             try
             {
                 AmcacheParseResult parsed = AmcacheParser.ParseHive(hivePath);
+                bool incomplete = ReportAmcacheNotes(parsed, Console.WriteLine, message => Logger.Warning(message));
                 ExecutionArtifactCsvWriter.WriteAmcacheCsvs(parsed, programsCsv, filesCsv);
-                bool incomplete = parsed.Failed;
-                foreach (string note in parsed.ParserNotes)
-                {
-                    Console.WriteLine("    ! Amcache structured CSV: " + note);
-                    Logger.Warning("Amcache structured CSV: " + note);
-                }
                 if (incomplete) return false;
                 Console.WriteLine("    + Amcache structured CSV exported.");
                 return true;
@@ -433,6 +428,16 @@ namespace IR_Collect.Collectors
                 Logger.Warning("ExecutionArtifactCollector.AmcacheStructured: " + ex.Message);
                 return false;
             }
+        }
+
+        internal static bool ReportAmcacheNotes(AmcacheParseResult parsed, Action<string> print, Action<string> log)
+        {
+            foreach (string note in parsed.OperationalNotes.Concat(parsed.ParserNotes))
+            {
+                print("    ! Amcache structured CSV: " + note);
+                log("Amcache structured CSV: " + note);
+            }
+            return parsed.Failed || parsed.OperationalNotes.Count != 0;
         }
 
         private static bool CollectSrum(string executionDir)

@@ -91,7 +91,7 @@ namespace IR_Collect.Utils
             {
                 if (suffix == ".idx")
                 {
-                    if (ProbeCompanion(source, suffix)) notes.Add(SparseNote);
+                    if (HasCompanion(source, suffix)) notes.Add(SparseNote);
                     return;
                 }
                 bool found = Probe(current, destination, true, ref remaining);
