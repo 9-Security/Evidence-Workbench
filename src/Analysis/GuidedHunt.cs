@@ -138,6 +138,8 @@ namespace IR_Collect.Analysis
             AddPrivatePortRule(c, result, facts);
             AddSuspiciousExecutionPathRule(result, facts);
             AddEventLogClearedRule(result, facts);
+            AddMediaRule(result, facts);
+            AddAntiForRule(result, facts);
             EvaluateUnixRules(result, facts);
 
             if (result.RuleMatches.Count == 0)
@@ -602,9 +604,9 @@ namespace IR_Collect.Analysis
             }
         }
 
-        private static string BuildEvidenceLine(Fact fact, bool unix = false, Func<Fact, string> modules = null)
+        private static string BuildEvidenceLine(Fact fact, bool unix = false, Func<Fact, string> modules = null, bool utc = false)
         {
-            string time = FactTimeMetadata.HasUsableTime(fact.Time) ? fact.Time.ToString("o") : "(time unavailable)";
+            string time = FactTimeMetadata.HasUsableTime(fact.Time) ? (utc && fact.Time.Kind != DateTimeKind.Unspecified ? HuntUtc(fact.Time) : fact.Time).ToString("o") : "(time unavailable)";
             string user = FirstEntity(fact, "User");
             if (string.IsNullOrWhiteSpace(user))
                 user = FirstEntity(fact, "TargetUser");
@@ -622,7 +624,7 @@ namespace IR_Collect.Analysis
 
             string detail = fact.Details ?? "";
             if (detail.Length > 120)
-                detail = detail.Substring(0, 117) + "...";
+                detail = (utc ? ClipHuntText(detail, 117) : detail.Substring(0, 117)) + "...";
 
             var parts = new List<string>();
             parts.Add(time);
@@ -641,6 +643,7 @@ namespace IR_Collect.Analysis
                 parts.Add("path=" + (unix ? QuoteUnixEvidence(path) : path));
             if (!string.IsNullOrWhiteSpace(detail))
                 parts.Add("detail=" + (unix ? UntrustedText.SanitizeUtf8String(detail).Replace(" | ", " \u00a6 ") : detail));
+            if (utc) return string.Join(" | ", parts.Select(BoundedWindowsEvidence));
             return string.Join(" | ", parts.ToArray());
         }
 

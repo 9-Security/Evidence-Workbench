@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- Guided Hunt adds external volume access (GH-USB-001) and anti-forensic tool leads (GH-ANTIFOR-001).
+
 - Raw `$J` analysis keeps up to 150,000 older create, delete and rename records with CLOSE alongside the newest 50,000 records and reports exact retention and omission counts.
 - Added offline SAM local account timestamps and built-in group membership facts for Windows trees and archives.
 - Tree, ZIP and folder analysis now reads Amcache without elevation through the built-in read-only hive reader with in-memory log replay. Reader failures and incomplete dirty hive replay can fall back to `reg load` on a copy. Both paths emit stable hive-relative `RegistryKey` values.
