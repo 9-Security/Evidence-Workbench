@@ -14,10 +14,15 @@ namespace IR_Collect.Analysis
                 .Take(limit).ToArray()).Replace('"', '\'');
         }
 
+        private static DateTime HuntUtc(DateTime time)
+        {
+            return time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : DateTime.SpecifyKind(time, DateTimeKind.Utc);
+        }
+
         private sealed class HuntGroup
         {
             public string Name, Label = "";
-            public int Count, Strength;
+            public int Count;
             public DateTime First = DateTime.MaxValue, Last = DateTime.MinValue;
             public readonly SortedSet<string> Seen = new SortedSet<string>();
             public readonly List<Fact> Recent = new List<Fact>();
@@ -26,12 +31,13 @@ namespace IR_Collect.Analysis
             {
                 Count++;
                 if (source != "" && Seen.Count < limit) Seen.Add(source);
-                if (FactTimeMetadata.HasUsableTime(f.Time))
+                DateTime utc = HuntUtc(f.Time);
+                if (FactTimeMetadata.HasUsableTime(utc))
                 {
-                    if (f.Time < First) First = f.Time;
-                    if (f.Time > Last) Last = f.Time;
+                    if (utc < First) First = utc;
+                    if (utc > Last) Last = utc;
                 }
-                int i = Recent.FindIndex(x => x.Time < f.Time);
+                int i = Recent.FindIndex(x => HuntUtc(x.Time) < utc);
                 if (i < 0) i = Recent.Count;
                 if (i >= 8) return;
                 if (Recent.Count == 8) Recent.RemoveAt(7);
@@ -41,7 +47,7 @@ namespace IR_Collect.Analysis
             public string Range()
             {
                 return First > Last ? "time unavailable" :
-                    First.ToUniversalTime().ToString("o") + " to " + Last.ToUniversalTime().ToString("o");
+                    First.ToString("o") + " to " + Last.ToString("o");
             }
         }
 
@@ -51,7 +57,7 @@ namespace IR_Collect.Analysis
             foreach (Fact f in ordered.Take(200))
             {
                 match.FactIds.Add(f.Id ?? "");
-                if (match.Evidence.Count < 8) match.Evidence.Add(HuntText(BuildEvidenceLine(f), 512));
+                if (match.Evidence.Count < 8) match.Evidence.Add(HuntText(BuildEvidenceLine(f, utc: true), 512));
             }
             if (total > 200) match.Explanation += " Fact IDs limited to 200.";
         }
@@ -125,8 +131,10 @@ namespace IR_Collect.Analysis
             var examples = Enumerable.Range(0, 8).SelectMany(i => volumes.Where(g => g.Recent.Count > i)
                 .Select(g => g.Recent[i])).Take(8);
             HuntEvidence(match, examples.Concat(ids).Distinct(), total);
-            AddHypothesis(result, "GH-HYP-USB", "Review volume access", "Which devices were connected at these times?",
-                "Drive letters can be reassigned.", new[] { match.Id }, new[] { "media" });
+            AddHypothesis(result, "GH-HYP-USB", "Establish what moved over external media",
+                "Which devices were connected when these files were opened, and were company files copied to or from them?",
+                "Shortcuts and Jump Lists keep the volume serial, label and drive type of the media a file was opened from, even after the device is gone; they show access, not copy direction, so USN records, ShellBags and device logs are needed to decide whether data left the host.",
+                new[] { match.Id }, new[] { "exfiltration", "removable-media", "usb" });
             result.RuleMatches.Add(match);
         }
 
@@ -151,7 +159,7 @@ namespace IR_Collect.Analysis
             Match m = InstallerName.Match(name);
             if (!m.Success) return null;
             return (m.Groups[1].Success ? "CCleaner" : m.Groups[2].Success ? "Eraser" :
-                m.Groups[3].Success ? "BleachBit" : "PrivaZer") + " (installer)";
+                m.Groups[3].Success ? "BleachBit" : "PrivaZer") + " installer";
         }
 
         // Restrict matches to command positions and complete executable tokens.
@@ -186,9 +194,26 @@ namespace IR_Collect.Analysis
             }
         }
 
+        private sealed class ToolGroup
+        {
+            public string Name;
+            public int Strength;
+            public readonly HuntGroup Runs = new HuntGroup();
+            public readonly HuntGroup Presence = new HuntGroup();
+
+            public string Summary()
+            {
+                bool ran = Runs.Count > 0;
+                HuntGroup main = ran ? Runs : Presence;
+                return Name + (ran ? " executed " : " present ") + main.Range() +
+                    " (sources " + string.Join(",", main.Seen) +
+                    (ran && Presence.Count > 0 ? "; also present in " + string.Join(",", Presence.Seen) : "") + ")";
+            }
+        }
+
         private static void AddAntiForRule(GuidedHuntResult result, List<Fact> facts)
         {
-            var groups = new Dictionary<string, HuntGroup>();
+            var groups = new Dictionary<string, ToolGroup>();
             var execution = new List<Fact>();
             var presence = new List<Fact>();
             int total = 0;
@@ -208,7 +233,7 @@ namespace IR_Collect.Analysis
                         string name = CatalogueTool(FirstEntity(f, field));
                         if (name == null) continue;
                         bool cleaner = name.EndsWith("(cleaner)");
-                        hits[name] = name.EndsWith("(installer)") ? 1 : inventory ? (cleaner ? 1 : 2) : (cleaner ? 3 : 4);
+                        hits[name] = name.EndsWith(" installer", StringComparison.Ordinal) ? 1 : inventory ? (cleaner ? 1 : 2) : (cleaner ? 3 : 4);
                     }
                 }
                 if (source == "Process" || source == "EventLog")
@@ -216,13 +241,13 @@ namespace IR_Collect.Analysis
                 if (hits.Count == 0) continue;
                 foreach (var hit in hits)
                 {
-                    HuntGroup group;
-                    if (!groups.TryGetValue(hit.Key, out group)) groups[hit.Key] = group = new HuntGroup { Name = hit.Key };
-                    group.Record(f, source, 9);
+                    ToolGroup group;
+                    if (!groups.TryGetValue(hit.Key, out group)) groups[hit.Key] = group = new ToolGroup { Name = hit.Key };
+                    (inventory ? group.Presence : group.Runs).Record(f, source, 9);
                     group.Strength = Math.Max(group.Strength, hit.Value);
                 }
                 total++;
-                var bucket = hits.Values.Max() >= 3 ? execution : presence;
+                var bucket = inventory ? presence : execution;
                 if (bucket.Count < 200) bucket.Add(f);
             }
             if (total == 0) return;
@@ -230,13 +255,16 @@ namespace IR_Collect.Analysis
             var match = CreateMatch("GH-ANTIFOR-001", "Anti-forensic or secure-deletion tool use",
                 strength == 4 ? "High" : strength >= 2 ? "Medium" : "Low", "Defense Evasion",
                 "T1070.004", "Indicator Removal: File Deletion", "GH-HYP-ANTIFOR");
-            match.Summary = string.Join("; ", groups.Values.OrderByDescending(g => g.Strength).ThenBy(g => g.Name)
-                .Take(6).Select(g => g.Name + (g.Strength >= 3 ? " executed " : " present ") +
-                    string.Join(",", g.Seen) + " " + g.Range()));
+            match.Summary = groups.Count + " tool group(s) from " + total + " fact(s): " +
+                string.Join("; ", groups.Values.OrderByDescending(g => g.Strength).ThenBy(g => g.Name)
+                    .Take(6).Select(g => g.Summary())) +
+                (groups.Count > 6 ? " (+" + (groups.Count - 6) + " more tools)" : "");
             match.Explanation = "Cleaners such as CCleaner are common legitimate software. Tool and command records cannot establish deletion. Correlate this lead with deletions in USN, log clears (GH-LOGCLEAR-001) and the case timeline.";
             HuntEvidence(match, execution.Concat(presence), total);
-            AddHypothesis(result, "GH-HYP-ANTIFOR", "Review tool activity", "Does the timeline fit routine maintenance?",
-                "Inventory alone cannot establish execution.", new[] { match.Id }, new[] { "anti-forensic" });
+            AddHypothesis(result, "GH-HYP-ANTIFOR", "Determine what the cleanup tool removed",
+                "When was the wiping or cleaning tool run, by whom, and which files, logs or histories disappeared around that time?",
+                "Secure-deletion and cleaning tools are used to destroy evidence after data theft or an intrusion; their run times bound the period in which records went missing, but routine maintenance can produce the same records.",
+                new[] { match.Id }, new[] { "anti-forensic", "defense-evasion", "file-deletion" });
             result.RuleMatches.Add(match);
         }
     }

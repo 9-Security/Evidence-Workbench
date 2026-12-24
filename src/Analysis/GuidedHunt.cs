@@ -604,9 +604,9 @@ namespace IR_Collect.Analysis
             }
         }
 
-        private static string BuildEvidenceLine(Fact fact, bool unix = false, Func<Fact, string> modules = null)
+        private static string BuildEvidenceLine(Fact fact, bool unix = false, Func<Fact, string> modules = null, bool utc = false)
         {
-            string time = FactTimeMetadata.HasUsableTime(fact.Time) ? fact.Time.ToString("o") : "(time unavailable)";
+            string time = FactTimeMetadata.HasUsableTime(fact.Time) ? (utc ? HuntUtc(fact.Time) : fact.Time).ToString("o") : "(time unavailable)";
             string user = FirstEntity(fact, "User");
             if (string.IsNullOrWhiteSpace(user))
                 user = FirstEntity(fact, "TargetUser");

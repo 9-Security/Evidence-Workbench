@@ -45,6 +45,35 @@ namespace IR_Collect.Tests
         private static bool GuidedHunt_tools()
         {
             const string rule = "GH-ANTIFOR-001";
+            var shim = HuntInput("ShimCache", "Path", "ccsetup504.exe");
+            var run = HuntInput("Prefetch", "FileName", "ccsetup504.exe");
+            var instant = new DateTime(2015, 3, 25, 14, 0, 0, DateTimeKind.Utc);
+            shim.Time = instant.ToLocalTime();
+            // Place the run between the UTC instant and the local wall clock on non-UTC hosts.
+            run.Time = instant.AddTicks((shim.Time.Ticks - instant.Ticks) / 2);
+            var store = new FactStore();
+            store.AppendFacts(new[] { shim, run });
+            var mixed = GuidedHuntPack.Evaluate(new CaseData { FactStore = store }, true).RuleMatches.Single(m => m.Id == rule);
+            string stamp = run.Time.ToString("o");
+            if (mixed.Severity != "Low" || !mixed.Summary.Contains("CCleaner installer executed " + stamp +
+                " to " + stamp + " (sources Prefetch; also present in ShimCache)")) return false;
+
+            var local = VolumeInput("removable", "12345678");
+            var other = VolumeInput("removable", "12345678");
+            local.Time = shim.Time;
+            other.Time = DateTime.SpecifyKind(run.Time, DateTimeKind.Unspecified);
+            var media = MediaMatch(local, other);
+            var first = instant <= run.Time ? instant : run.Time;
+            var last = instant <= run.Time ? run.Time : instant;
+            if (!media.Summary.Contains(first.ToString("o") + " to " + last.ToString("o")) ||
+                !media.Evidence.First().StartsWith(last.ToString("o"))) return false;
+
+            var many = new FactStore();
+            many.AppendFacts(new[] { "eraser", "sdelete", "bleachbit", "privazer", "ccleaner", "setmace", "ccsetup504" }
+                .Select(n => HuntInput("ShimCache", "Path", n + ".exe")).ToList());
+            var summary = GuidedHuntPack.Evaluate(new CaseData { FactStore = many }, true).RuleMatches.Single(m => m.Id == rule).Summary;
+            if (!summary.StartsWith("7 tool group(s) from 7 fact(s): ") || !summary.Contains("installer present") ||
+                !summary.EndsWith("(+1 more tools)")) return false;
             foreach (string source in new[] { "Prefetch", "BAM", "Amcache", "ShimCache" })
             foreach (string name in new[] { "eraser.exe", "setmace.exe", "ccleaner.exe" })
             {
