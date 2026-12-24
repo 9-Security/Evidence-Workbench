@@ -483,6 +483,28 @@ Auth and Event share a 64-file selector: System 32, Login 16, Other 16. Unused s
 
 Within each class, select one file from every family, then each family's second file, and so on. Families sort by numeric UID, then path (ordinal ignore case). Each family sorts active first, then archives by descending filename time, with unparseable archive times last. Read the newest System file, the newest file of every Login family, the remaining System files, older Login files by round, and Other files last. Files that extraction moved to `__longpath__` are classified, ordered and linked by their original archive path from `uac_archive_entries.csv`; the hash in the folder name must match that path. Without an index entry the hash is compared against the journald directories of the other files, for collections unpacked by another tool. Without a match they are Other, with a warning. Family order remains newest first so work-budget stops preferentially omit older archives. Selection is O(n log n); work budgets are unchanged. File-cap warnings include total unread files, System/Login/Other counts and the first five skipped paths; skipped files are registered with the work budget. Enumeration errors warn in both derivers. Known limit: users with UID 65536 or higher (including directory service accounts) share the Other quota with subordinate UIDs and are read last, so a work-budget stop affects them first.
 
+### Files opened from removable, optical or non-system volumes (GH-USB-001)
+
+**Inputs.** Tree or ZIP RecentFiles and JumpList facts with DriveType. Live collections do not normalize shortcuts and live Jump Lists lack volume fields. Group by drive type and upper-case serial. Fixed C: paths (Path or LocalBasePath) establish system serials. A different fixed drive qualifies only with a known, different serial and a nonempty system set.
+
+| Observation | Severity |
+|---|---|
+| Removable, CD-ROM or qualifying non-system fixed volume | Medium |
+
+**Limits.** T1052.001 is an investigation lead. Access cannot establish copy direction or distinguish a second internal disk. Check USN, ShellBags and device logs. Track 256 matching volumes and 256 system serials (disable fixed inference on system overflow). Show the earliest five volumes, three letters each, quoted labels up to 32 characters, counts and UTC ranges. Missing serials group together by type. Eight newest-first examples rotate across volumes. Retain up to 200 fact IDs.
+
+### Anti-forensic or secure-deletion tool use (GH-ANTIFOR-001)
+
+**Inputs.** Exact FileName or Path basenames from Prefetch, BAM, DAM, Process, UserAssist and SRUMApp indicate execution. Amcache and ShimCache indicate presence. Versioned CCSetup, Eraser and BleachBit installers and PrivaZer installers indicate presence even in execution sources. Process and EventLog CommandLine matches cover cipher /w:, SDelete, USN journal deletion, shadow or backup catalog deletion and event log clearing commands.
+
+| Strongest observation | Severity |
+|---|---|
+| Eraser, SDelete, Timestomp or SetMACE execution, or command match | High |
+| BleachBit, CCleaner or PrivaZer execution, or wiper or timestamp tool presence | Medium |
+| Cleaner presence or installers alone | Low |
+
+**Limits.** T1070.004 is a lead. Legitimate maintenance can explain these records. Check USN, GH-LOGCLEAR-001 and the timeline. Compare basenames up to 255 characters and scan up to 32,768 command characters. Command matching uses token patterns, without shell expansion or 4104 script text. Show six strongest tools with sources and UTC ranges, eight execution-first examples and up to 200 fact IDs.
+
 ### Loaded modules (GH-MODULE-SIDELOAD-001)
 
 **Collection.** Live collection writes `loaded_modules.csv` (PID, ProcessName, ProcessPath, ModulePath, ModuleName, SHA256, SignatureStatus, Signer, FileVersion, CompanyName) after `process_list.csv`, so the process list is taken exactly as before. Modules are enumerated with a Toolhelp snapshot (`TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32`, at most four attempts on `ERROR_BAD_LENGTH`), with `Process.Modules` as a fallback. PIDs 0 and 4 are skipped and snapshot entries must belong to the requested PID. Architecture is queried with limited process access.

@@ -138,6 +138,8 @@ namespace IR_Collect.Analysis
             AddPrivatePortRule(c, result, facts);
             AddSuspiciousExecutionPathRule(result, facts);
             AddEventLogClearedRule(result, facts);
+            AddMediaRule(result, facts);
+            AddAntiForRule(result, facts);
             EvaluateUnixRules(result, facts);
 
             if (result.RuleMatches.Count == 0)

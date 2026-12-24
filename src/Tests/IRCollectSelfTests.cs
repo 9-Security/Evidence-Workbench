@@ -438,6 +438,8 @@ namespace IR_Collect.Tests
             failed += RunOne("Prefetch_handles_v23_and_malformed_inputs", Prefetch_handles_v23_and_malformed_inputs, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_prefetch_dll_sideload", GuidedHunt_flags_prefetch_dll_sideload, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_execution_from_suspicious_path", GuidedHunt_flags_execution_from_suspicious_path, sb) ? 0 : 1;
+            failed += RunOne("GuidedHunt_media", GuidedHunt_media, sb) ? 0 : 1;
+            failed += RunOne("GuidedHunt_tools", GuidedHunt_tools, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_event_log_cleared", GuidedHunt_flags_event_log_cleared, sb) ? 0 : 1;
             failed += RunOne("JsonText_roundtrip", JsonText_roundtrip, sb) ? 0 : 1;
             failed += RunOne("JsonText_contract", JsonText_contract, sb) ? 0 : 1;
@@ -1969,13 +1971,13 @@ namespace IR_Collect.Tests
                 cw.FactStore = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(cw);
                 var wkstnRules = RuleIdSet(IR_Collect.Analysis.GuidedHuntPack.Evaluate(cw, true));
                 foreach (string id in new[] { "GH-EXEC-SUSPATH-001", "GH-AUTORUN-001", "GH-SMB-001", "GH-LOGCLEAR-001" })
-                    if (!wkstnRules.Contains(id)) return false;
+                    if (wkstnRules.Count != 4 || !wkstnRules.Contains(id)) return false;
 
                 var cs = IR_Collect.Analysis.CaseManager.LoadCaseFromFolder(srv);
                 cs.FactStore = IR_Collect.Analysis.Correlation.FactStore.BuildFromCase(cs);
                 var srvRules = RuleIdSet(IR_Collect.Analysis.GuidedHuntPack.Evaluate(cs, true));
                 foreach (string id in new[] { "GH-EXEC-SUSPATH-001", "GH-LOGCLEAR-001" })
-                    if (!srvRules.Contains(id)) return false;
+                    if (srvRules.Count != 2 || !srvRules.Contains(id)) return false;
 
                 // The dropped binary's SHA-1 must tie the two hosts together as a shared entity.
                 const string sharedHash = "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3";
