@@ -76,7 +76,7 @@ namespace IR_Collect.Analysis.Correlation
     public static class FactStoreBuildCoordinator
     {
         public const string CacheSchema = "fact_store_build_cache_v1";
-        internal const int WindowsRulesRevision = 15;
+        internal const int WindowsRulesRevision = 20;
         private const string CacheFileName = "fact_store_build_cache_v1.json.gz";
         private const long MaxCompressedCacheBytes = 1024L * 1024L * 1024L;
         private const long MaxDecompressedCacheBytes = 4L * 1024L * 1024L * 1024L;
@@ -241,6 +241,7 @@ namespace IR_Collect.Analysis.Correlation
                 return;
             AddTreeHiveLogCandidates(c, records, c.WindowsTree.SystemHivePath);
             AddTreeHiveLogCandidates(c, records, c.WindowsTree.SoftwareHivePath);
+            AddTreeHiveLogCandidates(c, records, c.WindowsTree.SamHivePath);
             if (c.WindowsTree.UserHives != null)
             {
                 for (int i = 0; i < c.WindowsTree.UserHives.Count; i++)
@@ -269,7 +270,7 @@ namespace IR_Collect.Analysis.Correlation
             if (string.IsNullOrEmpty(hivePath))
                 return;
             foreach (IR_Collect.Utils.Regf.RegfLogFingerprintCandidate cand in
-                IR_Collect.Utils.Regf.RegfLogReplay.EnumerateCandidateLogsForFingerprint(hivePath))
+                IR_Collect.Utils.Regf.RegfLogReplay.EnumerateCandidateLogsForFingerprint(hivePath, hivePath == c.WindowsTree.SamHivePath))
             {
                 if (cand == null || string.IsNullOrEmpty(cand.Path))
                     continue;
@@ -787,7 +788,9 @@ namespace IR_Collect.Analysis.Correlation
             if (name.EndsWith(".LOG1", StringComparison.OrdinalIgnoreCase) ||
                 name.EndsWith(".LOG2", StringComparison.OrdinalIgnoreCase))
                 name = name.Substring(0, name.Length - 5);
-            return string.Equals(name, "SYSTEM", StringComparison.OrdinalIgnoreCase) ||
+            return string.Equals(name, "SAM", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "SAM.LOG", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "SYSTEM", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "SOFTWARE", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "NTUSER.DAT", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "UsrClass.dat", StringComparison.OrdinalIgnoreCase);

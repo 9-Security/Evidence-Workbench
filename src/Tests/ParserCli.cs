@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using IR_Collect.Analysis;
+using IR_Collect.Analysis.Correlation;
 using IR_Collect.Collectors;
 using IR_Collect.MFT;
 using IR_Collect.Utils;
@@ -31,6 +33,26 @@ namespace IR_Collect.Tests
             {
                 o.WriteLine("{\"ok\":false,\"kind\":" + J(kind) + ",\"file\":" + J(file) + ",\"error\":\"file not found\"}");
                 return 2;
+            }
+
+            if (string.Equals(kind, "sam", StringComparison.OrdinalIgnoreCase))
+            {
+                var tree = new WindowsTree { SamHivePath = Path.GetFullPath(file), SamHiveOriginalPath = file };
+                var store = new FactStore();
+                TreeRegistryFacts.Load(new CaseData { WindowsTree = tree }, store);
+                var rows = new List<string>();
+                foreach (var fact in store.Facts)
+                {
+                    var entities = new List<string>();
+                    foreach (var entity in fact.EntityRefs)
+                        entities.Add("{\"type\":" + J(entity.Type) + ",\"value\":" + J(entity.Value) + "}");
+                    string time = FactTimeMetadata.HasUsableTime(fact.Time) ? J(fact.Time.ToString("o")) : "null";
+                    rows.Add("{\"time\":" + time + ",\"action\":" + J(fact.Action) +
+                        ",\"entities\":[" + string.Join(",", entities) + "],\"details\":" + J(fact.Details) + "}");
+                }
+                o.WriteLine("{\"kind\":\"sam\",\"ok\":" + (store.NormalizationIncomplete ? "false" : "true") +
+                    ",\"facts\":[" + string.Join(",", rows) + "]}");
+                return store.NormalizationIncomplete ? 1 : 0;
             }
 
             // MFT/SRUM/Amcache parse a container file via their own readers (not a flat byte[]) and can

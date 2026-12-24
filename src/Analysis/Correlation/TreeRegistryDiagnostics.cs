@@ -238,7 +238,7 @@ namespace IR_Collect.Analysis.Correlation
         internal static bool IsLoaderWarning(string warning)
         {
             if (string.IsNullOrEmpty(warning)) return false;
-            if (warning.StartsWith(SkipsWarningPrefix, StringComparison.OrdinalIgnoreCase) ||
+            if (warning == SamWarning || warning.StartsWith(SkipsWarningPrefix, StringComparison.OrdinalIgnoreCase) ||
                 warning.StartsWith(LogsAppliedWarningPrefix, StringComparison.OrdinalIgnoreCase))
                 return true;
             int i = 0;
@@ -270,10 +270,11 @@ namespace IR_Collect.Analysis.Correlation
             string logsAppliedNotice = BuildLogsAppliedNotice();
             string dirtyWarning = BuildDirtyWarning();
             string summary = BuildSummaryWarning();
-            if (logsAppliedNotice == null && dirtyWarning == null && string.IsNullOrEmpty(summary))
+            if (!_samIncomplete && logsAppliedNotice == null && dirtyWarning == null && string.IsNullOrEmpty(summary))
                 return;
             lock (data.LoadWarnings)
             {
+                if (_samIncomplete) data.LoadWarnings.Add(SamWarning);
                 if (logsAppliedNotice != null)
                     data.LoadWarnings.Add(logsAppliedNotice);
                 if (dirtyWarning != null)
