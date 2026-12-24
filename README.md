@@ -112,19 +112,19 @@ If you need **fast collection, timelines, cross-source and cross-host correlatio
 
 ## Evidence Workbench and HostWitness
 
-nine-security maintains two tools meant to be used together. Evidence Workbench answers **how far an incident reaches**; [HostWitness](https://github.com/9-Security/HostWitness) answers **what happened on one Windows host**.
+nine-security maintains two tools meant to be used together. Evidence Workbench answers **how far an incident reaches**; [HostWitness](https://github.com/9-Security/HostWitness) answers **what is happening on one Windows host, and what happened there**, by running on that host.
 
 | | Evidence Workbench | HostWitness |
 |---|---|---|
-| Question it answers | Which hosts are in scope, how the attacker moved, what was not collected | What happened on this host, and which activity looks suspicious |
+| Question it answers | Which hosts are in scope, how the attacker moved, what was not collected | What is running on this host right now, what happened on it, and which activity looks suspicious |
 | Conclusions | Facts only; its Guided Hunt rules are hints for scoping, not verdicts | Detections: Sigma rules and correlation hunts, gathered in the Detections tab |
-| Collection | Portable on-scene collector (one EXE, .NET Framework 4.5, Windows 7 and later) | Live view of the host it runs on; its remote collection agent is in maintenance mode |
+| Where it runs | Collects on scene (one portable EXE, .NET Framework 4.5, Windows 7 and later); the analysis runs on any machine | On the host under investigation, while it runs: processes, network connections, ETW and event logs live, on-disk artifacts read raw or through VSS. Its remote collection agent is in maintenance mode |
 | Scope | Many hosts: Windows, plus Linux and macOS through UAC | One Windows 10/11 host |
 
 - **Use Evidence Workbench** to collect on scene, to work across many hosts or with Linux and macOS, to correlate hosts with each other, and to hand a case over.
-- **Use HostWitness** to run Sigma rules and correlation hunts on a host, to watch a live host, and to go through one host's timeline in depth.
+- **Use HostWitness** on a suspect host while it is still running: to see its processes (signature, token, memory dump), connections and ETW activity, to spot where the running system and its disk disagree, to run Sigma rules and correlation hunts, and to go through its timeline in depth.
 
-A typical case: collect with Evidence Workbench and scope the incident there, then open the hosts that matter in HostWitness. HostWitness reads the files of a collection from its File menu: the event logs (`EventLogs\*.evtx`), the registry hives (`Registry\SYSTEM`, `SOFTWARE`, `NTUSER_<SID>.dat`, `UsrClass_<SID>.dat`), the `Prefetch` folder, `MFT_Dump.bin`, `Amcache.hve` and `SRUDB.dat`. You choose the files; HostWitness does not recognise collection layouts.
+A typical case: collect with Evidence Workbench and scope the incident there, then run HostWitness on the hosts that matter while they are still running. When a host is already shut down or out of reach, HostWitness can still read its collected files from the File menu, for comparison or instead: the event logs (`EventLogs\*.evtx`), the registry hives (`Registry\SYSTEM`, `SOFTWARE`, `NTUSER_<SID>.dat`, `UsrClass_<SID>.dat`), the `Prefetch` folder, `MFT_Dump.bin`, `Amcache.hve` and `SRUDB.dat`. You choose the files; HostWitness does not recognise collection layouts.
 
 ---
 
