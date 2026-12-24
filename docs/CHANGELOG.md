@@ -7,24 +7,45 @@
 
 ## [Unreleased]
 
-- Guided Hunt adds external volume access (GH-USB-001) and anti-forensic tool leads (GH-ANTIFOR-001).
+## [0.32.0] — 2026-12-26
 
-- Raw `$J` analysis keeps up to 150,000 older create, delete and rename records with CLOSE alongside the newest 50,000 records and reports exact retention and omission counts.
-- Added offline SAM local account timestamps and built-in group membership facts for Windows trees and archives.
-- Tree, ZIP and folder analysis now reads Amcache without elevation through the built-in read-only hive reader with in-memory log replay. Reader failures and incomplete dirty hive replay can fall back to `reg load` on a copy. Both paths emit stable hive-relative `RegistryKey` values.
-- Tree, ZIP and folder analysis now reads ShimCache from the offline SYSTEM hive without elevation through the built-in read-only hive reader (with in-memory log replay); `reg load` on a copy is a fallback for reader failures and incomplete dirty hive replay.
-- Security: Temporary case, analysis, staging, offline-hive and ESE cleanup requires the root to resolve to its expected location and opens children relative to pinned parent handles. Reparse points, identity changes, sharing or permission errors stop cleanup with a warning and leave remaining entries in place. Legacy cleanup refuses to clear read-only attributes shared by hard links.
-- Fix: Windows registry hive/log companion groups (with `config`/`RegBack` context for system hives, any non-`[root]` folder for user/Amcache hives) and `sru` SRUM sets stay together case-insensitively when long paths are moved to `__longpath__` (other files and UAC `[root]` folders keep their paths or per-file keys, and archive entries cannot occupy `__longpath__` at the root or below an unwrapped lone wrapper), so hive logs and SRUM logs are found; seen as missing ShellBags with a usual TEMP.
-- Windows folder trees and third-party ZIPs (KAPE, Velociraptor, CyLR) now give shortcut facts: `.lnk` files in each profile's Recent and Desktop folders are read for target path, network share, drive type, volume label and serial, and target times.
-- Windows folder trees and third-party ZIPs now report automatic and custom Jump List destinations with individual DestList access times where available.
-- Windows folder trees and third-party ZIPs now give scheduled task facts: each `Exec` action of the task files under `Windows\System32\Tasks` becomes a `ScheduledTask` fact like the live collection's, so `GH-TASK-001` applies; a task URI that does not match its file name is flagged.
-- The live `scheduled_tasks.xml` parser now refuses DTDs and documents nested deeper than 32 levels, and limits size and fact text; when a limit stops it, the case shows a load warning. Output is otherwise unchanged.
-- Tree and ZIP inputs now give Run key, Winlogon and service facts from the offline SOFTWARE, SYSTEM and NTUSER.DAT hives through a built-in read-only hive reader (no administrator rights, no `reg load`); dirty hives are completed in memory from their new-format `.LOG1`/`.LOG2` transaction logs without modifying evidence (old-format logs are not replayed and leave a warning).
-- Tree and ZIP inputs now give UserAssist (programs started from Explorer, with run count and last run time) and ShellBags (folders opened in Explorer, with full paths) facts from the offline NTUSER.DAT and UsrClass.dat hives.
-- Tree and ZIP inputs now give USN facts from the raw NTFS change journal (`$Extend/$J` and collector-encoded `$UsnJrnl:$J` variants, newest 50,000 V2/V3 records within the last 1 GiB), resolving full paths from the same volume's `$MFT` with sequence validation when present.
-- Tree and ZIP inputs now recover dirty-shutdown SRUM databases (`JET_err -550`) by replaying beside-database `SRU` transaction logs with `esentutl` on a private copy in the analysis workspace, leaving evidence files unchanged.
-- Summary output (`summary_v3`) now includes an optional `windows_host` metadata object populated from offline tree `SOFTWARE`/`SYSTEM` hives (with `computer_name` hostname fallback and in-memory log replay) or from live 64-bit HKLM registry keys recorded in `system_info.txt` (which also replaces the unreliable `Environment.OSVersion` `OS:` line).
-- The `Hostname:` line of `system_info.txt` is now read once: the first line wins, control and format characters are removed, and the value is capped at 63 characters (253 for UAC collections). A `system_info.txt` at the root of a third-party tree is never read as collector output. Basic AI redaction masks `windows_host.computer_name` and any host claim that holds a path; Strict removes `windows_host`.
+> 本版主題：**不需系統管理員權限，也能從其他工具收集的 Windows 資料讀出更多證據**。KAPE、Velociraptor、CyLR 與手動複製的資料夾或 ZIP，現在可讀出捷徑、Jump List、排程工作、Run 機碼與服務、UserAssist、ShellBags、USN Journal、SAM 帳號、Amcache 與 ShimCache，並新增外接媒體與反鑑識工具兩條規則。既有 CSV 欄位不變；`summary_v3` 新增選用的 `windows_host` 物件。Fact Store 規則版本提高，既有案件第一次開啟時會重建 facts。
+
+### Security / Hardening
+- **暫存資料夾刪除**：案件、分析、暫存、離線登錄檔與 ESE 的暫存資料夾，只有在根目錄解析到預期位置時才刪除，子項目一律相對於已固定的上層 handle 開啟。遇到重新解析點、身分變更、共用或權限錯誤時停止刪除並警告，其餘項目保留。舊的清理流程不再清除硬連結共用的唯讀屬性。
+- **`scheduled_tasks.xml`**：收集的排程工作 XML 拒絕 DTD 與超過 32 層的巢狀結構，並限制大小與 fact 文字；達到上限時案件顯示載入警告。其他輸出不變。
+- **`system_info.txt` 的 `Hostname:`**：只讀第一行，移除控制與格式字元，最長 63 字元（UAC 為 253）。第三方資料夾根目錄的 `system_info.txt` 不當作收集輸出。
+
+### Added
+- **內建唯讀登錄檔讀取器**：由離線 SOFTWARE、SYSTEM、NTUSER.DAT、UsrClass.dat、SAM 與 Amcache.hve 讀取，不需系統管理員，也不使用 `reg load`。未正常關閉的登錄檔以新格式 `.LOG1`／`.LOG2` 交易記錄在記憶體中補齊，不修改證據；舊格式記錄不重播，並留下警告。
+- **資料夾與 ZIP 的新 facts**：
+  - 捷徑（各設定檔 Recent 與 Desktop 的 `.lnk`）：目標路徑、網路共用、磁碟類型、磁碟標籤與序號、目標時間。
+  - Jump List：自動與自訂目的地，含各筆 DestList 存取時間。
+  - 排程工作：`Windows\System32\Tasks` 的每個 `Exec` 動作成為 `ScheduledTask` fact，`GH-TASK-001` 適用；工作 URI 與檔名不符時標示。
+  - Run 機碼、Winlogon 與服務。
+  - UserAssist（由檔案總管啟動的程式，含次數與最後執行時間）與 ShellBags（開啟過的資料夾與完整路徑）。
+  - USN Journal：讀取原始 `$J`（含收集工具編碼的 `$UsnJrnl:$J`），以同磁碟區的 `$MFT` 還原完整路徑。保留最新 50,000 筆，另外最多保留 150,000 筆較舊的建立、刪除與更名紀錄，並回報保留與略過的確切數量。
+  - SAM：本機帳號的建立（近似）、最後登入、密碼設定與失敗登入時間、登入次數，以及內建群組成員。絕不讀取密碼雜湊或相關資料。
+  - Amcache 與 ShimCache：改由內建讀取器讀取，不再需要系統管理員；讀取失敗或交易記錄無法補齊時，才以複本 `reg load` 作為備援。
+  - SRUM：未正常關閉的資料庫（`JET_err -550`）在分析工作區的私有複本上以 `esentutl` 重播旁邊的 `SRU` 交易記錄，證據檔案不變。
+- **`windows_host` 摘要**：`summary_v3` 新增選用的 `windows_host` 物件，來自離線 SOFTWARE／SYSTEM 或現場收集的 64 位元 HKLM 機碼（記錄於 `system_info.txt`，也取代不可靠的 `OS:` 行）。Basic AI 遮罩會遮蔽電腦名稱與含路徑的主機資訊；Strict 移除整個物件。
+- **`GH-USB-001`**（Medium）：由捷徑與 Jump List 找出從抽取式、光碟或非系統固定磁碟開啟的檔案，列出磁碟序號、標籤、代號與時間範圍。部分 USB 隨身碟會回報為固定磁碟，因此序號與系統磁碟不同的其他固定磁碟也會列出。
+- **`GH-ANTIFOR-001`**：Eraser、SDelete、BleachBit、CCleaner、PrivaZer、Timestomp、SetMACE 的執行或存在，以及 `cipher /w:`、`fsutil usn deletejournal`、`vssadmin delete shadows` 等破壞性指令。抹除或竄改時間的工具執行或破壞性指令為 High，清理工具執行為 Medium，只有存在紀錄為 Medium 或 Low。
+
+### Fixed
+- **長路徑移動拆散登錄檔與交易記錄**：檔案因路徑過長移到 `__longpath__` 時，登錄檔與其交易記錄、SRUM 資料庫與其記錄現在一起移動，不分大小寫。先前在一般 TEMP 下可能少了 ShellBags。
+
+### Known Limitations
+- **暫存資料夾刪除**：新的刪除方式尚未在 Windows 7 實機測試。
+- **USN Journal**：最多 200,000 筆 facts，在 32 位元 Windows 7 上記憶體用量較高。
+- **外接媒體規則**：現場收集的捷徑尚未轉為 facts，因此 `GH-USB-001` 實際上只對資料夾與 ZIP 有效；沒有留下捷徑或 Jump List 的裝置看不到。未解析 USBSTOR、MountedDevices 與 setupapi。
+- **反鑑識規則**：指令比對近似 cmd 與 PowerShell 的引號規則，不展開變數、不解碼 `-EncodedCommand`、不追蹤 `-File` 指令碼；印出或混淆的指令可能漏報，少數情況會誤報。
+- **SAM**：只讀內建群組，不讀自訂的本機群組。
+- **舊格式 Amcache**：Windows 8 與 Server 2012 的舊格式 Amcache（`Root\File`、`Root\Programs` 以數字編號的值）不解析，案件會顯示 "schema variant?" 警告；先前版本同樣讀不出這種格式。
+- **Amcache 備援**：以 `reg load` 讀取掛載登錄檔的備援路徑只以測試替身驗證，未以實際掛載測試。
+- **其他工具的資料夾**：Velociraptor 以 `.idx` 記錄的稀疏檔案不會重建；舊格式登錄檔交易記錄不重播。
+- **收集**：本機資料夾內的檔案符號連結仍可能被跟隨。
+- **偵測涵蓋**：沒有線索不代表沒有異常。
 
 ## [0.31.1] — 2026-12-19
 
