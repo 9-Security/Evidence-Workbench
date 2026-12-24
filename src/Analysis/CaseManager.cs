@@ -328,6 +328,8 @@ namespace IR_Collect.Analysis
                       RegisterArtifact(newCase, newCase.WindowsTree.SystemHivePath);
                   if (!string.IsNullOrEmpty(newCase.WindowsTree.SoftwareHivePath))
                       RegisterArtifact(newCase, newCase.WindowsTree.SoftwareHivePath);
+                  if (!string.IsNullOrEmpty(newCase.WindowsTree.SamHivePath))
+                      RegisterArtifact(newCase, newCase.WindowsTree.SamHivePath);
                   if (!string.IsNullOrEmpty(newCase.WindowsTree.UsnJournalPath))
                       RegisterArtifact(newCase, newCase.WindowsTree.UsnJournalPath);
               }
@@ -609,6 +611,8 @@ namespace IR_Collect.Analysis
                     RegisterArtifact(newCase, newCase.WindowsTree.SystemHivePath);
                 if (!string.IsNullOrEmpty(newCase.WindowsTree.SoftwareHivePath))
                     RegisterArtifact(newCase, newCase.WindowsTree.SoftwareHivePath);
+                if (!string.IsNullOrEmpty(newCase.WindowsTree.SamHivePath))
+                    RegisterArtifact(newCase, newCase.WindowsTree.SamHivePath);
                 if (!string.IsNullOrEmpty(newCase.WindowsTree.UsnJournalPath))
                     RegisterArtifact(newCase, newCase.WindowsTree.UsnJournalPath);
             }
@@ -1407,6 +1411,11 @@ namespace IR_Collect.Analysis
                     if (seen.Add(hiveOrLog))
                         yield return hiveOrLog;
                 }
+                foreach (string hiveOrLog in EnumerateTreeHiveAndLogs(c.WindowsTree.SamHivePath, includeTreeRegistryLogs, true))
+                {
+                    if (seen.Add(hiveOrLog))
+                        yield return hiveOrLog;
+                }
                 if (c.WindowsTree.UserHives != null)
                 {
                     foreach (TreeUserHive userHive in c.WindowsTree.UserHives)
@@ -1458,14 +1467,14 @@ namespace IR_Collect.Analysis
             }
         }
 
-        private static IEnumerable<string> EnumerateTreeHiveAndLogs(string hivePath, bool includeLogs)
+        private static IEnumerable<string> EnumerateTreeHiveAndLogs(string hivePath, bool includeLogs, bool includeLegacy = false)
         {
             if (string.IsNullOrEmpty(hivePath))
                 yield break;
             yield return hivePath;
             if (!includeLogs)
                 yield break;
-            foreach (string logPath in IR_Collect.Utils.Regf.RegfLogReplay.EnumerateCandidateLogPathsForFingerprint(hivePath))
+            foreach (string logPath in IR_Collect.Utils.Regf.RegfLogReplay.EnumerateCandidateLogPathsForFingerprint(hivePath, includeLegacy))
                 yield return logPath;
         }
 

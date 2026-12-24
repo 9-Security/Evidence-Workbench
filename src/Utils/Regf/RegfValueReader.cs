@@ -278,6 +278,39 @@ namespace IR_Collect.Utils.Regf
             out byte[] data)
         {
             data = null;
+            long[] segPayloadOffsets;
+            int[] segChunks;
+            if (!TryMapSegments(hive, keyOffset, vkOffset, dbOffset, actualSize, out segPayloadOffsets, out segChunks))
+                return false;
+
+            // Charge key and per-hive byte budgets only when allocating, and keep the hive byte charge even if reading fails.
+            if (ownerKey != null && !ownerKey.TryConsumeValueDataBytes(actualSize))
+                return false;
+            if (!hive.Storage.TryConsumeBytes(actualSize))
+                return false;
+
+            var result = new byte[actualSize];
+            int written = 0;
+            for (int i = 0; i < segChunks.Length; i++)
+            {
+                if (hive.IsStopped) return false;
+                if (!hive.Storage.TryReadBinsPrecharged(segPayloadOffsets[i], result, written, segChunks[i]))
+                {
+                    RecordDataCorrupt(hive, keyOffset, vkOffset);
+                    return false;
+                }
+                written += segChunks[i];
+            }
+
+            data = result;
+            return true;
+        }
+
+        internal static bool TryMapSegments(RegfHive hive, uint keyOffset, uint vkOffset,
+            uint dbOffset, int actualSize, out long[] segPayloadOffsets, out int[] segChunks)
+        {
+            segPayloadOffsets = null;
+            segChunks = null;
             long dbPayloadOffset, dbPayloadSize;
             if (!hive.Storage.TryReadAllocatedCellHeader(dbOffset, out dbPayloadOffset, out dbPayloadSize) ||
                 dbPayloadSize < 8L)
@@ -336,8 +369,8 @@ namespace IR_Collect.Utils.Regf
                 return false;
             }
 
-            var segPayloadOffsets = new long[segmentCount];
-            var segChunks = new int[segmentCount];
+            segPayloadOffsets = new long[segmentCount];
+            segChunks = new int[segmentCount];
             int remaining = actualSize;
             for (int i = 0; i < segmentCount; i++)
             {
@@ -360,26 +393,6 @@ namespace IR_Collect.Utils.Regf
                 return false;
             }
 
-            // Charge key and per-hive byte budgets only when allocating, and keep the hive byte charge even if reading fails.
-            if (ownerKey != null && !ownerKey.TryConsumeValueDataBytes(actualSize))
-                return false;
-            if (!hive.Storage.TryConsumeBytes(actualSize))
-                return false;
-
-            var result = new byte[actualSize];
-            int written = 0;
-            for (int i = 0; i < segmentCount; i++)
-            {
-                if (hive.IsStopped) return false;
-                if (!hive.Storage.TryReadBinsPrecharged(segPayloadOffsets[i], result, written, segChunks[i]))
-                {
-                    RecordDataCorrupt(hive, keyOffset, vkOffset);
-                    return false;
-                }
-                written += segChunks[i];
-            }
-
-            data = result;
             return true;
         }
 

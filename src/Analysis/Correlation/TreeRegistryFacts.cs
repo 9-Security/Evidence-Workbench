@@ -72,12 +72,12 @@ namespace IR_Collect.Analysis.Correlation
                 bool hasSoftware = !string.IsNullOrEmpty(tree.SoftwareHivePath);
                 bool hasUsers = tree.UserHives != null && tree.UserHives.Count > 0;
                 bool hasUserClasses = tree.UserClassHives != null && tree.UserClassHives.Count > 0;
-                if (!hasSystem && !hasSoftware && !hasUsers && !hasUserClasses)
+                if (string.IsNullOrEmpty(tree.SamHivePath) && !hasSystem && !hasSoftware && !hasUsers && !hasUserClasses)
                     return;
 
                 string drive = NormalizeDriveLetter(tree.DriveLetter);
 
-                // Load SYSTEM first, then SOFTWARE, then NTUSER.DAT hives, then UsrClass.dat hives.
+                // Load SYSTEM first, then SOFTWARE, SAM, then NTUSER.DAT hives, then UsrClass.dat hives.
                 if (hasSystem)
                 {
                     string orig = ResolveOriginalPath(data, tree.SystemHiveOriginalPath, tree.SystemHivePath);
@@ -91,6 +91,12 @@ namespace IR_Collect.Analysis.Correlation
                     {
                         loader.LoadSoftwareHive(tree.SoftwareHivePath, orig, store);
                     });
+                }
+
+                if (!string.IsNullOrEmpty(tree.SamHivePath))
+                {
+                    string orig = ResolveOriginalPath(data, tree.SamHiveOriginalPath, tree.SamHivePath);
+                    loader.RunHiveIsolated(orig, false, delegate { loader.LoadSam(tree.SamHivePath, orig, store); });
                 }
 
                 if (hasUsers)
@@ -128,7 +134,7 @@ namespace IR_Collect.Analysis.Correlation
             }
 
             loader.EmitLoadWarnings(data);
-            if (loader.HasIncompleteNormalization)
+            if (loader._samIncomplete || loader.HasIncompleteNormalization)
                 store.NormalizationIncomplete = true;
         }
 

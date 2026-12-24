@@ -283,6 +283,7 @@ namespace IR_Collect.Tests
             failed += RunOne("TreeTask_LongNamespaceIsLinear", TreeTask_LongNamespaceIsLinear, sb) ? 0 : 1;
             failed += RunOne("TreeRegistry_ReaderFeatures", TreeRegistry_ReaderFeatures, sb) ? 0 : 1;
             failed += RunOne("TreeRegistry_MalformedHives", TreeRegistry_MalformedHives, sb) ? 0 : 1;
+            failed += RunOne("TreeSam_Accounts", TreeSam_Accounts, sb) ? 0 : 1;
             failed += RunOne("TreeRegistry_AutorunsAndGuidedHunt", TreeRegistry_AutorunsAndGuidedHunt, sb) ? 0 : 1;
             failed += RunOne("TreeRegistry_ServicesAndGuidedHunt", TreeRegistry_ServicesAndGuidedHunt, sb) ? 0 : 1;
             failed += RunOne("TreeRegistry_DirtyHiveAndMissingKeys", TreeRegistry_DirtyHiveAndMissingKeys, sb) ? 0 : 1;
