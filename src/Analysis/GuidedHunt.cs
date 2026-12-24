@@ -624,7 +624,7 @@ namespace IR_Collect.Analysis
 
             string detail = fact.Details ?? "";
             if (detail.Length > 120)
-                detail = detail.Substring(0, 117) + "...";
+                detail = (utc ? ClipHuntText(detail, 117) : detail.Substring(0, 117)) + "...";
 
             var parts = new List<string>();
             parts.Add(time);

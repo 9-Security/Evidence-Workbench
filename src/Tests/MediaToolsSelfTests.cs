@@ -34,6 +34,20 @@ namespace IR_Collect.Tests
             system.Source = "RecentFiles";
             if (MediaMatch(usb) != null || MediaMatch(system,
                 VolumeInput("fixed", ""), VolumeInput("unknown", "1"), VolumeInput("network", "2")) != null) return false;
+            var sequence = Enumerable.Range(0, 10).Select(i => VolumeInput("removable",
+                (i % 2).ToString("X8"), "", @"E:\item" + i + new string('x', 600))).ToArray();
+            for (int i = 0; i < sequence.Length; i++)
+            {
+                sequence[i].Time = DateTime.UtcNow.Date.AddMinutes(i);
+                sequence[i].Details = new string('z', 150);
+            }
+            var rotation = MediaMatch(sequence);
+            int slot = 0;
+            foreach (int index in new[] { 8, 9, 6, 7, 4, 5, 2, 3 })
+            {
+                string evidence = rotation.Evidence[slot++];
+                if (!evidence.Contains("item" + index) || evidence.Length != 512) return false;
+            }
             var conflict = MediaMatch(system, VolumeInput("fixed", "ca0c7a48"));
             if (conflict.Severity != "Medium" || !conflict.Summary.Contains("conflicting fixed volume")) return false;
             var full = Enumerable.Range(0, 257).Select(i => VolumeInput("fixed", i.ToString("X8"), "", @"C:\x")).ToList();
@@ -126,7 +140,22 @@ namespace IR_Collect.Tests
             }
             foreach (string name in new[] { "CCSETUP504.EXE", "ccsetup624_pro.exe", "ERASER 6.2.0.2962.EXE", "bleachbit-1.2-setup.exe", "privazer_free_installer.exe" })
                 if (RuleSeverity(rule, HuntInput("Prefetch", "FileName", name)) != "Low") return false;
+            foreach (string prefix in new[] { string.Concat(Enumerable.Repeat("echo&", 63)),
+                string.Concat(Enumerable.Repeat("sdelete&", 15)), "echo&" + new string(' ', 32763 - "vssadmin delete shadows".Length) })
+            {
+                var boundary = ToolMatch(HuntInput("Process", "CommandLine", prefix + "vssadmin delete shadows&wevtutil cl"));
+                if (boundary == null || !boundary.Summary.Contains("vssadmin") || boundary.Summary.Contains("wevtutil")) return false;
+            }
+            foreach (string cmd in new[] { "echo cmd /c wevtutil cl Security", "echo powershell -c sdelete",
+                "powershell -File x.ps1 wevtutil cl", "powershell -enc AAAA", "powershell -e AAAA -c sdelete",
+                "cmd /c cmd /c sdelete", "cmd x /c sdelete", "powershell.exe -Command \"Write-Output 'example; wevtutil cl Security'\"",
+                "pwsh -c Write-Output 'it''s; wevtutil cl Security'", "echo&" + "vssadmin delete shadows".PadLeft(32763) + "-backup",
+                "sdelete \"" + new string('x', 32768) + "\"" })
+                if (RuleSeverity(rule, HuntInput("Process", "CommandLine", cmd)) != "none") return false;
             foreach (string cmd in new[] { "cmd /c \"vssadmin delete shadows /all\"", "cmd.exe /k sdelete64a",
+                "cmd /q /c vssadmin delete shadows", "cmd /c \"\"C:\\x\\vssadmin.exe\" delete shadows\"",
+                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Clear-EventLog Security\"",
+                "pwsh -w hidden \"wevtutil cl Security\"", "pwsh -ep Bypass sdelete", "cmd /c echo 'x; sdelete y'",
                 "pwsh -c Clear-EventLog", "powershell.exe -Command wevtutil cl Security",
                 @"""C:\Program Files\Sysinternals\sdelete64.exe"" -p 3 file.txt", "cipher /w:C:", "sdelete x", "sdelete64.exe x", "fsutil usn deletejournal", "vssadmin delete shadows",
                 "wmic shadowcopy delete", "wbadmin delete catalog", "wevtutil cl Security", "wevtutil clear-log System", "Clear-EventLog System" })
