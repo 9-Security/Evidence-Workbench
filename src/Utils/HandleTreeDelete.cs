@@ -76,7 +76,7 @@ namespace IR_Collect.Utils
 #endif
 
         /// <summary>Missing roots are ignored. On failure earlier deletions stand and the root remains.</summary>
-        internal static void DeleteTree(string root)
+        internal static int DeleteTree(string root)
         {
             string path = Path.GetFullPath(root);
             if (path.Length <= Path.GetPathRoot(path).Length) throw new IOException("Refusing volume root");
@@ -86,14 +86,14 @@ namespace IR_Collect.Utils
                 if (handle.IsInvalid)
                 {
                     int error = Marshal.GetLastWin32Error();
-                    if (error == 2 || error == 3) return;
+                    if (error == 2 || error == 3) return 0;
                     throw Failure(path, error);
                 }
                 HandleInfo info = Inspect(handle, path);
                 if ((info.Attributes & FileAttributes.Directory) == 0)
                     throw new UnsafeTreeEntryException(SafeText(path) + ": expected directory");
                 VerifyRoot(handle, path);
-                DeleteDirectory(handle, path, info, 0, new byte[65536]);
+                return DeleteDirectory(handle, path, info, 0, new byte[65536]);
             }
         }
 
@@ -176,9 +176,10 @@ namespace IR_Collect.Utils
             return info;
         }
 
-        private static void DeleteDirectory(SafeFileHandle parent, string path, HandleInfo info, int depth, byte[] buffer)
+        private static int DeleteDirectory(SafeFileHandle parent, string path, HandleInfo info, int depth, byte[] buffer)
         {
             if (depth >= 256) throw new UnsafeTreeEntryException(SafeText(path) + ": cleanup depth limit reached");
+            int files = 0;
             foreach (var entry in ListNames(parent, path, buffer))
             {
                 string name = entry.Name;
@@ -198,11 +199,16 @@ namespace IR_Collect.Utils
                     if (entry.FileId != 0 && entry.FileId != ulong.MaxValue && entry.FileId != id)
                         throw new UnsafeTreeEntryException(SafeText(display) + ": entry identity changed");
                     if ((current.Attributes & FileAttributes.Directory) != 0)
-                        DeleteDirectory(child, display, current, depth + 1, buffer);
-                    else DeleteEntry(child, display, current);
+                        files += DeleteDirectory(child, display, current, depth + 1, buffer);
+                    else
+                    {
+                        DeleteEntry(child, display, current);
+                        files++;
+                    }
                 }
             }
             DeleteEntry(parent, path, info);
+            return files;
         }
 
         private static List<Entry> ListNames(SafeFileHandle parent, string path, byte[] buffer)

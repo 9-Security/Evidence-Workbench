@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- **暫存資料夾清理**：收集封裝後的暫存資料夾、Fact Store 快取與記憶體分析輸出目錄改用 handle 刪除。遇到重新解析點時停止清理並警告，保留連結。
+
 ## [0.32.0] — 2026-12-26
 
 > 本版主題：**不需系統管理員權限，也能從其他工具收集的 Windows 資料讀出更多證據**。KAPE、Velociraptor、CyLR 與手動複製的資料夾或 ZIP，現在可讀出捷徑、Jump List、排程工作、Run 機碼與服務、UserAssist、ShellBags、USN Journal、SAM 帳號、Amcache 與 ShimCache，並新增外接媒體與反鑑識工具兩條規則。既有 CSV 欄位不變；`summary_v3` 新增選用的 `windows_host` 物件。Fact Store 規則版本提高，既有案件第一次開啟時會重建 facts。

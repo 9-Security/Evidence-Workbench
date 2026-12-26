@@ -280,7 +280,7 @@ namespace IR_Collect
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Cache cleanup failed: " + ex.Message, "Fact Store Cache", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show("Cache cleanup stopped; some cached files may already be deleted: " + IR_Collect.Utils.HandleTreeDelete.SafeMessage(ex), "Fact Store Cache", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             };
             CheckBox chkShowComplete = new CheckBox() { Text = "Show \"Collection Complete\" message when Local Collect finishes", Left = 20, Top = y, Width = 460, Checked = config.Get("ShowCollectionCompleteMessage") != "0" }; y += 28;

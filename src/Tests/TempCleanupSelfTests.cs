@@ -11,6 +11,7 @@ using System.IO.Compression;
 using System.Collections.Generic;
 using System.Diagnostics;
 using IR_Collect.Analysis;
+using IR_Collect.Analysis.Correlation;
 namespace IR_Collect.Tests
 {
     public static partial class IRCollectSelfTests
@@ -447,6 +448,68 @@ namespace IR_Collect.Tests
                 return !Directory.Exists(root) && Directory.Exists(other) && Directory.Exists(nested);
             }
             finally { if (Directory.Exists(root)) CaseManager.DeleteOwnedTempDirectory(root); Directory.Delete(other, true); }
+        }
+
+        private static bool TempCleanup_cache_count()
+        {
+            return CheckCleanupCount(FactStoreBuildCoordinator.ClearPersistentCache);
+        }
+
+        private static bool TempCleanup_tree_count()
+        {
+            return CheckCleanupCount(HandleTreeDelete.DeleteTree);
+        }
+
+        private static bool TempCleanup_tree_count_legacy()
+        {
+            HandleTreeDelete.ForceLegacyDispositionForTest = true;
+            try { return CheckCleanupCount(HandleTreeDelete.DeleteTree); }
+            finally { HandleTreeDelete.ForceLegacyDispositionForTest = false; }
+        }
+
+        private static bool CheckCleanupCount(Func<string, int> delete)
+        {
+            string root = CreateTempDir("Count_");
+            try
+            {
+                string sub = Directory.CreateDirectory(Path.Combine(root, "a", "b")).FullName;
+                File.WriteAllText(Path.Combine(root, "one"), "1");
+                File.WriteAllText(Path.Combine(sub, "two"), "2");
+                File.WriteAllText(Path.Combine(sub, "three"), "3");
+                return delete(root) == 3 && !Directory.Exists(root);
+            }
+            finally { HandleTreeDelete.DeleteTree(root); }
+        }
+
+        private static bool TempCleanup_cache_missing()
+        {
+            return FactStoreBuildCoordinator.ClearPersistentCache(
+                Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))) == 0;
+        }
+
+        private static bool TempCleanup_cache_junction()
+        {
+            string root = CreateTempDir("Cache_");
+            string target = CreateTempDir("Other_");
+            string file = Path.Combine(target, "keep.txt");
+            string junction = Path.Combine(root, "link");
+            try
+            {
+                File.WriteAllText(file, "synthetic");
+                if (!MakeCleanupJunction(junction, target)) return true;
+                try { FactStoreBuildCoordinator.ClearPersistentCache(root); }
+                catch (UnsafeTreeEntryException)
+                {
+                    return Directory.Exists(junction) && File.ReadAllText(file) == "synthetic";
+                }
+                return false;
+            }
+            finally
+            {
+                if (Directory.Exists(junction)) Directory.Delete(junction, false);
+                HandleTreeDelete.DeleteTree(root);
+                HandleTreeDelete.DeleteTree(target);
+            }
         }
 
         private static bool TempCleanup_junction()
