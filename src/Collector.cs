@@ -322,13 +322,15 @@ namespace IR_Collect
             {
                 try
                 {
-                    Directory.Delete(outputDir, true);
+                    HandleTreeDelete.DeleteTree(outputDir);
                     Console.WriteLine("Temporary directory removed: " + outputDir);
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine("Could not remove temporary directory (files may be in use): " + ex.Message);
-                    Logger.Warning("DeleteOutputDir: " + ex.Message);
+                    Console.WriteLine("Could not remove temporary directory (files may be in use): " + HandleTreeDelete.SafeMessage(ex));
+                    var unsafeEntry = ex as UnsafeTreeEntryException;
+                    if (unsafeEntry == null || !unsafeEntry.Logged)
+                        Logger.Warning("DeleteOutputDir: " + HandleTreeDelete.SafeMessage(ex));
                 }
             }
             return new CollectionResult

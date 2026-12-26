@@ -459,6 +459,11 @@ namespace IR_Collect.Tests
             failed += RunOne("TempCleanup_root_junction", TempCleanup_root_junction, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_race_swap", TempCleanup_race_swap, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_many_entries", TempCleanup_many_entries, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_cache_count", TempCleanup_cache_count, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_tree_count", TempCleanup_tree_count, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_tree_count_legacy", TempCleanup_tree_count_legacy, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_cache_missing", TempCleanup_cache_missing, sb) ? 0 : 1;
+            failed += RunOne("TempCleanup_cache_junction", TempCleanup_cache_junction, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_junction", TempCleanup_junction, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_analysis", TempCleanup_analysis, sb) ? 0 : 1;
             failed += RunOne("TempCleanup_locked_workspace", TempCleanup_locked_workspace, sb) ? 0 : 1;

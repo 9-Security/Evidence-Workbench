@@ -206,13 +206,12 @@ namespace IR_Collect.Analysis.Correlation
 
         public static int ClearPersistentCache()
         {
-            string root = GetDefaultCacheRoot();
-            if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return 0;
-            int files = 0;
-            foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                files++;
-            Directory.Delete(root, true);
-            return files;
+            return ClearPersistentCache(GetDefaultCacheRoot());
+        }
+
+        internal static int ClearPersistentCache(string root)
+        {
+            return string.IsNullOrEmpty(root) ? 0 : HandleTreeDelete.DeleteTree(root);
         }
 
         internal static List<FactStoreInputFingerprint> BuildInputManifest(CaseData c)

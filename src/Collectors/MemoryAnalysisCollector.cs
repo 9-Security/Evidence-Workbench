@@ -145,11 +145,11 @@ namespace IR_Collect.Collectors
             {
                 if (Directory.Exists(analysisDir))
                 {
-                    try { Directory.Delete(analysisDir, true); }
+                    try { HandleTreeDelete.DeleteTree(analysisDir); }
                     catch (Exception ex)
                     {
                         rec.Status = "failed";
-                        rec.Detail = MemoryHandoffHelper.AnalysisOutputDirClearFailedDetail(ex.Message);
+                        rec.Detail = MemoryHandoffHelper.AnalysisOutputDirClearFailedDetail(HandleTreeDelete.SafeMessage(ex));
                         MemoryHandoffHelper.ApplyAnalysisDiagnostics(rec);
                         FinishRecord(rec, jsonPath);
                         return;
