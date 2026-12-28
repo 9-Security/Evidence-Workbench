@@ -152,7 +152,10 @@ namespace IR_Collect.Tests
                     try { PrivateDirectory.Create(child); return false; }
                     catch (IOException ex)
                     {
-                        if (!ex.Message.Contains("forced verification failure") || Directory.Exists(child)) return false;
+                        // Left behind on purpose, and the message carries no path.
+                        if (!ex.Message.Contains("forced verification failure") || !ex.Message.Contains("left behind") ||
+                            ex.Message.Contains(root) || !Directory.Exists(child)) return false;
+                        Directory.Delete(child, false);
                     }
                     PrivateDirectory.NoPersistentAclsForTest = true;
                     return PrivateDirectory.Create(child).Contains("not protected") && Directory.Exists(child);
@@ -222,7 +225,8 @@ namespace IR_Collect.Tests
                 try { PrivateDirectory.Create(path); return false; }
                 catch (IOException ex)
                 {
-                    return ex.Message.Contains("Left behind") && File.ReadAllText(marker) == "keep";
+                    return ex.Message.Contains("left behind") && !ex.Message.Contains(root) &&
+                        File.ReadAllText(marker) == "keep";
                 }
                 finally { PrivateDirectory.BeforeOpenForTest = null; }
             });

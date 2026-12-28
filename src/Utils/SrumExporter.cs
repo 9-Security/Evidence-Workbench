@@ -90,7 +90,6 @@ namespace IR_Collect.Utils
 #endif
                 using (var ese = new EseReader(dbPath))
                 {
-                    if (ese.TempWarning.Length != 0) result.ParserNotes.Add(ese.TempWarning);
                     List<string> tables = ese.GetTableNames();
                     string idMapTable = ResolveTableName(tables, IdMapTableCandidates);
                     string networkTable = ResolveTableName(tables, NetworkTableCandidates);

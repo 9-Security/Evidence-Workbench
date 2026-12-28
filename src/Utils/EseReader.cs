@@ -73,8 +73,7 @@ namespace IR_Collect.Utils
             coltypBinary = 9, coltypText = 10, coltypLongBinary = 11, coltypLongText = 12,
             coltypUnsignedLong = 14, coltypLongLong = 15, coltypGUID = 16, coltypUnsignedShort = 17;
 
-        internal string TempWarning { get; private set; }
-
+        // The warning is logged by PrivateDirectory; it is kept out of parser notes, which become CSV rows and facts.
         internal static string CreateTempDirectory(out string warning)
         {
             string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
@@ -88,7 +87,6 @@ namespace IR_Collect.Utils
             _dbPath = dbPath;
             string warning;
             _tempPath = CreateTempDirectory(out warning);
-            TempWarning = warning;
             try
             {
                 Open();

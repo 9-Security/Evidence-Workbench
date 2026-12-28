@@ -110,7 +110,7 @@ namespace IR_Collect.Utils
                 (result.ParserNotes.Count > 0 && result.ParserNotes[0] != summary && !result.OperationalNotes.Contains(result.ParserNotes[0]) ? Shorten(result.ParserNotes[0], 300) : "no entries"));
             // Keep why a transaction log could not be used for recovery; other mounted parser notes do not apply.
             foreach (string note in result.ParserNotes)
-                if ((PrivateDirectory.IsTempWarning(note) || note.StartsWith(OfflineHiveCopy.LogSkippedPrefix, StringComparison.Ordinal)) && !reader.ParserNotes.Contains(note))
+                if (note.StartsWith(OfflineHiveCopy.LogSkippedPrefix, StringComparison.Ordinal) && !reader.ParserNotes.Contains(note))
                     reader.ParserNotes.Add(note);
             reader.ParserNotes.AddRange(result.OperationalNotes);
             return FinishHiveParse(reader);

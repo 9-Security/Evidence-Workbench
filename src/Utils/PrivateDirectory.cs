@@ -33,25 +33,31 @@ namespace IR_Collect.Utils
             string warning = CheckParents(parent, allowed);
             using (var handle = CreateAndOpen(path, descriptor))
             {
-                bool verifiedEmpty = false;
                 try
                 {
                     HandleTreeDelete.CheckDirectoryHandle(handle, path);
                     if (!HandleTreeDelete.IsEmptyDirectory(handle, path))
-                        throw new IOException("New private folder is not empty.");
-                    verifiedEmpty = true;
+                        throw new PrivateCheckException("new folder is not empty");
                     warning = (PermissionWarning(path, handle, user, allowed) + " " + warning).Trim();
                     if (warning.Length != 0) Logger.Warning(warning + " " + HandleTreeDelete.SafeText(path));
                     return warning;
                 }
                 catch (Exception ex)
                 {
-                    string message = HandleTreeDelete.SafeMessage(ex);
-                    if (!verifiedEmpty || !HandleTreeDelete.MarkEmptyDirectoryForDeletion(handle))
-                        message += " Left behind " + HandleTreeDelete.SafeText(path);
-                    throw new IOException(message, ex);
+                    // Never delete here: the opened object may not be the folder we created.
+                    // Paths go to the log only; the message can reach parser notes and reports.
+                    Logger.Warning("Private TEMP folder check failed: " + HandleTreeDelete.SafeMessage(ex) +
+                        "; left behind " + HandleTreeDelete.SafeText(path));
+                    string detail = ex is PrivateCheckException ? ex.Message : "see log";
+                    throw new IOException("Private TEMP folder check failed (" + detail + "); folder left behind.", ex);
                 }
             }
+        }
+
+        // Carries only fixed text without paths.
+        private sealed class PrivateCheckException : IOException
+        {
+            internal PrivateCheckException(string message) : base(message) { }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -82,8 +88,11 @@ namespace IR_Collect.Utils
                     Length = Marshal.SizeOf(typeof(SecurityAttributes)), Descriptor = pin.AddrOfPinnedObject()
                 };
                 if (!CreateDirectoryW(native, ref security))
-                    throw new IOException("Cannot create private folder (Win32 " + Marshal.GetLastWin32Error() +
-                        ") " + HandleTreeDelete.SafeText(path));
+                {
+                    int createError = Marshal.GetLastWin32Error();
+                    Logger.Warning("Cannot create private TEMP folder (Win32 " + createError + ") " + HandleTreeDelete.SafeText(path));
+                    throw new IOException("Cannot create private TEMP folder (Win32 " + createError + ").");
+                }
             }
             finally { pin.Free(); }
 
@@ -98,8 +107,8 @@ namespace IR_Collect.Utils
             if (!handle.IsInvalid) return handle;
             int error = Marshal.GetLastWin32Error();
             handle.Dispose();
-            throw new IOException("Cannot open private folder (Win32 " + error + "). Left behind " +
-                HandleTreeDelete.SafeText(path));
+            Logger.Warning("Cannot open private TEMP folder (Win32 " + error + "); left behind " + HandleTreeDelete.SafeText(path));
+            throw new IOException("Cannot open private TEMP folder (Win32 " + error + "); folder left behind.");
         }
 
         private static string PermissionWarning(string path, SafeFileHandle handle,
@@ -110,7 +119,7 @@ namespace IR_Collect.Utils
                 return VolumeWarning;
             string reason;
             if (TreeSrumRecovery.VerifyPrivateDirectoryDacl(path, handle, user, allowed, out reason)) return "";
-            if (persistent == true) throw new IOException(reason);
+            if (persistent == true) throw new PrivateCheckException(reason);
             return UnknownWarning;
         }
 

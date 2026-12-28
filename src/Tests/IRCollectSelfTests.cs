@@ -712,7 +712,7 @@ namespace IR_Collect.Tests
                 DateTime stamp = File.GetLastWriteTimeUtc(source);
                 DateTime created = File.GetCreationTimeUtc(source);
                 copy = IR_Collect.Utils.OfflineHiveCopy.Create(source, notes);
-                if (copy == null || Directory.GetFiles(copy.DirectoryPath).Length != 4 || notes.Count(n => !PrivateDirectory.IsTempWarning(n)) != 1) return false;
+                if (copy == null || Directory.GetFiles(copy.DirectoryPath).Length != 4 || notes.Count != 1) return false;
                 foreach (string suffix in new[] { "", ".LOG", ".LOG1", ".LOG2" })
                     if (!File.ReadAllBytes(copy.HivePath + suffix).SequenceEqual(new byte[] { 1, 2, 3 })) return false;
                 foreach (string suffix in suffixes)
@@ -1714,7 +1714,7 @@ namespace IR_Collect.Tests
                 if (scenario.StartsWith("corrupt_", StringComparison.Ordinal))
                     return calls == 1 && result.RegLoadFailed && notes.Contains("lookup incomplete");
                 if (scenario == "isolation")
-                    return calls == 1 && result.RegLoadFailed && result.ParserNotes.Count(n => !PrivateDirectory.IsTempWarning(n)) == 2 &&
+                    return calls == 1 && result.RegLoadFailed && result.ParserNotes.Count == 2 &&
                         !notes.Contains("assumed") && notes.Contains("could not read") && notes.Contains("reg load failed");
                 if (scenario == "stopped")
                     return calls == 1 && result.RegLoadFailed && notes.Contains("hit read error");

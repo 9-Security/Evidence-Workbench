@@ -173,12 +173,6 @@ namespace IR_Collect.Utils
                 throw new IOException(SafeText(path) + ": expected directory");
         }
 
-        internal static bool MarkEmptyDirectoryForDeletion(SafeFileHandle handle)
-        {
-            uint flags = 1;
-            return SetFileInformationByHandle(handle, 4, ref flags, 4);
-        }
-
         private static HandleInfo Inspect(SafeFileHandle handle, string path)
         {
             HandleInfo info;
