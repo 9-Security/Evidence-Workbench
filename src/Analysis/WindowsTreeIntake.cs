@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using IR_Collect.Utils;
+using IR_Collect.Utils.ShellItems;
 
 namespace IR_Collect.Analysis
 {
@@ -36,6 +37,17 @@ namespace IR_Collect.Analysis
         internal List<TreeTaskFile> ScheduledTaskFiles = new List<TreeTaskFile>();
         internal List<TreeUserHive> UserHives = new List<TreeUserHive>();
         internal List<TreeUserHive> UserClassHives = new List<TreeUserHive>();
+        /// <summary>
+        /// Windows\INF\setupapi.dev.log and its rotated copies, in reading order: rotated copies oldest first by the
+        /// time in their name (other names after those), then the current log last.
+        /// </summary>
+        internal List<TreeTaskFile> SetupApiLogFiles = new List<TreeTaskFile>();
+        /// <summary>
+        /// Collected paths of setupapi logs that intake dropped on the chosen volume (16-file cap, or no copy under
+        /// the size limit). Part of the fact store cache identity, because the facts then carry the incomplete note.
+        /// </summary>
+        internal List<string> SetupApiSkippedLogs = new List<string>();
+        internal bool SetupApiLogsIncomplete { get { return SetupApiSkippedLogs.Count > 0; } }
         public string MftPath { get; set; }
         public string UsnJournalPath { get; set; }
         internal string UsnJournalOriginalPath { get; set; }
@@ -66,6 +78,10 @@ namespace IR_Collect.Analysis
         private const int MaxReportedNames = 5;
         private const int MaxCandidateFolders = 64;
         private const string MftName = "$MFT";
+        internal const int MaxSetupApiLogs = 16;
+        internal const long MaxSetupApiLogBytes = 64L * 1024 * 1024;
+        internal const int MaxSetupApiLogNameChars = 128;
+        private const string SetupApiLogName = "setupapi.dev.log";
         private const RegexOptions PathOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
         // A drive folder: C, C:, C%3A, or \\.\C: in the escaped form of Velociraptor.
@@ -91,13 +107,13 @@ namespace IR_Collect.Analysis
             "Partition_Diagnostic", "Kernel-PnP_Configuration", "GroupPolicy_Operational", "OpenSSH_Operational"
         };
 
-        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, SoftwareHive, SamHive, UserHive, UserClassHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask, UsnJournal }
+        private enum ArtifactKind { None, EventLog, Prefetch, SystemHive, SoftwareHive, SamHive, UserHive, UserClassHive, Amcache, Srum, Mft, Lnk, JumpList, ScheduledTask, UsnJournal, SetupApiLog }
 
         private static bool IsSecondary(ArtifactKind kind)
         {
             return kind == ArtifactKind.Lnk || kind == ArtifactKind.JumpList || kind == ArtifactKind.ScheduledTask ||
                 kind == ArtifactKind.SoftwareHive || kind == ArtifactKind.SamHive || kind == ArtifactKind.UserHive || kind == ArtifactKind.UserClassHive ||
-                kind == ArtifactKind.UsnJournal;
+                kind == ArtifactKind.UsnJournal || kind == ArtifactKind.SetupApiLog;
         }
 
         private sealed class Artifact
@@ -128,7 +144,8 @@ namespace IR_Collect.Analysis
                         item.Kind == ArtifactKind.SoftwareHive || item.Kind == ArtifactKind.SamHive ||
                         item.Kind == ArtifactKind.UserHive ||
                         item.Kind == ArtifactKind.UserClassHive ||
-                        item.Kind == ArtifactKind.UsnJournal);
+                        item.Kind == ArtifactKind.UsnJournal ||
+                        item.Kind == ArtifactKind.SetupApiLog);
                 }
             }
 
@@ -193,6 +210,8 @@ namespace IR_Collect.Analysis
             int otherHives = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item =>
                 item.Kind == ArtifactKind.SoftwareHive || item.Kind == ArtifactKind.SamHive || item.Kind == ArtifactKind.UserHive || item.Kind == ArtifactKind.UserClassHive));
             if (otherHives > 0) warnings.Add("Registry hives on other volumes skipped: " + otherHives);
+            int otherSetupApi = ordered.Skip(1).Sum(volume => volume.Artifacts.Count(item => item.Kind == ArtifactKind.SetupApiLog));
+            if (otherSetupApi > 0) warnings.Add("SetupAPI device logs on other volumes skipped: " + otherSetupApi);
             List<Volume> others = ordered.Skip(1).Where(v => v.IsInstallation).ToList();
             int otherLinks = ordered.Skip(1).Sum(v => v.Artifacts.Count(a => a.Kind == ArtifactKind.Lnk));
             if (others.Count > 0)
@@ -288,6 +307,8 @@ namespace IR_Collect.Analysis
                 folders.Add(root + "Prefetch/");
                 folders.Add(root + "prefetch/");
                 folders.Add(root + "AppCompat/Programs/");
+                folders.Add(root + "INF/");
+                folders.Add(root + "inf/");
                 foreach (string system in new[] { "System32", "system32" })
                 {
                     foreach (string logs in new[] { "Logs", "logs" })
@@ -398,6 +419,8 @@ namespace IR_Collect.Analysis
             if (EndsWithFolders(parts, "Windows", "System32", "sru") && Same(name, "SRUDB.dat")) return ArtifactKind.Srum;
             if (EndsWithFolders(parts, "Windows", "AppCompat", "Programs") && Same(name, "Amcache.hve")) return ArtifactKind.Amcache;
             start = last - 2;
+            if (EndsWithFolders(parts, "Windows", "INF") && (IsSetupApiLogName(name) || IsOverlongSetupApiLogName(name)))
+                return ArtifactKind.SetupApiLog;
             if (start >= 0 && Same(parts[start], "Users") && parts[start + 1].Length > 0 && Same(name, "NTUSER.DAT"))
                 return ArtifactKind.UserHive;
             if (EndsWithFolders(parts, "Windows", "Prefetch") && name.EndsWith(".pf", StringComparison.OrdinalIgnoreCase)) return ArtifactKind.Prefetch;
@@ -405,6 +428,31 @@ namespace IR_Collect.Analysis
             if (Same(name, MftName) && (last == 0 || IsVolumeSegment(parts[last - 1]))) return ArtifactKind.Mft;
             if (TryMatchUsnJournal(parts, out start) && (start == 0 || IsVolumeSegment(parts[start - 1]))) return ArtifactKind.UsnJournal;
             return ArtifactKind.None;
+        }
+
+        /// <summary>setupapi.dev.log or a rotated copy such as setupapi.dev.20240824_051237.log (any case).</summary>
+        internal static bool IsSetupApiLogName(string fileName)
+        {
+            string name = fileName ?? "";
+            if (Same(name, SetupApiLogName)) return true;
+            const string prefix = "setupapi.dev.";
+            return name.Length > prefix.Length + 4 && name.Length <= MaxSetupApiLogNameChars &&
+                name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                name.EndsWith(".log", StringComparison.OrdinalIgnoreCase) &&
+                name.IndexOf('/') < 0 && name.IndexOf('\\') < 0;
+        }
+
+        /// <summary>
+        /// A setupapi.dev.*.log name rejected only because it is longer than 128 characters. Intake lists such files
+        /// as skipped logs (incomplete marker, cache identity, warning) instead of ignoring them.
+        /// </summary>
+        internal static bool IsOverlongSetupApiLogName(string fileName)
+        {
+            string name = fileName ?? "";
+            return name.Length > MaxSetupApiLogNameChars &&
+                name.StartsWith("setupapi.dev.", StringComparison.OrdinalIgnoreCase) &&
+                name.EndsWith(".log", StringComparison.OrdinalIgnoreCase) &&
+                name.IndexOf('/') < 0 && name.IndexOf('\\') < 0;
         }
 
         internal static bool IsUsnJournalFileName(string fileName)
@@ -580,6 +628,7 @@ namespace IR_Collect.Analysis
             AddScheduledTasks(tree, byKind[ArtifactKind.ScheduledTask], locate, warnings);
             AddUserHiveList(tree.UserHives, byKind[ArtifactKind.UserHive], 2, "User hive", chooseArtifact, locate, warnings);
             AddUserHiveList(tree.UserClassHives, byKind[ArtifactKind.UserClassHive], 6, "User class hive", chooseArtifact, locate, warnings);
+            AddSetupApiLogs(tree, byKind[ArtifactKind.SetupApiLog], chooseArtifact, locate, warnings);
             Dictionary<string, List<Artifact>> logs = byKind[ArtifactKind.EventLog].GroupBy(a => GetLogLabel(a.Name), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
             foreach (string label in LogLabels)
@@ -616,6 +665,89 @@ namespace IR_Collect.Analysis
                 });
             }
             if (skipped > 0) warnings.Add("Scheduled task intake skipped " + skipped + " files (limit: 5,000 files).");
+        }
+
+        // The current log is always kept; rotated copies are kept oldest first by the rotation time in their name
+        // (setupapi.dev.YYYYMMDD_HHMMSS.log, other names after those), so the cap keeps the earliest installs.
+        // The files are listed in that order with the current log last, so they are read oldest first.
+        private static void AddSetupApiLogs(WindowsTree tree, IEnumerable<Artifact> logs,
+            Func<IEnumerable<Artifact>, Artifact> chooseArtifact, Func<Artifact, string> locate, List<string> warnings)
+        {
+            var selected = new List<Artifact>();
+            var tooLarge = new List<Artifact>();
+            List<Artifact> longNames = logs.Where(a => IsOverlongSetupApiLogName(a.Name))
+                .OrderBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase).ToList();
+            if (longNames.Count > 0)
+            {
+                tree.SetupApiSkippedLogs.AddRange(longNames.Select(a => a.OriginalPath));
+                warnings.Add("SetupAPI device log intake skipped " + longNames.Count + " file(s) with names over " + MaxSetupApiLogNameChars +
+                    " characters: " + string.Join(", ", longNames.Take(MaxReportedNames)
+                        .Select(a => ShellItemHelpers.BoundAndSanitize(a.Name, 64) + "...").ToArray()) + ".");
+            }
+            foreach (IGrouping<string, Artifact> group in logs.Where(a => !IsOverlongSetupApiLogName(a.Name))
+                .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                // The size limit comes before the choice among copies, so an oversize copy never displaces a usable one.
+                List<Artifact> usable = group.Where(a => a.File.SizeBytes <= MaxSetupApiLogBytes).ToList();
+                tooLarge.AddRange(group.Where(a => a.File.SizeBytes > MaxSetupApiLogBytes));
+                if (usable.Count == 0)
+                {
+                    tree.SetupApiSkippedLogs.AddRange(group.Select(a => a.OriginalPath));
+                    continue;
+                }
+                Artifact chosen = chooseArtifact(usable);
+                if (chosen != null) selected.Add(chosen);
+            }
+            if (tooLarge.Count > 0)
+                warnings.Add("SetupAPI device log intake skipped " + tooLarge.Count + " file(s) larger than 64 MiB: " +
+                    string.Join(", ", tooLarge.OrderBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase)
+                        .Take(MaxReportedNames).Select(a => Clean(a.OriginalPath)).ToArray()) + ".");
+            List<Artifact> current = selected.Where(a => Same(a.Name, SetupApiLogName)).ToList();
+            List<Artifact> rotated = selected.Where(a => !Same(a.Name, SetupApiLogName))
+                .OrderBy(a => SetupApiRotationStamp(a.Name) == null ? 1 : 0)
+                .ThenBy(a => SetupApiRotationStamp(a.Name) ?? "", StringComparer.Ordinal)
+                .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(a => a.OriginalPath, StringComparer.OrdinalIgnoreCase).ToList();
+            int room = Math.Max(0, MaxSetupApiLogs - current.Count);
+            if (rotated.Count > room)
+            {
+                tree.SetupApiSkippedLogs.AddRange(rotated.Skip(room).Select(a => a.OriginalPath));
+                warnings.Add("SetupAPI device log intake skipped " + (rotated.Count - room) +
+                    " newer rotated file(s) (limit: 16 files; the oldest are kept for first install times).");
+            }
+            tree.SetupApiSkippedLogs.Sort(StringComparer.OrdinalIgnoreCase);
+            foreach (Artifact item in rotated.Take(room).Concat(current))
+            {
+                int start;
+                Classify(item.Parts, out start);
+                tree.SetupApiLogFiles.Add(new TreeTaskFile
+                {
+                    FilePath = locate(item),
+                    OriginalPath = item.OriginalPath,
+                    RelativePath = string.Join("\\", item.Parts.Skip(start).ToArray())
+                });
+            }
+        }
+
+        /// <summary>The digits of <c>setupapi.dev.YYYYMMDD_HHMMSS.log</c> with a real date and time (sortable as text), else null.</summary>
+        internal static string SetupApiRotationStamp(string fileName)
+        {
+            const string prefix = "setupapi.dev.", suffix = ".log";
+            string name = fileName ?? "";
+            if (name.Length != prefix.Length + 15 + suffix.Length ||
+                !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return null;
+            string stamp = name.Substring(prefix.Length, 15);
+            for (int i = 0; i < stamp.Length; i++)
+            {
+                bool digit = stamp[i] >= '0' && stamp[i] <= '9';
+                if (i == 8 ? stamp[i] != '_' : !digit) return null;
+            }
+            DateTime parsed;
+            if (!DateTime.TryParseExact(stamp, "yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out parsed))
+                return null;
+            return stamp.Remove(8, 1);
         }
 
         private static void AddUserHiveList(List<TreeUserHive> target, IEnumerable<Artifact> hives,

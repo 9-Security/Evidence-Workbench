@@ -13,6 +13,7 @@
 - **舊格式 Amcache**：支援解析 Windows 8 / Server 2012 / Windows 10 1709 以前的舊格式 Amcache（`Root\File`、`Root\Programs` 數字編號值，並保留命名值回退）；檔案列以機碼 LastWrite 填入 `FirstObservedTime` 且 `ExecutedTime` 留空，程式列以機碼名稱作為 `ProgramId`、以 `a`（Unix 秒）填入 `InstallDate`（解除 v0.32.0 對應限制）。
 - **USB 儲存裝置與 ReadyBoost 紀錄**：由離線 `SYSTEM`／`SOFTWARE` 登錄檔解析 `Enum\USBSTOR`、`Enum\USB`、`MountedDevices`、`EMDMgmt` 與 `Windows Portable Devices`，新增 `UsbDevice` 與 `EMDMgmt` facts，並將 Fact Store 規則版本升至 21。磁碟代號與標籤只在裝置類別與執行個體都相符時才配對；USB 相關 facts 另有 2,000 筆／2 MiB 的上限（其中保留 200 筆給 `SOFTWARE` 紀錄），不會擠掉其他登錄檔的 facts。
 - **`GH-USB-001` 裝置關聯**：捷徑磁碟區的序號若有相同的 ReadyBoost（`EMDMgmt`）紀錄，摘要會加上 `readyboost=` 時間（說明中指出這代表抽取式快閃媒體，回報為固定磁碟的多半是 USB 隨身碟）；ReadyBoost 紀錄帶有裝置序號且只對應到一個 `SYSTEM` USB 儲存裝置時，再加上 `device=` 名稱與序號，不以磁碟代號配對。另列出 `SYSTEM` 記錄的 USB 儲存裝置數量與最新三個裝置的最後連線時間（含收集用的隨身碟）。只有登錄檔紀錄、沒有捷徑時不會觸發規則；使用到的 facts ID 接在捷徑之後，仍以 200 筆為限。
+- **SetupAPI 裝置安裝紀錄**：資料夾與 ZIP 會讀取 `Windows\INF\setupapi.dev.log` 與輪替的 `setupapi.dev.*.log`（最多 16 個檔案，保留目前的紀錄與最舊的輪替檔；單檔超過 64 MiB 略過並警告，且不會擠掉同名的可用副本），逐行解析 `USBSTOR` 裝置安裝區段，新增 `SetupApi`／`DeviceInstallStarted` facts（裝置類別、廠商、產品、序號與 `UsbDevice` 一致，另含安裝結果）。區段開始時間是主機本地時間，依同一份 `SYSTEM` 登錄檔的時區規則（含日光節約時間）換算為 UTC，不使用分析電腦的時區；沒有可用的時區規則時保留本地時間、不給 UTC 時間。超過上限時優先保留每個裝置最早的安裝區段。`GH-USB-001` 列出的 `SYSTEM` USB 裝置若有相同類別與序號的安裝紀錄，會加上 `first=` 最早安裝時間；有檔案或區段被略過時註明清單可能不完整，類別或序號超過 1,024 字元時不比對；只有安裝紀錄時不會觸發規則。Fact Store 規則版本升至 22。
 
 ## [0.32.0] — 2026-12-26
 

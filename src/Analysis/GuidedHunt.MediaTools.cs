@@ -144,12 +144,14 @@ namespace IR_Collect.Analysis
             match.Explanation = "Shortcuts and Jump Lists show files or folders opened from these volumes. They do not show copy direction. A non-system fixed volume may also be a second internal disk. A conflicting fixed volume may reflect a subst drive, a changed drive letter or a cloned disk. Correlate with USN, ShellBags and device-connection logs." +
                 (registry.Boosted ? " A ReadyBoost (EMDMgmt) record for the same volume serial indicates removable flash media, so a non-system fixed volume with such a record was most likely a USB stick reporting itself as fixed." : "") +
                 (registry.Joined ? " A device= value comes from the device serial in that ReadyBoost record matching exactly one registry USB storage device." : "") +
-                (registry.Devices.Count > 0 ? " Registry USB storage device records show that a device was connected at some time, not what was copied; the drive used to collect the evidence is listed too." : "");
+                (registry.Devices.Count > 0 ? " Registry USB storage device records show that a device was connected at some time, not what was copied; the drive used to collect the evidence is listed too." : "") +
+                (registry.SetupShown ? " A first= value is the earliest SetupAPI device install section (setupapi.dev.log) for the same device class and serial, a local time of the host converted to UTC; it normally marks the first connection of the device." +
+                    (registry.SetupIncomplete ? " Some setupapi.dev.log files or sections were skipped, so an earlier install may be missing." : "") : "");
             var newest = volumes.OrderByDescending(g => g.Last).ToList();
             var examples = Enumerable.Range(0, 8).SelectMany(i => newest.Where(g => g.Recent.Count > i)
                 .Select(g => g.Recent[i])).Take(8);
             HuntEvidence(match, examples.Concat(ids).Distinct(), total);
-            MediaProvenance(match, registry.Used);
+            MediaProvenance(match, registry.Used.Concat(registry.SetupUsed).ToList());
             AddHypothesis(result, "GH-HYP-USB", "Establish what moved over external media",
                 "Which devices were connected when these files were opened, and were company files copied to or from them?",
                 "Shortcuts and Jump Lists keep the volume serial, label and drive type of the media a file was opened from, even after the device is gone; ReadyBoost (EMDMgmt) records with the same volume serial and the USB storage device records in SYSTEM can tie that volume to a physical device. They show access and connection, not copy direction, so USN records, ShellBags and device logs are needed to decide whether data left the host.",
@@ -173,6 +175,18 @@ namespace IR_Collect.Analysis
             public DateTime Connected = DateTime.MinValue, Latest = DateTime.MinValue;
             public Fact NameFact, ConnectedFact, LatestFact;
             public readonly List<Fact> Facts = new List<Fact>();
+            // SetupAPI install sections for the same class and serial; they never create a device.
+            public bool HasSetup;
+            public DateTime SetupFirst = DateTime.MaxValue;
+            public Fact SetupFirstFact;
+            public readonly List<Fact> SetupFacts = new List<Fact>();
+
+            public IEnumerable<Fact> SetupProvenance()
+            {
+                var first = new List<Fact>();
+                if (SetupFirstFact != null) first.Add(SetupFirstFact);
+                return first.Concat(SetupFacts);
+            }
 
             // The facts behind the displayed name and time come first, then the other kept facts.
             public IEnumerable<Fact> Provenance()
@@ -192,7 +206,8 @@ namespace IR_Collect.Analysis
             public readonly Dictionary<string, MediaBoost> Boosts = new Dictionary<string, MediaBoost>(StringComparer.Ordinal);
             public readonly Dictionary<string, MediaDevice> Devices = new Dictionary<string, MediaDevice>(StringComparer.Ordinal);
             public readonly List<Fact> Used = new List<Fact>();
-            public bool DeviceLimit, Boosted, Joined;
+            public readonly List<Fact> SetupUsed = new List<Fact>();
+            public bool DeviceLimit, Boosted, Joined, SetupShown, SetupIncomplete;
         }
 
         // Identity values longer than the entity limit are not compared by prefix: such records are skipped.
@@ -215,7 +230,31 @@ namespace IR_Collect.Analysis
                 if (f.Source == "EMDMgmt") AddMediaBoost(registry, f);
                 else if (f.Source == "UsbDevice" && f.Action != "PortableDeviceRecorded") AddMediaDevice(registry, f);
             }
+            foreach (Fact f in facts)
+                if (f.Source == TreeSetupApiFacts.SourceName && f.Action == TreeSetupApiFacts.ActionName) AddMediaSetup(registry, f);
             return registry;
+        }
+
+        private static bool NoteHas(Fact f, string note)
+        {
+            return f.ParserNote != null && f.ParserNote.IndexOf(note, StringComparison.Ordinal) >= 0;
+        }
+
+        // Only a device already listed from SYSTEM (same DeviceClass + DeviceSerial) takes an install section.
+        // A shortened class or serial is never joined: two devices could share the prefix.
+        private static void AddMediaSetup(MediaRegistry registry, Fact f)
+        {
+            // The reader skipped files or sections: a device's real first install may be missing.
+            if (NoteHas(f, TreeSetupApiFacts.IncompleteNote)) registry.SetupIncomplete = true;
+            if (NoteHas(f, TreeSetupApiFacts.IdentityTruncatedNote)) return;
+            string classKey = MediaKey(FirstEntity(f, "DeviceClass")), serialKey = MediaKey(FirstEntity(f, "DeviceSerial"));
+            MediaDevice device;
+            if (classKey == null || serialKey == null || !registry.Devices.TryGetValue(classKey + "\n" + serialKey, out device)) return;
+            device.HasSetup = true;
+            DateTime utc = HuntUtc(f.Time);
+            bool earliest = FactTimeMetadata.HasUsableTime(utc) && utc < device.SetupFirst;
+            if (earliest) { device.SetupFirst = utc; device.SetupFirstFact = f; }
+            if (device.SetupFacts.Count < 8) device.SetupFacts.Add(f);
         }
 
         private static void AddMediaBoost(MediaRegistry registry, Fact f)
@@ -310,9 +349,17 @@ namespace IR_Collect.Analysis
             if (count == 0) return "";
             var shown = registry.Devices.Values.OrderByDescending(d => d.Shown)
                 .ThenBy(d => d.Name, StringComparer.Ordinal).ThenBy(d => d.Display, StringComparer.Ordinal).Take(3).ToList();
-            foreach (MediaDevice d in shown) registry.Used.AddRange(d.Provenance());
+            foreach (MediaDevice d in shown)
+            {
+                registry.Used.AddRange(d.Provenance());
+                if (!d.HasSetup) continue;
+                registry.SetupShown = true;
+                registry.SetupUsed.AddRange(d.SetupProvenance());
+            }
             return " USB storage devices recorded in SYSTEM: " + count + (registry.DeviceLimit ? "+" : "") + " (" +
-                string.Join("; ", shown.Select(d => MediaDeviceName(d) + " last=" + MediaTime(d.Shown))) + ")" +
+                string.Join("; ", shown.Select(d => MediaDeviceName(d) + " last=" + MediaTime(d.Shown) +
+                    (d.HasSetup ? " first=" + MediaTime(d.SetupFirst) +
+                        (registry.SetupIncomplete ? " (setupapi list may be incomplete)" : "") : ""))) + ")" +
                 (count > 3 ? " (+" + (count - 3) + " more)" : "");
         }
 
