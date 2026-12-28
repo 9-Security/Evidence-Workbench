@@ -73,12 +73,20 @@ namespace IR_Collect.Utils
             coltypBinary = 9, coltypText = 10, coltypLongBinary = 11, coltypLongText = 12,
             coltypUnsignedLong = 14, coltypLongLong = 15, coltypGUID = 16, coltypUnsignedShort = 17;
 
+        // The warning is logged by PrivateDirectory; it is kept out of parser notes, which become CSV rows and facts.
+        internal static string CreateTempDirectory(out string warning)
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+                "IRCol_ESE_" + Guid.NewGuid().ToString("N"));
+            warning = PrivateDirectory.Create(path);
+            return path;
+        }
+
         internal EseReader(string dbPath)
         {
             _dbPath = dbPath;
-            _tempPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
-                "IRCol_ESE_" + Guid.NewGuid().ToString("N"));
-            System.IO.Directory.CreateDirectory(_tempPath);
+            string warning;
+            _tempPath = CreateTempDirectory(out warning);
             try
             {
                 Open();

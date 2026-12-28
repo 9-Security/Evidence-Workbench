@@ -24,8 +24,9 @@ namespace IR_Collect.Utils
             var copy = new OfflineHiveCopy();
             try
             {
-                copy.DirectoryPath = Path.Combine(Path.GetTempPath(), "IRCOL_HIVE_" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(copy.DirectoryPath);
+                string directory = Path.Combine(Path.GetTempPath(), "IRCOL_HIVE_" + Guid.NewGuid().ToString("N"));
+                PrivateDirectory.Create(directory);
+                copy.DirectoryPath = directory;
                 copy.HivePath = Path.Combine(copy.DirectoryPath, Path.GetFileName(source));
                 long remaining = limit;
                 Probe(source, copy.HivePath, false, ref remaining);

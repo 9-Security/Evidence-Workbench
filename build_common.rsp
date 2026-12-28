@@ -172,6 +172,7 @@ src\Utils\RegistrySidHelper.cs
 src\Utils\X500NameReader.cs
 src\Utils\CsvUtils.cs
 src\Utils\JsonText.cs
+src\Tests\PrivateDirectorySelfTests.cs
 src\Tests\JsonTextSelfTests.cs
 src\Utils\AmcacheParser.cs
 src\Utils\ShimCacheParser.cs
@@ -182,6 +183,7 @@ src\Utils\HandleTreeDelete.cs
 src\Utils\TreeSrumRecovery.cs
 src\Utils\TreeSrumRecovery.Selection.cs
 src\Utils\TreeSrumRecovery.Files.cs
+src\Utils\PrivateDirectory.cs
 src\Utils\TreeSrumRecovery.Security.cs
 src\Utils\TreeSrumRecovery.Disk.cs
 src\Utils\TreeSrumRecovery.Cleanup.cs

@@ -314,6 +314,8 @@ If `out.json` is omitted, `-analyze` writes `ir_analysis.json` into the case's s
 
 Headless modes delete their temporary extraction and analysis workspace when they finish, including failures, except when `-analyze` omits `out.json` (the workspace and default `ir_analysis.json` report are kept and the path is printed), or `EVIDW_KEEP_WORKSPACE=1` (temporary folders are kept and their paths printed).
 
+Use a private TEMP folder on NTFS or ReFS. Workbench verifies that only the current user, SYSTEM and Administrators can access temporary extraction, analysis, registry hive and ESE folders. If other accounts may be able to replace TEMP or an ancestor, Workbench warns and continues. This is a known limitation. For full protection, set TEMP to a private folder such as the default per-user TEMP. It also warns if the volume cannot retain permissions (FAT/exFAT), leaving copies unprotected.
+
 Exit codes:
 
 | Command | Code | Meaning |

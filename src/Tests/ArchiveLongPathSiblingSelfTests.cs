@@ -14,6 +14,13 @@ namespace IR_Collect.Tests
 {
     public static partial class IRCollectSelfTests
     {
+        private static ArchiveExtractionResult ExtractForLongPathTest(string archive, string destination)
+        {
+            var result = ArchiveIntake.ExtractSafely(archive, destination);
+            result.Warnings.RemoveAll(PrivateDirectory.IsTempWarning);
+            return result;
+        }
+
         private static string CreateShortLongPathTempDir()
         {
             string dir = Path.Combine(Path.GetTempPath(), "lp" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -101,7 +108,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, folder + "/notes.txt", Encoding.UTF8.GetBytes("notes-bytes"));
                 }
 
-                ArchiveExtractionResult result = ArchiveIntake.ExtractSafely(zip, dest);
+                ArchiveExtractionResult result = ExtractForLongPathTest(zip, dest);
                 if (result.Warnings.Count != 0 || result.ExtractedFiles != 5)
                     return LogFailCheck(log, "AllCompanions_Result", "files=" + result.ExtractedFiles + ", warnings=" + result.Warnings.Count);
 
@@ -168,7 +175,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, folder + "/s/a", Encoding.UTF8.GetBytes("sub-file"));
                 }
 
-                ArchiveExtractionResult result = ArchiveIntake.ExtractSafely(zip, dest);
+                ArchiveExtractionResult result = ExtractForLongPathTest(zip, dest);
                 if (result.Warnings.Count != 0 || result.RegroupFailedMoves != 0)
                     return LogFailCheck(log, "MixedHive_Warnings", "warnings=" + string.Join(" | ", result.Warnings.ToArray()));
 
@@ -216,7 +223,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, sruFolder + "/readme.txt", Encoding.UTF8.GetBytes("sru-readme"));
                 }
 
-                ArchiveExtractionResult sruRes = ArchiveIntake.ExtractSafely(sruZip, sruDest);
+                ArchiveExtractionResult sruRes = ExtractForLongPathTest(sruZip, sruDest);
                 if (sruRes.Warnings.Count != 0 || sruRes.RegroupFailedMoves != 0)
                     return LogFailCheck(log, "MixedSrum_Warnings", "warnings=" + string.Join(" | ", sruRes.Warnings.ToArray()));
 
@@ -260,7 +267,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, etcFolder + "/" + longEtcName, Encoding.UTF8.GetBytes("long-conf"));
                 }
 
-                ArchiveExtractionResult uacRes = ArchiveIntake.ExtractSafely(uacZip, uacDest);
+                ArchiveExtractionResult uacRes = ExtractForLongPathTest(uacZip, uacDest);
                 string etcNormalDir = Path.Combine(uacDest, etcFolder.Replace('/', Path.DirectorySeparatorChar));
                 string longConfKey = ArchiveIntake.RelocationKey(etcFolder + "/" + longEtcName);
                 string longConfDisk = Path.Combine(uacDest, ArchiveIntake.LongPathFolder, longConfKey, longEtcName);
@@ -292,7 +299,7 @@ namespace IR_Collect.Tests
                     gzip.Write(new byte[1024], 0, 1024);
                 }
 
-                ArchiveExtractionResult tarRes = ArchiveIntake.ExtractSafely(tar, tarDest);
+                ArchiveExtractionResult tarRes = ExtractForLongPathTest(tar, tarDest);
                 string f1Key = ArchiveIntake.RelocationKey(ArchiveIntake.CompanionBase(tarFolder1 + "/UsrClass.dat"));
                 ArchiveEntryRecord logLink = tarRes.Entries.FirstOrDefault(e => e.OriginalPath == tarFolder1 + "/UsrClass.dat.LOG");
                 string stayNormal = Path.Combine(tarDest, tarFolder2.Replace('/', Path.DirectorySeparatorChar), "UsrClass.dat");
@@ -338,7 +345,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, prefix + "/" + hiveRel + "/UsrClass.dat.LOG1", log1Bytes);
                 }
 
-                ArchiveExtractionResult extractA = ArchiveIntake.ExtractSafely(zipA, dest);
+                ArchiveExtractionResult extractA = ExtractForLongPathTest(zipA, dest);
                 if (extractA.Warnings.Count != 0)
                     return LogFailCheck(log, "DirtyHiveZip_ExtractA", string.Join(" | ", extractA.Warnings.ToArray()));
 
@@ -546,7 +553,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, ArchiveIntake.LongPathFolder + "/" + keyA + "/UsrClass.dat.LOG1", log1Bytes);
                 }
 
-                ArchiveExtractionResult resA = ArchiveIntake.ExtractSafely(zipA, destA);
+                ArchiveExtractionResult resA = ExtractForLongPathTest(zipA, destA);
                 if (resA.Warnings.Count != 0 || resA.NameConflicts != 0 ||
                     File.Exists(Path.Combine(destA, ArchiveIntake.LongPathFolder, keyA, "UsrClass.dat.LOG1")) ||
                     !File.Exists(Path.Combine(destA, "%005F" + ArchiveIntake.LongPathFolder, keyA, "UsrClass.dat.LOG1")))
@@ -600,7 +607,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, "__LONGPATH__/a.txt", Encoding.UTF8.GetBytes("root-upper"));
                     WriteTaskZipEntry(archive, "wrap/__LongPath__/b.txt", Encoding.UTF8.GetBytes("wrap-mixed"));
                 }
-                ArchiveExtractionResult resC = ArchiveIntake.ExtractSafely(zipC, destC);
+                ArchiveExtractionResult resC = ExtractForLongPathTest(zipC, destC);
                 if (resC.Warnings.Count != 0 || resC.NameConflicts != 0 ||
                     !File.Exists(Path.Combine(destC, "%005F__LONGPATH__", "a.txt")) ||
                     !File.Exists(Path.Combine(destC, "wrap", "__LongPath__", "b.txt")))
@@ -674,7 +681,7 @@ namespace IR_Collect.Tests
                 using (var archive = ZipFile.Open(zip1, ZipArchiveMode.Create))
                     foreach (KeyValuePair<string, string> kv in sruExpected)
                         WriteTaskZipEntry(archive, kv.Key, Encoding.UTF8.GetBytes(kv.Value));
-                ArchiveExtractionResult res1 = ArchiveIntake.ExtractSafely(zip1, dest1);
+                ArchiveExtractionResult res1 = ExtractForLongPathTest(zip1, dest1);
                 if (!VerifyRelocatedCollisionGroup(log, "SrumCaseCollision", dest1, ArchiveIntake.RelocationKey(ArchiveIntake.CompanionBase(sruFolder + "/SRUDB.dat")), res1, 2, 2, sruExpected))
                     return false;
 
@@ -691,7 +698,7 @@ namespace IR_Collect.Tests
                 using (var archive = ZipFile.Open(zip2, ZipArchiveMode.Create))
                     foreach (KeyValuePair<string, string> kv in hiveExpected)
                         WriteTaskZipEntry(archive, kv.Key, Encoding.UTF8.GetBytes(kv.Value));
-                ArchiveExtractionResult res2 = ArchiveIntake.ExtractSafely(zip2, dest2);
+                ArchiveExtractionResult res2 = ExtractForLongPathTest(zip2, dest2);
                 if (!VerifyRelocatedCollisionGroup(log, "HiveCaseCollision", dest2, ArchiveIntake.RelocationKey(ArchiveIntake.CompanionBase(hiveFolder + "/UsrClass.dat")), res2, 1, 2, hiveExpected))
                     return false;
 
@@ -713,7 +720,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, markerFolder + "/srudb.dat", Encoding.UTF8.GetBytes("second-db"));
                 }
 
-                ArchiveExtractionResult res3 = ArchiveIntake.ExtractSafely(zip3, dest3);
+                ArchiveExtractionResult res3 = ExtractForLongPathTest(zip3, dest3);
                 string normalDbDisk = Path.Combine(dest3, markerFolder.Replace('/', Path.DirectorySeparatorChar), "SRUDB.dat");
                 string markerKey = ArchiveIntake.RelocationKey(ArchiveIntake.CompanionBase(markerFolder + "/SRUDB.dat"));
                 string relocDbDisk = Path.Combine(dest3, ArchiveIntake.LongPathFolder, markerKey, "srudb.dat");
