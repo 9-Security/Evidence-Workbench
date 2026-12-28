@@ -128,7 +128,7 @@ namespace IR_Collect.Analysis
         internal static ArchiveExtractionResult ExtractSafely(
             string archivePath,
             string destination,
-            ArchiveIntakeOptions options)
+            ArchiveIntakeOptions options, bool requireNew = false)
         {
             if (string.IsNullOrWhiteSpace(archivePath))
                 throw new ArgumentException("archivePath is null or empty.", "archivePath");
@@ -149,11 +149,13 @@ namespace IR_Collect.Analysis
                 throw new InvalidDataException("Evidence extraction destination must have a parent directory.");
             Directory.CreateDirectory(parent);
 
-            string staging = destination + ".partial-" + Guid.NewGuid().ToString("N"); // see StagingSuffixLength
+            string staging = null;
+            string candidate = destination + ".partial-" + Guid.NewGuid().ToString("N"); // see StagingSuffixLength
             string format = DetectFormat(archivePath);
             try
             {
-                Directory.CreateDirectory(staging);
+                string warning = PrivateDirectory.Create(candidate);
+                staging = candidate;
                 EnsureDiskCapacity(staging, 0, options);
 
                 ArchiveExtractionResult result;
@@ -175,7 +177,9 @@ namespace IR_Collect.Analysis
 
                 WriteEntryIndex(staging, result.Entries);
                 options.CancellationToken.ThrowIfCancellationRequested();
-                PublishStagingDirectory(staging, destination);
+                if (warning.Length != 0) result.Warnings.Add(warning);
+                if (requireNew) Directory.Move(staging, destination);
+                else PublishStagingDirectory(staging, destination);
                 staging = null;
                 return result;
             }

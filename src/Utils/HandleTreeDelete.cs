@@ -167,6 +167,18 @@ namespace IR_Collect.Utils
             throw new UnsafeTreeEntryException(message, true);
         }
 
+        internal static void CheckDirectoryHandle(SafeFileHandle handle, string path)
+        {
+            if ((Inspect(handle, path).Attributes & FileAttributes.Directory) == 0)
+                throw new IOException(SafeText(path) + ": expected directory");
+        }
+
+        internal static bool MarkEmptyDirectoryForDeletion(SafeFileHandle handle)
+        {
+            uint flags = 1;
+            return SetFileInformationByHandle(handle, 4, ref flags, 4);
+        }
+
         private static HandleInfo Inspect(SafeFileHandle handle, string path)
         {
             HandleInfo info;

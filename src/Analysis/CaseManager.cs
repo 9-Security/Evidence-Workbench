@@ -207,16 +207,17 @@ namespace IR_Collect.Analysis
              // The archive name is unbounded; a short folder name leaves room for the paths inside it.
              string cacheDir = Path.Combine(Path.GetTempPath(), "Case_" + Guid.NewGuid().ToString("N"));
              
-             HandleTreeDelete.DeleteTree(cacheDir);
+#if INCLUDE_TESTS
+             cacheDir = CacheDirectoryForTest ?? cacheDir;
+#endif
 
              ArchiveExtractionResult extraction;
              try
              {
-                 extraction = ArchiveIntake.ExtractSafely(zipPath, cacheDir);
+                 extraction = ArchiveIntake.ExtractSafely(zipPath, cacheDir, new ArchiveIntakeOptions(), true);
              }
              catch (Exception ex)
              {
-                 TryDeleteDirectory(cacheDir);
                  Logger.Error("LoadCase extract " + zipPath, ex);
                  throw;
              }
@@ -254,7 +255,7 @@ namespace IR_Collect.Analysis
                  throw;
              }
 
-             newCase.AnalysisPath = CreateAnalysisWorkspace();
+             newCase.AnalysisPath = CreateAnalysisWorkspace(newCase);
              newCase.UacEvidence = UacEvidenceIntake.Inspect(newCase.EvidencePath, sourceFormat, newCase.EvidenceFiles);
              WarnForUntrustedUacCanonicalSources(newCase);
              InspectWindowsTree(newCase);
@@ -554,7 +555,7 @@ namespace IR_Collect.Analysis
             // report can be cryptographically tied to exactly the evidence it consumed.
             CaptureEvidenceManifest(newCase, newCase.ExtractPath);
 
-            newCase.AnalysisPath = CreateAnalysisWorkspace();
+            newCase.AnalysisPath = CreateAnalysisWorkspace(newCase);
             newCase.CachePath = newCase.AnalysisPath;
             newCase.UacEvidence = UacEvidenceIntake.Inspect(newCase.EvidencePath, "folder", newCase.EvidenceFiles);
             WarnForUntrustedUacCanonicalSources(newCase);
@@ -1107,11 +1108,15 @@ namespace IR_Collect.Analysis
                     " pre-existing analysis artifact(s) in the UAC source were retained as raw evidence but not trusted; canonical outputs were regenerated in the analysis workspace.");
         }
 
-        private static string CreateAnalysisWorkspace()
+#if INCLUDE_TESTS
+        internal static string CacheDirectoryForTest;
+#endif
+        internal static string CreateAnalysisWorkspace(CaseData data = null)
         {
             // Evidence names are unbounded; derivative names still need room for log labels.
             string path = Path.Combine(Path.GetTempPath(), "Analysis_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(path);
+            string warning = PrivateDirectory.Create(path);
+            if (data != null && warning.Length != 0) AddLoadWarning(data, warning);
             return path;
         }
 

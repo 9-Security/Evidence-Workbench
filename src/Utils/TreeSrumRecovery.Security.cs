@@ -30,7 +30,7 @@ namespace IR_Collect.Utils
             return GetExpectedPrivateDirectorySids(out currentUserSid);
         }
 
-        private static List<SecurityIdentifier> GetExpectedPrivateDirectorySids(out SecurityIdentifier currentUserSid)
+        internal static List<SecurityIdentifier> GetExpectedPrivateDirectorySids(out SecurityIdentifier currentUserSid)
         {
             using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
             {
@@ -58,7 +58,7 @@ namespace IR_Collect.Utils
             return CreatePrivateDirectorySecurity(GetExpectedPrivateDirectorySids());
         }
 
-        private static DirectorySecurity CreatePrivateDirectorySecurity(List<SecurityIdentifier> allowedSids)
+        internal static DirectorySecurity CreatePrivateDirectorySecurity(List<SecurityIdentifier> allowedSids)
         {
             var security = new DirectorySecurity();
             security.SetAccessRuleProtection(true, false);
@@ -168,7 +168,7 @@ namespace IR_Collect.Utils
             return true;
         }
 
-        private static bool VerifyPrivateDirectoryDacl(
+        internal static bool VerifyPrivateDirectoryDacl(
             string privateDir,
             SafeFileHandle handle,
             SecurityIdentifier currentUserSid,

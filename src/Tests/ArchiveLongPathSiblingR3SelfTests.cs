@@ -174,7 +174,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, sysFolderAltCase + "/System.LOG1", Encoding.UTF8.GetBytes("sys-log1"));
                 }
 
-                ArchiveExtractionResult resA = ArchiveIntake.ExtractSafely(zipA, destA);
+                ArchiveExtractionResult resA = ExtractForLongPathTest(zipA, destA);
                 string sysKeyA = ArchiveIntake.RelocationKey(ArchiveIntake.CompanionBase(sysFolderA + "/SYSTEM"));
                 string sysDirA = Path.Combine(destA, ArchiveIntake.LongPathFolder, sysKeyA);
                 Dictionary<string, string> mapA = ArchiveIntake.ReadRelocatedPaths(destA);
@@ -212,7 +212,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, cfgFolder + "/Software.LOG1", Encoding.UTF8.GetBytes("soft-log1"));
                 }
 
-                ArchiveExtractionResult resB = ArchiveIntake.ExtractSafely(zipB, destB);
+                ArchiveExtractionResult resB = ExtractForLongPathTest(zipB, destB);
                 string amcKey = ArchiveIntake.RelocationKey(ArchiveIntake.CompanionBase(amcFolder + "/Amcache.hve"));
                 string softKey = ArchiveIntake.RelocationKey(ArchiveIntake.CompanionBase(cfgFolder + "/SOFTWARE"));
                 string amcDir = Path.Combine(destB, ArchiveIntake.LongPathFolder, amcKey);
@@ -324,7 +324,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, backupDir + "/default.LOG1", Encoding.UTF8.GetBytes("bak-default-log1"));
                 }
 
-                ArchiveExtractionResult resAll = ArchiveIntake.ExtractSafely(zipAll, destAll);
+                ArchiveExtractionResult resAll = ExtractForLongPathTest(zipAll, destAll);
                 string kUac1 = ArchiveIntake.RelocationKey(uacOpt + "/default");
                 string kUac2 = ArchiveIntake.RelocationKey(uacOpt + "/default.log");
                 string kBak1 = ArchiveIntake.RelocationKey(backupDir + "/default");
@@ -368,7 +368,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, rbMixFolder + "/default.LOG1", Encoding.UTF8.GetBytes("rb-long"));
                 }
 
-                ArchiveExtractionResult resMix = ArchiveIntake.ExtractSafely(zipMix, destMix);
+                ArchiveExtractionResult resMix = ExtractForLongPathTest(zipMix, destMix);
                 string rbKey = ArchiveIntake.RelocationKey(ArchiveIntake.CompanionBase(rbMixFolder + "/DEFAULT"));
                 string rbDir = Path.Combine(destMix, ArchiveIntake.LongPathFolder, rbKey);
                 if (resMix.Warnings.Count != 0 || resMix.RegroupFailedMoves != 0 ||
@@ -403,7 +403,7 @@ namespace IR_Collect.Tests
                 using (var archive = ZipFile.Open(zipA, ZipArchiveMode.Create))
                     WriteTaskZipEntry(archive, "[root]/__longpath__/evidence.txt", Encoding.UTF8.GetBytes("uac-evidence"));
 
-                ArchiveExtractionResult resA = ArchiveIntake.ExtractSafely(zipA, destA);
+                ArchiveExtractionResult resA = ExtractForLongPathTest(zipA, destA);
                 ArchiveEntryRecord recA = resA.Entries.FirstOrDefault(e => e.OriginalPath == "[root]/__longpath__/evidence.txt");
                 if (resA.Warnings.Count != 0 || recA == null ||
                     recA.ExtractedPath != "[root]/__longpath__/evidence.txt" ||
@@ -426,7 +426,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, "topB/other.txt", Encoding.UTF8.GetBytes("topB-other"));
                 }
 
-                ArchiveExtractionResult resB = ArchiveIntake.ExtractSafely(zipB, destB);
+                ArchiveExtractionResult resB = ExtractForLongPathTest(zipB, destB);
                 ArchiveEntryRecord recB = resB.Entries.FirstOrDefault(e => e.OriginalPath == "topA/__longpath__/evidence.txt");
                 if (resB.Warnings.Count != 0 || recB == null ||
                     recB.ExtractedPath != "topA/__longpath__/evidence.txt" ||
@@ -444,7 +444,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, "readme.txt", Encoding.UTF8.GetBytes("top-readme"));
                 }
 
-                ArchiveExtractionResult resC = ArchiveIntake.ExtractSafely(zipC, destC);
+                ArchiveExtractionResult resC = ExtractForLongPathTest(zipC, destC);
                 ArchiveEntryRecord recC = resC.Entries.FirstOrDefault(e => e.OriginalPath == "W/__longpath__/evidence.txt");
                 if (resC.Warnings.Count != 0 || recC == null ||
                     recC.ExtractedPath != "W/__longpath__/evidence.txt" ||
@@ -461,7 +461,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, "W/__LongPath__/evidence.txt", Encoding.UTF8.GetBytes("wrapped-evidence"));
                 }
 
-                ArchiveExtractionResult resD = ArchiveIntake.ExtractSafely(zipD, destD);
+                ArchiveExtractionResult resD = ExtractForLongPathTest(zipD, destD);
                 ArchiveEntryRecord recDFile = resD.Entries.FirstOrDefault(e => e.OriginalPath == "W/__LongPath__/evidence.txt");
                 ArchiveEntryRecord recDDir = resD.Entries.FirstOrDefault(e => e.OriginalPath == "W/__LongPath__/");
                 string csvD = File.ReadAllText(Path.Combine(destD, ArtifactNames.UacArchiveEntriesCsv), Encoding.UTF8);
@@ -494,7 +494,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, longWrapper + "/__longpath__/evidence.txt", Encoding.UTF8.GetBytes("kept"));
                     WriteTaskZipEntry(archive, longWrapper + "/" + PathOfLength(190) + "/note.txt", Encoding.UTF8.GetBytes("deep"));
                 }
-                ArchiveExtractionResult resLongWrap = ArchiveIntake.ExtractSafely(zipLongWrap, destLongWrap);
+                ArchiveExtractionResult resLongWrap = ExtractForLongPathTest(zipLongWrap, destLongWrap);
                 if (!Directory.Exists(Path.Combine(destLongWrap, ArchiveIntake.LongPathFolder)) ||
                     !File.Exists(Path.Combine(destLongWrap, longWrapper, ArchiveIntake.LongPathFolder, "evidence.txt")) ||
                     Directory.Exists(Path.Combine(destLongWrap, longWrapper, "%005F" + ArchiveIntake.LongPathFolder)) ||
@@ -527,7 +527,7 @@ namespace IR_Collect.Tests
                     WriteTaskZipEntry(archive, "C/Windows/System32/config/SYSTEM", Encoding.UTF8.GetBytes("s"));
                     WriteTaskZipEntry(archive, "C/Windows/System32/config/System.LOG1", Encoding.UTF8.GetBytes("l"));
                 }
-                ArchiveExtractionResult resF = ArchiveIntake.ExtractSafely(zipF, destF);
+                ArchiveExtractionResult resF = ExtractForLongPathTest(zipF, destF);
                 if (resF.Warnings.Count != 0 || resF.ExtractedFiles != 2 ||
                     Directory.Exists(Path.Combine(destF, ArchiveIntake.LongPathFolder)) ||
                     !File.Exists(Path.Combine(destF, "C", "Windows", "System32", "config", "SYSTEM")) ||
