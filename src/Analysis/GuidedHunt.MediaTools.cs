@@ -267,6 +267,9 @@ namespace IR_Collect.Analysis
                 if (device.Name != "") device.NameFact = f;
             }
             if (FirstEntity(f, "SerialUnique").Equals("false", StringComparison.OrdinalIgnoreCase)) device.NotUnique = true;
+            // The reader dropped devices (cap, budget or stop): a missing device could share any serial.
+            if (f.ParserNote != null && f.ParserNote.IndexOf(TreeRegistryFacts.UsbDeviceIncompleteNote, StringComparison.Ordinal) >= 0)
+                registry.DeviceLimit = true;
             DateTime utc = HuntUtc(f.Time);
             if (FactTimeMetadata.HasUsableTime(utc))
             {

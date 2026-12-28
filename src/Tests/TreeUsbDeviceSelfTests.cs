@@ -351,7 +351,9 @@ namespace IR_Collect.Tests
                 var devCapStore = new FactStore();
                 TreeRegistryFacts.Load(devCapData, devCapStore);
                 int cappedCount = devCapStore.Facts.Count(f => f.Source == "UsbDevice");
-                if (cappedCount != 1024 || !devCapData.LoadWarnings.Any(w => w.Contains("keys not read 776 in 1 hive")))
+                // Devices past the cap are dropped, so every emitted device fact says the list may be incomplete.
+                if (cappedCount != 1024 || !devCapData.LoadWarnings.Any(w => w.Contains("keys not read 776 in 1 hive")) ||
+                    devCapStore.Facts.Any(f => f.Source == "UsbDevice" && !f.ParserNote.Contains(TreeRegistryFacts.UsbDeviceIncompleteNote)))
                     return LogFailCheck(log, "TreeUsbDevice_DeviceCap", "count=" + cappedCount + ", warnings=" + string.Join(" | ", devCapData.LoadWarnings.ToArray()));
 
                 return CheckUsbReviewCases(root, log);
@@ -531,7 +533,8 @@ namespace IR_Collect.Tests
             TreeRegistryFacts.Load(data, store);
             int deviceFacts = store.Facts.Count(f => f.Source == "UsbDevice");
             int emdFacts = store.Facts.Count(f => f.Source == "EMDMgmt");
-            if (deviceFacts != 1800 || emdFacts != 200 || !data.LoadWarnings.Any(w => w.Contains("USB fact budget")))
+            if (deviceFacts != 1800 || emdFacts != 200 || !data.LoadWarnings.Any(w => w.Contains("USB fact budget")) ||
+                store.Facts.Any(f => f.Source == "UsbDevice" && !f.ParserNote.Contains(TreeRegistryFacts.UsbDeviceIncompleteNote)))
                 return LogFailCheck(log, "TreeUsbDevice_Reserve", "device " + deviceFacts + ", EMDMgmt " + emdFacts);
 
             // An Enum\USB instance that cannot be read could hold a conflicting VID/PID.

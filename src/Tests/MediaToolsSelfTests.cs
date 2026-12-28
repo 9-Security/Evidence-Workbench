@@ -231,6 +231,14 @@ namespace IR_Collect.Tests
             if (capped.Summary.Contains("device=") || !capped.Summary.Contains("readyboost=") ||
                 !capped.Summary.Contains("SYSTEM: 1024+ (")) return false;
 
+            // The reader marked its device list incomplete (cap, budget or stop): no device= either.
+            Fact noted = DeviceInput("DeviceRecorded", "Disk&Ven_A", "QQ1", "A", DateTime.MinValue);
+            noted.ParserNote = TreeRegistryFacts.UsbDeviceIncompleteNote;
+            var partial = MediaMatch(VolumeInput("removable", "0000D00D", "Q"), BoostInput("0000D00D", "Q", "QQ1", c0), noted);
+            var whole = MediaMatch(VolumeInput("removable", "0000D00D", "Q"), BoostInput("0000D00D", "Q", "QQ1", c0),
+                DeviceInput("DeviceRecorded", "Disk&Ven_A", "QQ1", "A", DateTime.MinValue));
+            if (partial.Summary.Contains("device=") || !whole.Summary.Contains("device=\"A\" serial=QQ1")) return false;
+
             // Overlong identity values are never compared by prefix.
             string longClass = new string('C', 1030);
             var longId = MediaMatch(VolumeInput("removable", "0000E00E", "R"), BoostInput("0000E00E", "R", "RR1", c0),
