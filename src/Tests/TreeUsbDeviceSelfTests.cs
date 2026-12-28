@@ -351,7 +351,9 @@ namespace IR_Collect.Tests
                 var devCapStore = new FactStore();
                 TreeRegistryFacts.Load(devCapData, devCapStore);
                 int cappedCount = devCapStore.Facts.Count(f => f.Source == "UsbDevice");
-                if (cappedCount != 1024 || !devCapData.LoadWarnings.Any(w => w.Contains("keys not read 776 in 1 hive")))
+                // Devices past the cap are dropped, so every emitted device fact says the list may be incomplete.
+                if (cappedCount != 1024 || !devCapData.LoadWarnings.Any(w => w.Contains("keys not read 776 in 1 hive")) ||
+                    devCapStore.Facts.Any(f => f.Source == "UsbDevice" && !f.ParserNote.Contains(TreeRegistryFacts.UsbDeviceIncompleteNote)))
                     return LogFailCheck(log, "TreeUsbDevice_DeviceCap", "count=" + cappedCount + ", warnings=" + string.Join(" | ", devCapData.LoadWarnings.ToArray()));
 
                 return CheckUsbReviewCases(root, log);
@@ -531,7 +533,8 @@ namespace IR_Collect.Tests
             TreeRegistryFacts.Load(data, store);
             int deviceFacts = store.Facts.Count(f => f.Source == "UsbDevice");
             int emdFacts = store.Facts.Count(f => f.Source == "EMDMgmt");
-            if (deviceFacts != 1800 || emdFacts != 200 || !data.LoadWarnings.Any(w => w.Contains("USB fact budget")))
+            if (deviceFacts != 1800 || emdFacts != 200 || !data.LoadWarnings.Any(w => w.Contains("USB fact budget")) ||
+                store.Facts.Any(f => f.Source == "UsbDevice" && !f.ParserNote.Contains(TreeRegistryFacts.UsbDeviceIncompleteNote)))
                 return LogFailCheck(log, "TreeUsbDevice_Reserve", "device " + deviceFacts + ", EMDMgmt " + emdFacts);
 
             // An Enum\USB instance that cannot be read could hold a conflicting VID/PID.
@@ -546,7 +549,45 @@ namespace IR_Collect.Tests
                 if (solo == null || TaskEntity(solo, "VidPid") != expected)
                     return LogFailCheck(log, "TreeUsbDevice_UnreadableEnumChild", "bad child " + withBadChild);
             }
+
+            // A corrupt USBSTOR subkey list hides devices without stopping the reader: the facts of the devices that
+            // were read must say the list may be incomplete.
+            foreach (bool corruptList in new[] { false, true })
+            {
+                string hivePath = WriteUsbStorListHive(root, corruptList);
+                var d = new CaseData { ExtractPath = root, WindowsTree = new WindowsTree { SystemHivePath = hivePath, SystemHiveOriginalPath = "C/Windows/System32/config/SYSTEM" } };
+                store = new FactStore();
+                TreeRegistryFacts.Load(d, store);
+                Fact qq = store.Facts.FirstOrDefault(f => TaskEntity(f, "DeviceSerial") == "QQ1");
+                if (qq == null || qq.ParserNote.Contains(TreeRegistryFacts.UsbDeviceIncompleteNote) != corruptList)
+                    return LogFailCheck(log, "TreeUsbDevice_CorruptList", "corrupt list " + corruptList);
+            }
             return true;
+        }
+
+        private static string WriteUsbStorListHive(string root, bool corruptList)
+        {
+            const uint Nil = RegfBinary.NilOffset;
+            var w = new RawRegfWriter();
+            uint r = w.AllocNk(Nil, "ROOT", false, 2u, Nil, 0u, Nil);
+            uint sel = w.AllocNk(r, "Select", false, 0u, Nil, 1u, w.AllocValueList(new[] { w.AllocDwordVk("Current", 1u) }));
+            uint cs = w.AllocNk(r, "ControlSet001", false, 1u, Nil, 0u, Nil);
+            uint en = w.AllocNk(cs, "Enum", false, 1u, Nil, 0u, Nil);
+            uint stor = w.AllocNk(en, "USBSTOR", false, 2u, Nil, 0u, Nil);
+            uint clsA = w.AllocNk(stor, "Disk&Ven_A", false, 1u, Nil, 0u, Nil);
+            uint instA = w.AllocNk(clsA, "QQ1&0", false, 0u, Nil, 0u, Nil);
+            uint clsB = w.AllocNk(stor, "Disk&Ven_B", false, 1u, Nil, 0u, Nil);
+            uint instB = w.AllocNk(clsB, "QQ1&0", false, 0u, Nil, 0u, Nil);
+            w.PatchInCurrentHbin(clsA, 4 + 0x1C, w.AllocLh(new[] { instA }, new[] { RegfBinary.ComputeLhHash("QQ1&0") }));
+            // The corrupt variant points the second class's subkey list at a key cell instead of a list.
+            w.PatchInCurrentHbin(clsB, 4 + 0x1C, corruptList ? sel : w.AllocLh(new[] { instB }, new[] { RegfBinary.ComputeLhHash("QQ1&0") }));
+            w.PatchInCurrentHbin(stor, 4 + 0x1C, w.AllocLh(new[] { clsA, clsB }, new[] { RegfBinary.ComputeLhHash("Disk&Ven_A"), RegfBinary.ComputeLhHash("Disk&Ven_B") }));
+            w.PatchInCurrentHbin(en, 4 + 0x1C, w.AllocLh(new[] { stor }, new[] { RegfBinary.ComputeLhHash("USBSTOR") }));
+            w.PatchInCurrentHbin(cs, 4 + 0x1C, w.AllocLh(new[] { en }, new[] { RegfBinary.ComputeLhHash("Enum") }));
+            w.PatchInCurrentHbin(r, 4 + 0x1C, w.AllocLh(new[] { sel, cs }, new[] { RegfBinary.ComputeLhHash("Select"), RegfBinary.ComputeLhHash("ControlSet001") }));
+            string p = Path.Combine(root, corruptList ? "R4_CORRUPTLIST_SYSTEM" : "R4_GOODLIST_SYSTEM");
+            File.WriteAllBytes(p, w.Build(r));
+            return p;
         }
 
         private static string WriteEnumUsbHive(string root, bool withBadChild)

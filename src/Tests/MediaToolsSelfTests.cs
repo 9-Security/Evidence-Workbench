@@ -87,6 +87,166 @@ namespace IR_Collect.Tests
                 m.FactIds.Count == 200 && m.Evidence.Count == 8;
         }
 
+        private const string FitClass = "Disk&Ven_SanDisk&Prod_Cruzer_Fit&Rev_1.27";
+
+        private static Fact BoostInput(string serial, string label, string device, DateTime time)
+        {
+            Fact f = HuntInput("EMDMgmt", "VolumeSerial", serial, "VolumeLabel", label, "DeviceSerial", device);
+            f.Action = "VolumeObserved";
+            f.Time = time;
+            return f;
+        }
+
+        private static Fact DeviceInput(string action, string cls, string serial, string name, DateTime time, string unique = "true")
+        {
+            Fact f = HuntInput("UsbDevice", "DeviceVendor", "SanDisk", "DeviceProduct", "Cruzer_Fit", "DeviceSerial", serial,
+                "SerialUnique", unique, "DeviceClass", cls, "FriendlyName", name);
+            f.Action = action;
+            f.Time = time;
+            return f;
+        }
+
+        private static string MediaSegment(string summary, string serial)
+        {
+            int start = summary.IndexOf("serial=" + serial, StringComparison.Ordinal);
+            if (start < 0) return "";
+            int end = summary.IndexOf(';', start);
+            return end < 0 ? summary.Substring(start) : summary.Substring(start, end - start);
+        }
+
+        private static bool GuidedHunt_media_registry()
+        {
+            // CFReDS-like: USB sticks that reported fixed disks, ReadyBoost records without a device serial, Windows 7 devices.
+            Fact system = VolumeInput("fixed", "CA0C7A48", "", @"C:\x");
+            system.Source = "RecentFiles";
+            Fact usb1 = VolumeInput("fixed", "5C754D3E", "Authorized USB");
+            Fact usb2 = VolumeInput("fixed", "9E6A5B82", "IAMAN $_@");
+            DateTime t1 = new DateTime(2015, 3, 23, 18, 31, 12, DateTimeKind.Utc), t2 = new DateTime(2015, 3, 24, 13, 58, 34, DateTimeKind.Utc);
+            Fact[] registry = { BoostInput("5C754D3E", "Authorized USB", "", t1.AddDays(1)), BoostInput("5c754d3e", "Authorized USB", "", t1),
+                BoostInput("9E6A5B82", "IAMAN $_@", "", t2),
+                DeviceInput("DeviceRecorded", FitClass, "4C530012550531106501", "", DateTime.MinValue),
+                DeviceInput("DeviceRecorded", FitClass, "4C530012450531101593", "", DateTime.MinValue) };
+            var m = MediaMatch(new[] { system, usb1, usb2 }.Concat(registry).ToArray());
+            string s = m.Summary;
+            if (!s.Contains("non-system fixed volume serial=5C754D3E \"Authorized USB\" drives=E: records=1 ") ||
+                !MediaSegment(s, "5C754D3E").Contains(" readyboost=" + t1.ToString("o")) ||
+                !MediaSegment(s, "9E6A5B82").Contains(" readyboost=" + t2.ToString("o")) || s.Contains("device=") ||
+                !s.EndsWith(" USB storage devices recorded in SYSTEM: 2 (\"SanDisk Cruzer_Fit\" serial=4C530012450531101593 last=time unavailable; " +
+                    "\"SanDisk Cruzer_Fit\" serial=4C530012550531106501 last=time unavailable)") ||
+                !m.Explanation.Contains("ReadyBoost (EMDMgmt) record for the same volume serial indicates removable flash media") ||
+                !m.Explanation.Contains("drive used to collect the evidence") || m.Explanation.Contains("device= value")) return false;
+            if (m.FactIds.Count != 7 || !m.FactIds.Take(2).OrderBy(x => x).SequenceEqual(new[] { usb1.Id, usb2.Id }.OrderBy(x => x)) ||
+                !m.FactIds.Skip(2).OrderBy(x => x).SequenceEqual(registry.Select(f => f.Id).OrderBy(x => x)) || m.Evidence.Count != 7) return false;
+
+            // EMDMgmt device serial joins exactly one unique registry device; letters are never used.
+            DateTime c0 = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            const string dt = "Disk&Ven_Kingston&Prod_DT";
+            Fact stick = VolumeInput("removable", "1234ABCD", "STICK");
+            Fact boost = BoostInput("1234ABCD", "STICK", "aa11", c0);
+            Fact first = DeviceInput("DeviceFirstInstalled", dt, "AA11", "", c0);
+            Fact last = DeviceInput("DeviceLastConnected", dt, "AA11", "Kingston DT USB Device", c0.AddDays(2));
+            Fact removed = DeviceInput("DeviceLastRemoved", dt, "AA11", "", c0.AddDays(3));
+            var joined = MediaMatch(stick, boost, first, last, removed);
+            if (!joined.Summary.Contains("STICK\" drives=E: records=1 ") ||
+                !joined.Summary.Contains(" readyboost=" + c0.ToString("o") + " device=\"Kingston DT USB Device\" serial=AA11") ||
+                !joined.Summary.EndsWith("SYSTEM: 1 (\"Kingston DT USB Device\" serial=AA11 last=" + c0.AddDays(2).ToString("o") + ")") ||
+                !joined.Explanation.Contains("device= value") || joined.FactIds.Count != 5) return false;
+            var ambiguous = MediaMatch(stick, boost, first, last, DeviceInput("DeviceRecorded", "Disk&Ven_Other", "AA11", "Other", DateTime.MinValue));
+            if (ambiguous.Summary.Contains("device=") || !ambiguous.Summary.Contains("readyboost=") ||
+                !ambiguous.Summary.Contains("SYSTEM: 2 (\"Kingston DT USB Device\" serial=AA11 last=")) return false;
+            var generated = MediaMatch(stick, boost, DeviceInput("DeviceLastConnected", dt, "AA11", "Gen", c0, "false"));
+            if (generated.Summary.Contains("device=") || !generated.Summary.Contains("(\"Gen\" serial=AA11 last=" + c0.ToString("o") + ")")) return false;
+            var twoSerials = MediaMatch(stick, boost, BoostInput("1234ABCD", "STICK", "BB22", c0), first, last);
+            if (twoSerials.Summary.Contains("device=")) return false;
+            var fallback = MediaMatch(stick, DeviceInput("DeviceInstalled", dt, "CC33", "", c0), DeviceInput("DeviceLastRemoved", dt, "CC33", "", c0.AddDays(1)));
+            if (fallback.Summary.Contains("readyboost=") ||
+                !fallback.Summary.EndsWith("(\"SanDisk Cruzer_Fit\" serial=CC33 last=" + c0.AddDays(1).ToString("o") + ")")) return false;
+
+            // Registry records alone never create a match, not even with system-volume shortcuts.
+            return MediaMatch(boost, first, last, removed) == null && MediaMatch(system, boost, first, last) == null;
+        }
+
+        private static bool GuidedHunt_media_registry_limits()
+        {
+            DateTime c0 = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var five = Enumerable.Range(0, 5).Select(i => DeviceInput("DeviceLastConnected", "Disk&Ven_X", "S" + i, "Dev" + i, c0.AddHours(i))).ToList();
+            five.Insert(0, VolumeInput("removable", "00000001"));
+            string expected = "SYSTEM: 5 (\"Dev4\" serial=S4 last=" + c0.AddHours(4).ToString("o") + "; \"Dev3\" serial=S3 last=" +
+                c0.AddHours(3).ToString("o") + "; \"Dev2\" serial=S2 last=" + c0.AddHours(2).ToString("o") + ") (+2 more)";
+            var listed = MediaMatch(five.ToArray());
+            if (!listed.Summary.EndsWith(expected) || listed.Summary.Contains("Dev1") || listed.FactIds.Count != 4) return false;
+
+            DateTime wall = DateTime.SpecifyKind(c0, DateTimeKind.Unspecified);
+            string hostileSerial = "\u0007" + new string('s', 100);
+            var hostile = MediaMatch(VolumeInput("removable", "0000BEEF"), BoostInput("0000beef", "", hostileSerial, wall),
+                DeviceInput("DeviceLastConnected", "\nClass", hostileSerial, "\u202e" + new string('n', 100) + "\r\n|x", wall),
+                HuntInput("UsbDevice"), HuntInput("EMDMgmt"), HuntInput("EMDMgmt", "VolumeSerial", new string('F', 40)),
+                HuntInput("UsbDevice", "DeviceSerial", "\ud800", "FriendlyName", "\u200b\t"));
+            string h = hostile.Summary;
+            if (h.Any(char.IsControl) || h.IndexOfAny(new[] { '\u202e', '\u200b', '|' }) >= 0 || h.Any(char.IsSurrogate) ||
+                !h.Contains(" readyboost=time unavailable device=\"") || !h.Contains(new string('n', 60)) || h.Contains(new string('n', 65)) ||
+                !h.Contains(new string('s', 31)) || h.Contains(new string('s', 33)) || !h.Contains("\"unknown device\" serial=unknown last=") ||
+                !h.Contains("SYSTEM: 3 (") || h.Length > 1500) return false;
+
+            // Shortcut IDs come first; registry IDs fill the rest of the 200-ID limit.
+            var bulk = Enumerable.Range(0, 198).Select(i => VolumeInput("removable", "0000ABCD")).ToList();
+            Fact boostZ = BoostInput("0000ABCD", "", "Z1", c0);
+            var devZ = Enumerable.Range(0, 3).Select(i => DeviceInput("DeviceInstalled", "Disk&Ven_Z", "Z1", "Z", c0.AddDays(i))).ToList();
+            var capped = MediaMatch(bulk.Concat(new[] { boostZ }).Concat(devZ).ToArray());
+            if (capped.FactIds.Count != 200 || !capped.FactIds.Take(198).OrderBy(x => x).SequenceEqual(bulk.Select(f => f.Id).OrderBy(x => x)) ||
+                capped.FactIds[198] != boostZ.Id || capped.FactIds[199] != devZ[2].Id || capped.Evidence.Count != 8 ||
+                !capped.Summary.Contains("device=\"Z\" serial=Z1") || !capped.Explanation.EndsWith(" Fact IDs limited to 200.")) return false;
+            bulk.Add(VolumeInput("removable", "0000ABCD"));
+            bulk.Add(VolumeInput("removable", "0000ABCD"));
+            bulk.Add(VolumeInput("removable", "0000ABCD"));
+            var full = MediaMatch(bulk.Concat(new[] { boostZ }).Concat(devZ).ToArray());
+            if (full.FactIds.Count != 200 || full.FactIds.Contains(boostZ.Id) ||
+                full.Explanation.Split(new[] { "Fact IDs limited to 200." }, StringSplitOptions.None).Length != 2) return false;
+            return GuidedHunt_media_registry_provenance(c0);
+        }
+
+        private static bool GuidedHunt_media_registry_provenance(DateTime c0)
+        {
+            // The ninth ReadyBoost record carries the device serial and the earliest time; the ninth device fact
+            // carries the shown connection time. Both must be in the fact IDs.
+            const string cls = "Disk&Ven_P";
+            var input = new System.Collections.Generic.List<Fact> { VolumeInput("removable", "0000CAFE", "P") };
+            for (int i = 0; i < 8; i++) input.Add(BoostInput("0000CAFE", "P", "", c0.AddDays(10 + i)));
+            Fact boostKey = BoostInput("0000CAFE", "P", "PP1", c0);
+            input.Add(boostKey);
+            for (int i = 0; i < 8; i++) input.Add(DeviceInput("DeviceInstalled", cls, "PP1", "", c0.AddHours(i)));
+            Fact connected = DeviceInput("DeviceLastConnected", cls, "PP1", "", c0.AddDays(1));
+            input.Add(connected);
+            var m = MediaMatch(input.ToArray());
+            if (!m.Summary.Contains(" readyboost=" + c0.ToString("o") + " device=\"SanDisk Cruzer_Fit\" serial=PP1") ||
+                !m.Summary.Contains("last=" + c0.AddDays(1).ToString("o")) ||
+                !m.FactIds.Contains(boostKey.Id) || !m.FactIds.Contains(connected.Id)) return false;
+
+            // Past the 1,024-device cap a dropped device could share the serial: no device= then.
+            var many = new System.Collections.Generic.List<Fact> { VolumeInput("removable", "0000D00D", "Q"), BoostInput("0000D00D", "Q", "QQ1", c0),
+                DeviceInput("DeviceRecorded", "Disk&Ven_A", "QQ1", "A", DateTime.MinValue) };
+            for (int i = 0; i < 1024; i++) many.Add(DeviceInput("DeviceRecorded", "Disk&Ven_F", "F" + i, "F", DateTime.MinValue));
+            many.Add(DeviceInput("DeviceRecorded", "Disk&Ven_B", "QQ1", "B", DateTime.MinValue));
+            var capped = MediaMatch(many.ToArray());
+            if (capped.Summary.Contains("device=") || !capped.Summary.Contains("readyboost=") ||
+                !capped.Summary.Contains("SYSTEM: 1024+ (")) return false;
+
+            // The reader marked its device list incomplete (cap, budget or stop): no device= either.
+            Fact noted = DeviceInput("DeviceRecorded", "Disk&Ven_A", "QQ1", "A", DateTime.MinValue);
+            noted.ParserNote = TreeRegistryFacts.UsbDeviceIncompleteNote;
+            var partial = MediaMatch(VolumeInput("removable", "0000D00D", "Q"), BoostInput("0000D00D", "Q", "QQ1", c0), noted);
+            var whole = MediaMatch(VolumeInput("removable", "0000D00D", "Q"), BoostInput("0000D00D", "Q", "QQ1", c0),
+                DeviceInput("DeviceRecorded", "Disk&Ven_A", "QQ1", "A", DateTime.MinValue));
+            if (partial.Summary.Contains("device=") || !whole.Summary.Contains("device=\"A\" serial=QQ1")) return false;
+
+            // Overlong identity values are never compared by prefix.
+            string longClass = new string('C', 1030);
+            var longId = MediaMatch(VolumeInput("removable", "0000E00E", "R"), BoostInput("0000E00E", "R", "RR1", c0),
+                DeviceInput("DeviceRecorded", longClass + "1", "RR1", "One", DateTime.MinValue),
+                DeviceInput("DeviceRecorded", longClass + "2", "RR1", "Two", DateTime.MinValue));
+            return !longId.Summary.Contains("device=") && longId.Summary.Contains("readyboost=");
+        }
+
         private static GuidedHuntRuleMatch ToolMatch(params Fact[] facts)
         {
             var store = new FactStore();

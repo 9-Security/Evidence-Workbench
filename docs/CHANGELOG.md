@@ -11,7 +11,8 @@
 - **案卷載入**：解壓失敗或名稱衝突時保留既有的 Case_* 資料夾。
 - **暫存資料夾清理**：收集封裝後的暫存資料夾、Fact Store 快取與記憶體分析輸出目錄改用 handle 刪除。遇到重新解析點時停止清理並警告，保留連結。
 - **舊格式 Amcache**：支援解析 Windows 8 / Server 2012 / Windows 10 1709 以前的舊格式 Amcache（`Root\File`、`Root\Programs` 數字編號值，並保留命名值回退）；檔案列以機碼 LastWrite 填入 `FirstObservedTime` 且 `ExecutedTime` 留空，程式列以機碼名稱作為 `ProgramId`、以 `a`（Unix 秒）填入 `InstallDate`（解除 v0.32.0 對應限制）。
-- **USB 儲存裝置與 ReadyBoost 紀錄**：由離線 `SYSTEM`／`SOFTWARE` 登錄檔解析 `Enum\USBSTOR`、`Enum\USB`、`MountedDevices`、`EMDMgmt` 與 `Windows Portable Devices`，新增 `UsbDevice` 與 `EMDMgmt` facts（不變動 `GH-USB-001`），並將 Fact Store 規則版本升至 21。磁碟代號與標籤只在裝置類別與執行個體都相符時才配對；USB 相關 facts 另有 2,000 筆／2 MiB 的上限（其中保留 200 筆給 `SOFTWARE` 紀錄），不會擠掉其他登錄檔的 facts。
+- **USB 儲存裝置與 ReadyBoost 紀錄**：由離線 `SYSTEM`／`SOFTWARE` 登錄檔解析 `Enum\USBSTOR`、`Enum\USB`、`MountedDevices`、`EMDMgmt` 與 `Windows Portable Devices`，新增 `UsbDevice` 與 `EMDMgmt` facts，並將 Fact Store 規則版本升至 21。磁碟代號與標籤只在裝置類別與執行個體都相符時才配對；USB 相關 facts 另有 2,000 筆／2 MiB 的上限（其中保留 200 筆給 `SOFTWARE` 紀錄），不會擠掉其他登錄檔的 facts。
+- **`GH-USB-001` 裝置關聯**：捷徑磁碟區的序號若有相同的 ReadyBoost（`EMDMgmt`）紀錄，摘要會加上 `readyboost=` 時間（說明中指出這代表抽取式快閃媒體，回報為固定磁碟的多半是 USB 隨身碟）；ReadyBoost 紀錄帶有裝置序號且只對應到一個 `SYSTEM` USB 儲存裝置時，再加上 `device=` 名稱與序號，不以磁碟代號配對。另列出 `SYSTEM` 記錄的 USB 儲存裝置數量與最新三個裝置的最後連線時間（含收集用的隨身碟）。只有登錄檔紀錄、沒有捷徑時不會觸發規則；使用到的 facts ID 接在捷徑之後，仍以 200 筆為限。
 
 ## [0.32.0] — 2026-12-26
 

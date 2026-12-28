@@ -35,6 +35,9 @@ namespace IR_Collect.Analysis.Correlation
             @"USB storage device from SYSTEM Enum\USBSTOR; connection times are only recorded on Windows 8 and later.";
         internal const string EmdMgmtParserNote =
             "ReadyBoost (EMDMgmt) volume record; time is the record's last update.";
+        // GH-USB-001 reads this note: when not every device was read, no device can be shown as unique.
+        internal const string UsbDeviceIncompleteNote =
+            "USB device list may be incomplete: not every device was read.";
         internal const string PortableDeviceParserNote =
             "Portable device volume label from SOFTWARE Windows Portable Devices; no connection timestamp.";
 
@@ -130,7 +133,12 @@ namespace IR_Collect.Analysis.Correlation
             var byInstance = new Dictionary<string, List<UsbDeviceRecord>>(StringComparer.OrdinalIgnoreCase);
             var bySerial = new Dictionary<string, List<UsbDeviceRecord>>(StringComparer.OrdinalIgnoreCase);
 
-            ReadUsbStorDevices(hive, controlSet, origPath, devices, byInstance, bySerial);
+            int corruptBefore = hive.CorruptEntriesSkipped;
+            bool complete = ReadUsbStorDevices(hive, controlSet, origPath, devices, byInstance, bySerial);
+            // A corrupt subkey list hides devices without stopping the reader; once diagnostics are truncated,
+            // such losses are no longer counted at all.
+            if (hive.CorruptEntriesSkipped != corruptBefore || hive.DiagnosticsTruncated)
+                complete = false;
             if (devices.Count == 0)
                 return;
 #if INCLUDE_TESTS
@@ -146,10 +154,24 @@ namespace IR_Collect.Analysis.Correlation
             if (!hive.IsStopped)
                 ReadMountedDevices(hive, origPath, byInstance);
 
-            EmitUsbDeviceFacts(origPath, devices, store, hive.IsStopped);
+            bool stopped = hive.IsStopped;
+            if (!EmitUsbDeviceFacts(origPath, devices, store, stopped) || !complete || stopped)
+                MarkUsbDevicesIncomplete(devices);
         }
 
-        private void ReadUsbStorDevices(
+        private static void MarkUsbDevicesIncomplete(List<UsbDeviceRecord> devices)
+        {
+            for (int i = 0; i < devices.Count; i++)
+            {
+                foreach (Fact fact in devices[i].EmittedFacts)
+                {
+                    if (fact.ParserNote == null || fact.ParserNote.IndexOf(UsbDeviceIncompleteNote, StringComparison.Ordinal) < 0)
+                        AppendParserNote(fact, UsbDeviceIncompleteNote);
+                }
+            }
+        }
+
+        private bool ReadUsbStorDevices(
             RegfHive hive,
             string controlSet,
             string origPath,
@@ -160,23 +182,27 @@ namespace IR_Collect.Analysis.Correlation
             string usbStorPath = controlSet + UsbStorRootSuffix;
             RegfKey usbStorKey;
             if (!hive.TryOpenKey(usbStorPath, out usbStorKey))
-                return;
+                return true;
 
             int skippedClasses;
             uint[] classOffsets = usbStorKey.ReadSubkeyOffsets(MaxUsbStorClasses, out skippedClasses);
+            bool complete = skippedClasses == 0;
             if (skippedClasses > 0)
                 RecordKeysNotRead(origPath, skippedClasses);
 
             for (int i = 0; i < classOffsets.Length; i++)
             {
                 if (hive.IsStopped)
-                    return;
+                    return false;
 
                 RegfKey classKey;
                 if (!usbStorKey.TryOpenChildByOffset(classOffsets[i], out classKey))
+                {
+                    complete = false;
                     continue;
+                }
                 if (hive.IsStopped)
-                    return;
+                    return false;
 
                 string rawClass = classKey.Name ?? "";
                 string vendor;
@@ -187,25 +213,31 @@ namespace IR_Collect.Analysis.Correlation
                 int skippedInst;
                 uint[] instanceOffsets = classKey.ReadSubkeyOffsets(MaxUsbStorInstancesPerClass, out skippedInst);
                 if (skippedInst > 0)
+                {
+                    complete = false;
                     RecordKeysNotRead(origPath, skippedInst);
+                }
 
                 for (int j = 0; j < instanceOffsets.Length; j++)
                 {
                     if (hive.IsStopped)
-                        return;
+                        return false;
 
                     if (devices.Count >= MaxUsbDevices)
                     {
                         long remaining = (long)(instanceOffsets.Length - j) + (long)(classOffsets.Length - i - 1);
                         RecordKeysNotRead(origPath, remaining);
-                        return;
+                        return false;
                     }
 
                     RegfKey instKey;
                     if (!classKey.TryOpenChildByOffset(instanceOffsets[j], out instKey))
+                    {
+                        complete = false;
                         continue;
+                    }
                     if (hive.IsStopped)
-                        return;
+                        return false;
 
                     string instanceName = instKey.Name ?? "";
                     string serial;
@@ -226,18 +258,19 @@ namespace IR_Collect.Analysis.Correlation
                         KeyLastWritten = instKey.LastWritten
                     };
                     devices.Add(record);
-                    if (hive.IsStopped) return;
+                    if (hive.IsStopped) return false;
                     record.ContainerId = ReadUsbStringValue(instKey, "ContainerID");
-                    if (hive.IsStopped) return;
+                    if (hive.IsStopped) return false;
 
                     ReadUsbDevicePropertyTimes(hive, instKey, record.PropTimes);
-                    if (hive.IsStopped) return;
+                    if (hive.IsStopped) return false;
 
                     AddDeviceToIndex(byInstance, instanceName, record);
                     if (serialUnique && !string.IsNullOrEmpty(serial))
                         AddDeviceToIndex(bySerial, serial, record);
                 }
             }
+            return complete;
         }
 
         private static void ReadUsbDevicePropertyTimes(RegfHive hive, RegfKey instKey, DateTime[] propTimes)
@@ -427,7 +460,7 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private void EmitUsbDeviceFacts(string origPath, List<UsbDeviceRecord> devices, FactStore store, bool incomplete)
+        private bool EmitUsbDeviceFacts(string origPath, List<UsbDeviceRecord> devices, FactStore store, bool incomplete)
         {
             if (_usbDevicesByInstance == null)
                 _usbDevicesByInstance = new Dictionary<string, List<UsbDeviceRecord>>(StringComparer.OrdinalIgnoreCase);
@@ -455,7 +488,7 @@ namespace IR_Collect.Analysis.Correlation
                         {
                             NoteBudgetStop(origPath, false);
                             RecordKeysNotRead(origPath, devices.Count - i);
-                            return;
+                            return false;
                         }
 
                         string rawRef = ShellItemHelpers.BoundAndSanitize(
@@ -465,7 +498,7 @@ namespace IR_Collect.Analysis.Correlation
                         if (!TryEmitUsbFact(origPath, fact, store))
                         {
                             RecordKeysNotRead(origPath, devices.Count - i - 1);
-                            return;
+                            return false;
                         }
                         _usbSeq++;
                         dev.EmittedFacts.Add(fact);
@@ -477,7 +510,7 @@ namespace IR_Collect.Analysis.Correlation
                     {
                         NoteBudgetStop(origPath, false);
                         RecordKeysNotRead(origPath, devices.Count - i);
-                        return;
+                        return false;
                     }
 
                     string rawRef = ShellItemHelpers.BoundAndSanitize(origPath + "#" + dev.KeyPath, MaxRawRefChars);
@@ -485,7 +518,7 @@ namespace IR_Collect.Analysis.Correlation
                     if (!TryEmitUsbFact(origPath, fact, store))
                     {
                         RecordKeysNotRead(origPath, devices.Count - i - 1);
-                        return;
+                        return false;
                     }
                     _usbSeq++;
                     dev.EmittedFacts.Add(fact);
@@ -494,6 +527,7 @@ namespace IR_Collect.Analysis.Correlation
                 if (dev.EmittedFacts.Count > 0 && !string.IsNullOrEmpty(dev.InstanceName))
                     AddDeviceToIndex(_usbDevicesByInstance, dev.InstanceName, dev);
             }
+            return true;
         }
 
         private Fact BuildUsbDeviceFact(
@@ -526,7 +560,7 @@ namespace IR_Collect.Analysis.Correlation
             fact.FallbackUsed = !hasUsableTime;
             AppendParserNote(fact, UsbDeviceParserNote);
             if (incomplete)
-                AppendParserNote(fact, "USB device list may be incomplete: registry reader stopped.");
+                AppendParserNote(fact, UsbDeviceIncompleteNote);
 
             var details = new List<string>(11);
             if (!string.IsNullOrEmpty(safeFriendly))

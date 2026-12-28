@@ -465,6 +465,8 @@ namespace IR_Collect.Tests
             failed += RunOne("GuidedHunt_flags_prefetch_dll_sideload", GuidedHunt_flags_prefetch_dll_sideload, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_execution_from_suspicious_path", GuidedHunt_flags_execution_from_suspicious_path, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_media", GuidedHunt_media, sb) ? 0 : 1;
+            failed += RunOne("GuidedHunt_media_registry", GuidedHunt_media_registry, sb) ? 0 : 1;
+            failed += RunOne("GuidedHunt_media_registry_limits", GuidedHunt_media_registry_limits, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_tools", GuidedHunt_tools, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_event_log_cleared", GuidedHunt_flags_event_log_cleared, sb) ? 0 : 1;
             failed += RunOne("JsonText_roundtrip", JsonText_roundtrip, sb) ? 0 : 1;
