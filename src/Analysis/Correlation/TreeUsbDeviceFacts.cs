@@ -133,7 +133,12 @@ namespace IR_Collect.Analysis.Correlation
             var byInstance = new Dictionary<string, List<UsbDeviceRecord>>(StringComparer.OrdinalIgnoreCase);
             var bySerial = new Dictionary<string, List<UsbDeviceRecord>>(StringComparer.OrdinalIgnoreCase);
 
+            int corruptBefore = hive.CorruptEntriesSkipped;
             bool complete = ReadUsbStorDevices(hive, controlSet, origPath, devices, byInstance, bySerial);
+            // A corrupt subkey list hides devices without stopping the reader; once diagnostics are truncated,
+            // such losses are no longer counted at all.
+            if (hive.CorruptEntriesSkipped != corruptBefore || hive.DiagnosticsTruncated)
+                complete = false;
             if (devices.Count == 0)
                 return;
 #if INCLUDE_TESTS
