@@ -114,7 +114,7 @@ namespace IR_Collect.Utils
                 path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
         }
 
-        private static string FinalPath(SafeFileHandle handle, uint flags, bool isRoot)
+        internal static string FinalPath(SafeFileHandle handle, uint flags, bool isRoot)
         {
 #if INCLUDE_TESTS
             if (flags == 0 && FailDosFinalPathForTest) return null;
@@ -223,7 +223,20 @@ namespace IR_Collect.Utils
             return files;
         }
 
-        private static List<Entry> ListNames(SafeFileHandle parent, string path, byte[] buffer)
+        internal static bool IsReparsePoint(SafeFileHandle handle, string path)
+        {
+            HandleInfo info;
+            if (!GetFileInformationByHandle(handle, out info))
+                throw Failure(path, Marshal.GetLastWin32Error());
+            return (info.Attributes & FileAttributes.ReparsePoint) != 0;
+        }
+
+        internal static bool IsEmptyDirectory(SafeFileHandle handle, string path)
+        {
+            return ListNames(handle, path, new byte[65536], true).Count == 0;
+        }
+
+        private static List<Entry> ListNames(SafeFileHandle parent, string path, byte[] buffer, bool firstOnly = false)
         {
             var names = new List<Entry>();
             int kind = 11; // FileIdBothDirectoryRestartInfo
@@ -239,6 +252,7 @@ namespace IR_Collect.Utils
                 }
                 kind = 10; // FileIdBothDirectoryInfo
                 ParseNames(buffer, path, names);
+                if (firstOnly && names.Count != 0) return names;
             }
         }
 

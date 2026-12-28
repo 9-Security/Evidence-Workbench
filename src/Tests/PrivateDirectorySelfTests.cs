@@ -85,7 +85,12 @@ namespace IR_Collect.Tests
         {
             return InPrivateTestFolder(root => {
                 string link = Path.Combine(root, "link");
-                string target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+                string shared = Directory.CreateDirectory(Path.Combine(root, "shared")).FullName;
+                string target = Directory.CreateDirectory(Path.Combine(shared, "target")).FullName;
+                var acl = Directory.GetAccessControl(shared);
+                acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                    FileSystemRights.Delete, AccessControlType.Allow));
+                Directory.SetAccessControl(shared, acl);
                 if (!MakeCleanupJunction(link, target))
                 {
                     sb.AppendLine("SKIP: PrivateDirectory_junction could not create junction");
@@ -93,7 +98,8 @@ namespace IR_Collect.Tests
                 }
                 try
                 {
-                    PrivateDirectory.Create(Path.Combine(link, "child"));
+                    string warning = PrivateDirectory.Create(Path.Combine(link, "child"));
+                    if (!warning.Contains("a linked folder") || warning.Contains(root)) return false;
                     return HasPrivateRules(Path.Combine(target, "child"), true);
                 }
                 finally { Directory.Delete(link, false); }
@@ -178,8 +184,9 @@ namespace IR_Collect.Tests
                     PrivateDirectory.Create(temp);
                     if (!HasPrivateRules(temp, true)) return false;
                 }
-                return PrivateDirectory.Create(Path.Combine(temp, "child")) == "TEMP folder " + temp +
-                    " can be replaced by other accounts (permissions on " + root + "); set TEMP to a private folder.";
+                return PrivateDirectory.Create(Path.Combine(temp, "child")) ==
+                    "The TEMP folder may be replaceable by other accounts (permissions on " +
+                    (ancestor ? "a folder 1 level above TEMP" : "the TEMP folder itself") + "); set TEMP to a private folder.";
             });
         }
 
@@ -203,6 +210,24 @@ namespace IR_Collect.Tests
                 && risk("O:SYD:(D;;SD;;;BU)(A;;SD;;;BU)", false);
         }
 
+        private static bool CheckPrivateSwap(bool file)
+        {
+            return InPrivateTestFolder(root => {
+                string path = Path.Combine(root, "candidate");
+                string marker = file ? path : Path.Combine(path, "marker");
+                PrivateDirectory.BeforeOpenForTest = created => {
+                    if (file) Directory.Delete(created, false);
+                    File.WriteAllText(marker, "keep");
+                };
+                try { PrivateDirectory.Create(path); return false; }
+                catch (IOException ex)
+                {
+                    return ex.Message.Contains("Left behind") && File.ReadAllText(marker) == "keep";
+                }
+                finally { PrivateDirectory.BeforeOpenForTest = null; }
+            });
+        }
+
         private static bool PrivateDirectory_archive()
         {
             return InPrivateTestFolder(root => {
@@ -215,7 +240,12 @@ namespace IR_Collect.Tests
                 ArchiveIntake.ExtractSafely(zip, dest);
                 CaseManager.CacheDirectoryForTest = dest;
                 try { CaseManager.LoadCase(zip); return false; }
-                catch (IOException) { if (File.ReadAllText(Path.Combine(dest, "sample.txt")) != "test") return false; }
+                catch (IOException ex)
+                {
+                    if ((ex.HResult & 65535) != 183 ||
+                        !(ex.StackTrace.Contains("Directory.InternalMove") || ex.StackTrace.Contains("Directory.Move"))) return false;
+                    if (File.ReadAllText(Path.Combine(dest, "sample.txt")) != "test") return false;
+                }
                 finally { CaseManager.CacheDirectoryForTest = null; }
                 return HasPrivateRules(dest, true) && HasPrivateRules(Path.Combine(dest, "sample.txt"), false);
             });
@@ -235,14 +265,24 @@ namespace IR_Collect.Tests
 
         private static bool PrivateDirectory_analysis()
         {
-            string path = CaseManager.CreateAnalysisWorkspace();
-            try { return HasPrivateRules(path, true); }
+            var data = new CaseData();
+            string path;
+            PrivateDirectory.NoPersistentAclsForTest = true;
+            try { path = CaseManager.CreateAnalysisWorkspace(data); }
+            finally { PrivateDirectory.NoPersistentAclsForTest = false; }
+            try
+            {
+                return HasPrivateRules(path, true) && data.LoadWarnings.Count == 1 &&
+                    PrivateDirectory.IsTempWarning(data.LoadWarnings[0]) &&
+                    !data.LoadWarnings[0].Contains("\\");
+            }
             finally { HandleTreeDelete.DeleteTree(path); }
         }
 
         private static bool PrivateDirectory_ese()
         {
-            string path = EseReader.CreateTempDirectory();
+            string warning;
+            string path = EseReader.CreateTempDirectory(out warning);
             try { return HasPrivateRules(path, true); }
             finally { HandleTreeDelete.DeleteTree(path); }
         }

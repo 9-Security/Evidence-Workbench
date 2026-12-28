@@ -17,7 +17,7 @@ namespace IR_Collect.Utils
         private const int ExpectedPrivateDirAccessMask = (int)PrivateDirAccessRights;
 
         [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern bool GetKernelObjectSecurity(
+        internal static extern bool GetKernelObjectSecurity(
             SafeFileHandle handle,
             uint requestedInformation,
             [Out] byte[] pSecurityDescriptor,

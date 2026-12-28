@@ -104,10 +104,11 @@ namespace IR_Collect.Utils
             reader.RegLoadFailed = result.RegLoadFailed;
             reader.LogsSkipped = result.LogsSkipped;
             reader.OperationalNotes.AddRange(result.OperationalNotes);
+            string diagnostic = result.ParserNotes.FirstOrDefault(n => !PrivateDirectory.IsTempWarning(n));
             reader.ParserNotes.Add("reg load recovery failed: " +
-                (result.ParserNotes.Count > 0 ? Shorten(result.ParserNotes[0], 300) : "no entries"));
+                (diagnostic != null ? Shorten(diagnostic, 300) : "no entries"));
             foreach (string note in result.ParserNotes)
-                if (note.StartsWith(OfflineHiveCopy.LogSkippedPrefix, StringComparison.Ordinal) && !reader.ParserNotes.Contains(note))
+                if ((PrivateDirectory.IsTempWarning(note) || note.StartsWith(OfflineHiveCopy.LogSkippedPrefix, StringComparison.Ordinal)) && !reader.ParserNotes.Contains(note))
                     reader.ParserNotes.Add(note);
             return reader;
         }

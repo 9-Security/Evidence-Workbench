@@ -11,9 +11,8 @@ namespace IR_Collect.Utils
     internal static class PrivateDirectory
     {
         private const uint PersistentAcls = 8;
-        private static readonly Dictionary<string, string> ParentWarnings =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-#if INCLUDE_TESTS
+        #if INCLUDE_TESTS
+        [ThreadStatic] internal static Action<string> BeforeOpenForTest;
         internal static bool NoPersistentAclsForTest;
         internal static bool FlagsUnavailableForTest;
 #endif
@@ -31,21 +30,25 @@ namespace IR_Collect.Utils
             SecurityIdentifier user;
             var allowed = TreeSrumRecovery.GetExpectedPrivateDirectorySids(out user);
             byte[] descriptor = TreeSrumRecovery.CreatePrivateDirectorySecurity(allowed).GetSecurityDescriptorBinaryForm();
-            string warning = ParentWarning(parent, allowed);
+            string warning = CheckParents(parent, allowed);
             using (var handle = CreateAndOpen(path, descriptor))
             {
+                bool verifiedEmpty = false;
                 try
                 {
                     HandleTreeDelete.CheckDirectoryHandle(handle, path);
+                    if (!HandleTreeDelete.IsEmptyDirectory(handle, path))
+                        throw new IOException("New private folder is not empty.");
+                    verifiedEmpty = true;
                     warning = (PermissionWarning(path, handle, user, allowed) + " " + warning).Trim();
-                    if (warning.Length != 0) Logger.Warning(warning);
+                    if (warning.Length != 0) Logger.Warning(warning + " " + HandleTreeDelete.SafeText(path));
                     return warning;
                 }
                 catch (Exception ex)
                 {
                     string message = HandleTreeDelete.SafeMessage(ex);
-                    if (!HandleTreeDelete.MarkEmptyDirectoryForDeletion(handle))
-                        message += " Could not remove " + HandleTreeDelete.SafeText(path);
+                    if (!verifiedEmpty || !HandleTreeDelete.MarkEmptyDirectoryForDeletion(handle))
+                        message += " Left behind " + HandleTreeDelete.SafeText(path);
                     throw new IOException(message, ex);
                 }
             }
@@ -66,9 +69,6 @@ namespace IR_Collect.Utils
         private static extern SafeFileHandle CreateFileW(string path, uint access, uint share,
             IntPtr security, uint disposition, uint flags, IntPtr template);
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-        private static extern bool RemoveDirectoryW(string path);
-
         private static SafeFileHandle CreateAndOpen(string path, byte[] descriptor)
         {
             string native = path;
@@ -87,16 +87,19 @@ namespace IR_Collect.Utils
             }
             finally { pin.Free(); }
 
+#if INCLUDE_TESTS
+            if (BeforeOpenForTest != null) BeforeOpenForTest(path);
+#endif
+            const uint listDirectory = 1;
             const uint delete = 0x10000, readControl = 0x20000, readAttributes = 0x80, synchronize = 0x100000;
             const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
-            var handle = CreateFileW(native, delete | readControl | readAttributes | synchronize,
+            var handle = CreateFileW(native, listDirectory | delete | readControl | readAttributes | synchronize,
                 (uint)FileShare.ReadWrite, IntPtr.Zero, (uint)FileMode.Open, backupSemantics | openReparsePoint, IntPtr.Zero);
             if (!handle.IsInvalid) return handle;
             int error = Marshal.GetLastWin32Error();
             handle.Dispose();
-            bool removed = RemoveDirectoryW(native);
-            throw new IOException("Cannot open private folder (Win32 " + error + ") " +
-                HandleTreeDelete.SafeText(path) + (removed ? "" : ". Could not remove the empty folder."));
+            throw new IOException("Cannot open private folder (Win32 " + error + "). Left behind " +
+                HandleTreeDelete.SafeText(path));
         }
 
         private static string PermissionWarning(string path, SafeFileHandle handle,
@@ -104,11 +107,11 @@ namespace IR_Collect.Utils
         {
             bool? persistent = KeepsPermissions(handle);
             if (persistent == false)
-                return "Volume does not keep permissions (e.g. FAT/exFAT); evidence copies in TEMP are not protected.";
+                return VolumeWarning;
             string reason;
             if (TreeSrumRecovery.VerifyPrivateDirectoryDacl(path, handle, user, allowed, out reason)) return "";
             if (persistent == true) throw new IOException(reason);
-            return "Could not confirm private permissions on the TEMP volume; evidence copies may not be protected.";
+            return UnknownWarning;
         }
 
         private static bool? KeepsPermissions(SafeFileHandle handle)
@@ -124,37 +127,105 @@ namespace IR_Collect.Utils
             return (flags & PersistentAcls) != 0;
         }
 
-        internal static string ParentWarning(string parent, List<SecurityIdentifier> allowed)
+        private const string VolumeWarning = "Volume does not keep permissions (e.g. FAT/exFAT); evidence copies in TEMP are not protected.";
+        private const string UnknownWarning = "Could not confirm private permissions on the TEMP volume; evidence copies may not be protected.";
+        private const string CheckWarning = "Could not check TEMP folder permissions. Set TEMP to a private folder.";
+        private const string Risk = "The TEMP folder may be replaceable by other accounts (permissions on ";
+        private const string Advice = "); set TEMP to a private folder.";
+
+        internal static bool IsTempWarning(string text)
         {
-            lock (ParentWarnings)
+            if (String.IsNullOrEmpty(text)) return false;
+            foreach (string prefix in new[] { VolumeWarning, UnknownWarning })
             {
-                string warning;
-                if (ParentWarnings.TryGetValue(parent, out warning)) return warning;
-                return ParentWarnings[parent] = CheckParents(parent, allowed);
+                if (text == prefix) return true;
+                if (text.StartsWith(prefix + " ", StringComparison.Ordinal))
+                {
+                    text = text.Substring(prefix.Length + 1);
+                    break;
+                }
+            }
+            if (text == CheckWarning) return true;
+            if (!text.StartsWith(Risk, StringComparison.Ordinal)) return false;
+            for (int i = -1; i < 64; i++)
+                if (text == Risk + Location(i) + Advice) return true;
+            return false;
+        }
+
+        private static string Location(int level)
+        {
+            if (level < 0) return "a linked folder";
+            if (level == 0) return "the TEMP folder itself";
+            return "a folder " + level + (level == 1 ? " level" : " levels") + " above TEMP";
+        }
+
+        private static SafeFileHandle OpenParent(string path, bool follow)
+        {
+            const uint backup = 0x02000000, noFollow = 0x00200000;
+            var handle = CreateFileW(path, follow ? 0x80u : 0x20080u, 7, IntPtr.Zero,
+                (uint)FileMode.Open, follow ? backup : backup | noFollow, IntPtr.Zero);
+            if (!handle.IsInvalid) return handle;
+            handle.Dispose();
+            throw new IOException();
+        }
+
+        private static RawSecurityDescriptor ReadPermissions(SafeFileHandle handle)
+        {
+            const uint ownerAndDacl = 5;
+            uint size;
+            TreeSrumRecovery.GetKernelObjectSecurity(handle, ownerAndDacl, null, 0, out size);
+            if (size == 0 || size > 131072) throw new IOException();
+            byte[] data = new byte[size];
+            if (!TreeSrumRecovery.GetKernelObjectSecurity(handle, ownerAndDacl, data, size, out size))
+                throw new IOException();
+            return new RawSecurityDescriptor(data, 0);
+        }
+
+        private static string ResolveFolder(string folder)
+        {
+            using (var target = OpenParent(folder, true))
+            {
+                string path = HandleTreeDelete.FinalPath(target, 0, false);
+                if (path == null) throw new IOException();
+                return path.Length == 2 && path[1] == ':' ? path + "\\" : path;
             }
         }
 
         private static string CheckParents(string parent, List<SecurityIdentifier> allowed)
         {
-            string display = HandleTreeDelete.SafeText(parent);
+            var pending = new Stack<Tuple<string, int>>();
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            pending.Push(Tuple.Create(parent, 0));
             string folder = parent;
             try
             {
-                while (true)
+                while (pending.Count > 0)
                 {
+                    var item = pending.Pop();
+                    folder = item.Item1;
+                    int level = item.Item2;
+                    if (!visited.Add(folder)) continue;
+                    if (visited.Count > 64) throw new IOException();
                     string next = Path.GetDirectoryName(folder);
-                    var security = Directory.GetAccessControl(folder, AccessControlSections.Owner | AccessControlSections.Access);
-                    var sd = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
-                    if (IsDangerous(sd, next == null, allowed))
-                        return "TEMP folder " + display + " can be replaced by other accounts (permissions on " +
-                            HandleTreeDelete.SafeText(folder) + "); set TEMP to a private folder.";
-                    if (next == null) return "";
-                    folder = next;
+                    if (next != null) pending.Push(Tuple.Create(next, level < 0 ? -1 : level + 1));
+                    using (var handle = OpenParent(folder, false))
+                    {
+                        if (IsDangerous(ReadPermissions(handle), next == null, allowed))
+                        {
+                            string warning = Risk + Location(level) + Advice;
+                            Logger.Warning(warning + " " + HandleTreeDelete.SafeText(folder));
+                            return warning;
+                        }
+                        if (level == 0 || HandleTreeDelete.IsReparsePoint(handle, folder))
+                            pending.Push(Tuple.Create(ResolveFolder(folder), -1));
+                    }
                 }
+                return "";
             }
             catch (Exception)
             {
-                return "TEMP folder " + display + ": could not check permissions on " + HandleTreeDelete.SafeText(folder);
+                Logger.Warning(CheckWarning + " " + HandleTreeDelete.SafeText(folder));
+                return CheckWarning;
             }
         }
 

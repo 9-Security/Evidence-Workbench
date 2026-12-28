@@ -17,11 +17,7 @@ namespace IR_Collect.Tests
         private static ArchiveExtractionResult ExtractForLongPathTest(string archive, string destination)
         {
             var result = ArchiveIntake.ExtractSafely(archive, destination);
-            // Keep archive assertions independent of the host's TEMP ACL. Remove only one exact match.
-            System.Security.Principal.SecurityIdentifier user;
-            var allowed = TreeSrumRecovery.GetExpectedPrivateDirectorySids(out user);
-            string warning = PrivateDirectory.ParentWarning(Path.GetDirectoryName(Path.GetFullPath(destination)), allowed);
-            if (warning.Length != 0) result.Warnings.Remove(warning);
+            result.Warnings.RemoveAll(PrivateDirectory.IsTempWarning);
             return result;
         }
 

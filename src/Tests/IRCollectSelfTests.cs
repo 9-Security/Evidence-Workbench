@@ -151,6 +151,8 @@ namespace IR_Collect.Tests
             failed += RunOne("PrivateDirectory_delete", () => CheckSharedFolder(System.Security.AccessControl.FileSystemRights.Delete, false), sb) ? 0 : 1;
             failed += RunOne("PrivateDirectory_ancestor", () => CheckSharedFolder(System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles, true), sb) ? 0 : 1;
             failed += RunOne("PrivateDirectory_shared", PrivateDirectory_shared, sb) ? 0 : 1;
+            failed += RunOne("PrivateDirectory_nonempty", () => CheckPrivateSwap(false), sb) ? 0 : 1;
+            failed += RunOne("PrivateDirectory_file", () => CheckPrivateSwap(true), sb) ? 0 : 1;
             failed += RunOne("PrivateDirectory_archive", PrivateDirectory_archive, sb) ? 0 : 1;
             failed += RunOne("PrivateDirectory_analysis", PrivateDirectory_analysis, sb) ? 0 : 1;
             failed += RunOne("PrivateDirectory_hive", PrivateDirectory_hive, sb) ? 0 : 1;
@@ -710,7 +712,7 @@ namespace IR_Collect.Tests
                 DateTime stamp = File.GetLastWriteTimeUtc(source);
                 DateTime created = File.GetCreationTimeUtc(source);
                 copy = IR_Collect.Utils.OfflineHiveCopy.Create(source, notes);
-                if (copy == null || Directory.GetFiles(copy.DirectoryPath).Length != 4 || notes.Count != 1) return false;
+                if (copy == null || Directory.GetFiles(copy.DirectoryPath).Length != 4 || notes.Count(n => !PrivateDirectory.IsTempWarning(n)) != 1) return false;
                 foreach (string suffix in new[] { "", ".LOG", ".LOG1", ".LOG2" })
                     if (!File.ReadAllBytes(copy.HivePath + suffix).SequenceEqual(new byte[] { 1, 2, 3 })) return false;
                 foreach (string suffix in suffixes)
@@ -1712,7 +1714,7 @@ namespace IR_Collect.Tests
                 if (scenario.StartsWith("corrupt_", StringComparison.Ordinal))
                     return calls == 1 && result.RegLoadFailed && notes.Contains("lookup incomplete");
                 if (scenario == "isolation")
-                    return calls == 1 && result.RegLoadFailed && result.ParserNotes.Count == 2 &&
+                    return calls == 1 && result.RegLoadFailed && result.ParserNotes.Count(n => !PrivateDirectory.IsTempWarning(n)) == 2 &&
                         !notes.Contains("assumed") && notes.Contains("could not read") && notes.Contains("reg load failed");
                 if (scenario == "stopped")
                     return calls == 1 && result.RegLoadFailed && notes.Contains("hit read error");

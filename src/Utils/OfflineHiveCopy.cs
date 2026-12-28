@@ -25,7 +25,8 @@ namespace IR_Collect.Utils
             try
             {
                 string directory = Path.Combine(Path.GetTempPath(), "IRCOL_HIVE_" + Guid.NewGuid().ToString("N"));
-                PrivateDirectory.Create(directory);
+                string warning = PrivateDirectory.Create(directory);
+                if (warning.Length != 0 && !notes.Contains(warning)) notes.Add(warning);
                 copy.DirectoryPath = directory;
                 copy.HivePath = Path.Combine(copy.DirectoryPath, Path.GetFileName(source));
                 long remaining = limit;

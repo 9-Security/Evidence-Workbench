@@ -342,7 +342,7 @@ alias。`-analyze -` 由 stdin 讀取證據路徑。`-graph` 的 `maxDepth` 只�
 
 命令列模式（`-analyze`、`-correlate`、`-diff`、`-graph`）結束時會刪除暫存的解壓與分析工作區，執行失敗時也一樣。有兩個例外：`-analyze` 省略 `out.json` 時，會保留工作區與預設報告 `ir_analysis.json` 並印出路徑；設定環境變數 `EVIDW_KEEP_WORKSPACE=1` 時，會保留暫存資料夾並印出路徑。
 
-解壓、分析、登錄 Hive 複本與 ESE 暫存資料夾在支援持久權限的磁碟區（NTFS/ReFS）會驗證私人 DACL，僅允許目前使用者、SYSTEM 與 Administrators 存取。FAT/exFAT 無法保護複本，程式會警告。若 TEMP 或上層資料夾的權限可能讓其他帳戶替換暫存路徑，程式會警告並指出該資料夾，請將 TEMP 設為私人資料夾。
+解壓、分析、登錄 Hive 複本與 ESE 暫存資料夾在支援持久權限的磁碟區（NTFS/ReFS）會驗證私人 DACL，僅允許目前使用者、SYSTEM 與 Administrators 存取。FAT/exFAT 無法保護複本，程式會警告。若 TEMP 或上層資料夾的權限可能讓其他帳戶替換暫存路徑，程式會警告並繼續執行。這是已知限制。為獲得完整保護，請將 TEMP 設為私人資料夾，例如使用者預設的暫存資料夾。
 
 Exit code：
 
