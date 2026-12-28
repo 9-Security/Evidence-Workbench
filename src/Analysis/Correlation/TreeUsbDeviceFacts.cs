@@ -302,7 +302,10 @@ namespace IR_Collect.Analysis.Correlation
 
                 RegfKey vidPidKey;
                 if (!usbRoot.TryOpenChildByOffset(subOffsets[i], out vidPidKey))
+                {
+                    complete = false; // An unreadable key could hold a conflicting observation.
                     continue;
+                }
                 if (hive.IsStopped)
                     return false;
 
@@ -332,7 +335,10 @@ namespace IR_Collect.Analysis.Correlation
 
                     RegfKey instKey;
                     if (!vidPidKey.TryOpenChildByOffset(instOffsets[j], out instKey))
+                    {
+                        complete = false;
                         continue;
+                    }
                     if (hive.IsStopped)
                         return false;
 
@@ -912,6 +918,30 @@ namespace IR_Collect.Analysis.Correlation
             return false;
         }
 
+        // Accepted forms: "_??_USBSTOR#..." or "\??\USBSTOR#..." at the start (MountedDevices, EMDMgmt),
+        // "SWD#WPDBUSENUM#_??_USBSTOR#..." (Windows 8+ Portable Devices) and
+        // "WPDBUSENUMROOT#UMB#<id>&STORAGE#VOLUME#_??_USBSTOR#..." (Windows 7 Portable Devices).
+        private static bool HasUsbStorPathPrefix(string text, int ntStart)
+        {
+            string nt = text.Substring(ntStart, 4);
+            if (nt != "_??_" && nt != "\\??\\")
+                return false;
+            if (ntStart == 0)
+                return true;
+            const string swd = "SWD#WPDBUSENUM#";
+            if (ntStart == swd.Length && text.StartsWith(swd, StringComparison.OrdinalIgnoreCase))
+                return true;
+            const string umb = "WPDBUSENUMROOT#UMB#";
+            const string volume = "#VOLUME#";
+            if (!text.StartsWith(umb, StringComparison.OrdinalIgnoreCase))
+                return false;
+            int idEnd = text.IndexOf('#', umb.Length);
+            return idEnd > umb.Length &&
+                idEnd + volume.Length == ntStart &&
+                text.Substring(umb.Length, idEnd - umb.Length).EndsWith("&STORAGE", StringComparison.OrdinalIgnoreCase) &&
+                string.Compare(text, idEnd, volume, 0, volume.Length, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
         internal static bool TryExtractUsbStorClassAndInstance(string text, out string className, out string instance)
         {
             className = null;
@@ -921,10 +951,7 @@ namespace IR_Collect.Analysis.Correlation
 
             const string marker = "USBSTOR#";
             int idx = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-            if (idx < 4)
-                return false;
-            string prefix = text.Substring(idx - 4, 4);
-            if (prefix != "_??_" && prefix != "\\??\\")
+            if (idx < 4 || !HasUsbStorPathPrefix(text, idx - 4))
                 return false;
 
             int classStart = idx + marker.Length;

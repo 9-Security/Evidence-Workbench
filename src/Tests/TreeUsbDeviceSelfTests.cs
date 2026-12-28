@@ -471,6 +471,11 @@ namespace IR_Collect.Tests
             string cls, inst;
             if (TreeRegistryFacts.TryExtractUsbStorClassAndInstance("UNRELATED_USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
                 TreeRegistryFacts.TryExtractUsbStorClassAndInstance("USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
+                TreeRegistryFacts.TryExtractUsbStorClassAndInstance("UNRELATED_??_USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
+                TreeRegistryFacts.TryExtractUsbStorClassAndInstance("X#SWD#WPDBUSENUM#_??_USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
+                TreeRegistryFacts.TryExtractUsbStorClassAndInstance("WPDBUSENUMROOT#UMB#2&1&0&OTHER#VOLUME#_??_USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
+                !TreeRegistryFacts.TryExtractUsbStorClassAndInstance("WpdBusEnumRoot#UMB#2&37c186b&0&STORAGE#VOLUME#_??_USBSTOR#Disk&Ven_A#ONE&0#{x}", out cls, out inst) ||
+                !TreeRegistryFacts.TryExtractUsbStorClassAndInstance("_??_USBSTOR#Disk&Ven_A#ONE&0#{x}", out cls, out inst) ||
                 !TreeRegistryFacts.TryExtractUsbStorClassAndInstance(@"\??\USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
                 !TreeRegistryFacts.TryExtractUsbStorClassAndInstance("SWD#WPDBUSENUM#_??_USBSTOR#Disk&Ven_A#ONE&0#{x}", out cls, out inst) ||
                 cls != "Disk&Ven_A" || inst != "ONE&0")
@@ -528,7 +533,54 @@ namespace IR_Collect.Tests
             int emdFacts = store.Facts.Count(f => f.Source == "EMDMgmt");
             if (deviceFacts != 1800 || emdFacts != 200 || !data.LoadWarnings.Any(w => w.Contains("USB fact budget")))
                 return LogFailCheck(log, "TreeUsbDevice_Reserve", "device " + deviceFacts + ", EMDMgmt " + emdFacts);
+
+            // An Enum\USB instance that cannot be read could hold a conflicting VID/PID.
+            foreach (bool withBadChild in new[] { false, true })
+            {
+                string hivePath = WriteEnumUsbHive(root, withBadChild);
+                var d = new CaseData { ExtractPath = root, WindowsTree = new WindowsTree { SystemHivePath = hivePath, SystemHiveOriginalPath = "C/Windows/System32/config/SYSTEM" } };
+                store = new FactStore();
+                TreeRegistryFacts.Load(d, store);
+                solo = store.Facts.FirstOrDefault(f => TaskEntity(f, "DeviceSerial") == "SOLO");
+                string expected = withBadChild ? null : "VID_1234&PID_0003";
+                if (solo == null || TaskEntity(solo, "VidPid") != expected)
+                    return LogFailCheck(log, "TreeUsbDevice_UnreadableEnumChild", "bad child " + withBadChild);
+            }
             return true;
+        }
+
+        private static string WriteEnumUsbHive(string root, bool withBadChild)
+        {
+            const uint Nil = RegfBinary.NilOffset;
+            var w = new RawRegfWriter();
+            uint r = w.AllocNk(Nil, "ROOT", false, 2u, Nil, 0u, Nil);
+            uint sel = w.AllocNk(r, "Select", false, 0u, Nil, 1u, w.AllocValueList(new[] { w.AllocDwordVk("Current", 1u) }));
+            uint cs = w.AllocNk(r, "ControlSet001", false, 1u, Nil, 0u, Nil);
+            uint en = w.AllocNk(cs, "Enum", false, 2u, Nil, 0u, Nil);
+            uint usb = w.AllocNk(en, "USB", false, 1u, Nil, 0u, Nil);
+            uint stor = w.AllocNk(en, "USBSTOR", false, 1u, Nil, 0u, Nil);
+            uint cls = w.AllocNk(stor, "Disk&Ven_A", false, 1u, Nil, 0u, Nil);
+            uint inst = w.AllocNk(cls, "SOLO&0", false, 0u, Nil, 0u, Nil);
+            uint vid = w.AllocNk(usb, "VID_1234&PID_0003", false, withBadChild ? 2u : 1u, Nil, 0u, Nil);
+            uint good = w.AllocNk(vid, "SOLO", false, 0u, Nil, 1u, w.AllocValueList(new[] { w.AllocSzVk("Service", "USBSTOR") }));
+            var children = new List<uint> { good };
+            var hashes = new List<uint> { RegfBinary.ComputeLhHash("SOLO") };
+            if (withBadChild)
+            {
+                // Its parent offset points at ROOT, so the reader rejects it as corrupt.
+                children.Add(w.AllocNk(r, "SOLO2", false, 0u, Nil, 1u, w.AllocValueList(new[] { w.AllocSzVk("Service", "USBSTOR") })));
+                hashes.Add(RegfBinary.ComputeLhHash("SOLO2"));
+            }
+            w.PatchInCurrentHbin(vid, 4 + 0x1C, w.AllocLh(children.ToArray(), hashes.ToArray()));
+            w.PatchInCurrentHbin(usb, 4 + 0x1C, w.AllocLh(new[] { vid }, new[] { RegfBinary.ComputeLhHash("VID_1234&PID_0003") }));
+            w.PatchInCurrentHbin(cls, 4 + 0x1C, w.AllocLh(new[] { inst }, new[] { RegfBinary.ComputeLhHash("SOLO&0") }));
+            w.PatchInCurrentHbin(stor, 4 + 0x1C, w.AllocLh(new[] { cls }, new[] { RegfBinary.ComputeLhHash("Disk&Ven_A") }));
+            w.PatchInCurrentHbin(en, 4 + 0x1C, w.AllocLh(new[] { usb, stor }, new[] { RegfBinary.ComputeLhHash("USB"), RegfBinary.ComputeLhHash("USBSTOR") }));
+            w.PatchInCurrentHbin(cs, 4 + 0x1C, w.AllocLh(new[] { en }, new[] { RegfBinary.ComputeLhHash("Enum") }));
+            w.PatchInCurrentHbin(r, 4 + 0x1C, w.AllocLh(new[] { sel, cs }, new[] { RegfBinary.ComputeLhHash("Select"), RegfBinary.ComputeLhHash("ControlSet001") }));
+            string p = Path.Combine(root, withBadChild ? "R3_BADCHILD_SYSTEM" : "R3_GOODCHILD_SYSTEM");
+            File.WriteAllBytes(p, w.Build(r));
+            return p;
         }
 
         private static SyntheticRegfValue MakeDevPropFileTime(DateTime utcTime)
