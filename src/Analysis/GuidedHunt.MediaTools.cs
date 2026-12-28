@@ -160,7 +160,9 @@ namespace IR_Collect.Analysis
         private sealed class MediaBoost
         {
             public DateTime First = DateTime.MaxValue;
+            public Fact FirstFact;
             public readonly List<Fact> Facts = new List<Fact>();
+            public readonly List<Fact> DeviceFacts = new List<Fact>();
             public readonly HashSet<string> Devices = new HashSet<string>(StringComparer.Ordinal);
         }
 
@@ -169,7 +171,18 @@ namespace IR_Collect.Analysis
             public string Name = "", Serial = "", Display = "";
             public bool NotUnique, Friendly;
             public DateTime Connected = DateTime.MinValue, Latest = DateTime.MinValue;
+            public Fact NameFact, ConnectedFact, LatestFact;
             public readonly List<Fact> Facts = new List<Fact>();
+
+            // The facts behind the displayed name and time come first, then the other kept facts.
+            public IEnumerable<Fact> Provenance()
+            {
+                var first = new List<Fact>();
+                Fact shown = ConnectedFact ?? LatestFact;
+                if (shown != null) first.Add(shown);
+                if (NameFact != null) first.Add(NameFact);
+                return first.Concat(Facts);
+            }
 
             public DateTime Shown { get { return Connected != DateTime.MinValue ? Connected : Latest; } }
         }
@@ -182,9 +195,10 @@ namespace IR_Collect.Analysis
             public bool DeviceLimit, Boosted, Joined;
         }
 
+        // Identity values longer than the entity limit are not compared by prefix: such records are skipped.
         private static string MediaKey(string value)
         {
-            return (value.Length <= 1024 ? value : value.Substring(0, 1024)).ToUpperInvariant();
+            return value.Length <= 1024 ? value.ToUpperInvariant() : null;
         }
 
         private static string MediaTime(DateTime utc)
@@ -216,9 +230,11 @@ namespace IR_Collect.Analysis
             }
             DateTime utc = HuntUtc(f.Time);
             bool earliest = FactTimeMetadata.HasUsableTime(utc) && utc < boost.First;
-            if (earliest) boost.First = utc;
+            if (earliest) { boost.First = utc; boost.FirstFact = f; }
             string device = FirstEntity(f, "DeviceSerial");
-            if (device != "" && boost.Devices.Count < 8) boost.Devices.Add(MediaKey(device));
+            string deviceKey = device == "" ? null : MediaKey(device);
+            if (device != "" && deviceKey == null) boost.Devices.Add("\0overlong"); // Unusable serial: no join.
+            else if (deviceKey != null && boost.Devices.Count < 8 && boost.Devices.Add(deviceKey)) boost.DeviceFacts.Add(f);
             // Keep the record behind the displayed time when the per-volume list is full.
             if (boost.Facts.Count < 8) boost.Facts.Add(f);
             else if (earliest) boost.Facts[7] = f;
@@ -227,13 +243,15 @@ namespace IR_Collect.Analysis
         private static void AddMediaDevice(MediaRegistry registry, Fact f)
         {
             string serial = FirstEntity(f, "DeviceSerial");
-            string key = MediaKey(FirstEntity(f, "DeviceClass")) + "\n" + MediaKey(serial);
+            string classKey = MediaKey(FirstEntity(f, "DeviceClass")), serialKey = MediaKey(serial);
+            if (classKey == null || serialKey == null) return;
+            string key = classKey + "\n" + serialKey;
             MediaDevice device;
             if (!registry.Devices.TryGetValue(key, out device))
             {
                 if (registry.Devices.Count == 1024) { registry.DeviceLimit = true; return; }
                 string display = HuntText(serial, 32);
-                registry.Devices[key] = device = new MediaDevice { Serial = MediaKey(serial), Display = display == "" ? "unknown" : display };
+                registry.Devices[key] = device = new MediaDevice { Serial = serialKey, Display = display == "" ? "unknown" : display };
             }
             // FriendlyName wins over Vendor Product whichever fact carries it.
             string friendly = device.Friendly ? "" : HuntText(FirstEntity(f, "FriendlyName"), 64).Trim();
@@ -241,15 +259,19 @@ namespace IR_Collect.Analysis
             {
                 device.Name = friendly;
                 device.Friendly = true;
+                device.NameFact = f;
             }
             else if (device.Name == "")
+            {
                 device.Name = HuntText((FirstEntity(f, "DeviceVendor") + " " + FirstEntity(f, "DeviceProduct")).Trim(), 64).Trim();
+                if (device.Name != "") device.NameFact = f;
+            }
             if (FirstEntity(f, "SerialUnique").Equals("false", StringComparison.OrdinalIgnoreCase)) device.NotUnique = true;
             DateTime utc = HuntUtc(f.Time);
             if (FactTimeMetadata.HasUsableTime(utc))
             {
-                if (f.Action == "DeviceLastConnected" && utc > device.Connected) device.Connected = utc;
-                if (utc > device.Latest) device.Latest = utc;
+                if (f.Action == "DeviceLastConnected" && utc > device.Connected) { device.Connected = utc; device.ConnectedFact = f; }
+                if (utc > device.Latest) { device.Latest = utc; device.LatestFact = f; }
             }
             if (device.Facts.Count < 8) device.Facts.Add(f);
         }
@@ -264,15 +286,18 @@ namespace IR_Collect.Analysis
             MediaBoost boost;
             if (group.Serial == "" || !registry.Boosts.TryGetValue(group.Serial, out boost)) return "";
             registry.Boosted = true;
+            if (boost.FirstFact != null) registry.Used.Add(boost.FirstFact);
+            registry.Used.AddRange(boost.DeviceFacts);
             registry.Used.AddRange(boost.Facts);
             string text = " readyboost=" + MediaTime(boost.First);
             // Several device serials for one volume serial are ambiguous; letters are never used to join.
-            if (boost.Devices.Count != 1) return text;
+            // Past the device cap a dropped device could share the serial, so uniqueness is unknown.
+            if (boost.Devices.Count != 1 || registry.DeviceLimit) return text;
             string serial = boost.Devices.First();
             var devices = registry.Devices.Values.Where(d => d.Serial == serial).Take(2).ToList();
             if (devices.Count != 1 || devices[0].NotUnique) return text;
             registry.Joined = true;
-            registry.Used.AddRange(devices[0].Facts);
+            registry.Used.AddRange(devices[0].Provenance());
             return text + " device=" + MediaDeviceName(devices[0]);
         }
 
@@ -282,7 +307,7 @@ namespace IR_Collect.Analysis
             if (count == 0) return "";
             var shown = registry.Devices.Values.OrderByDescending(d => d.Shown)
                 .ThenBy(d => d.Name, StringComparer.Ordinal).ThenBy(d => d.Display, StringComparer.Ordinal).Take(3).ToList();
-            foreach (MediaDevice d in shown) registry.Used.AddRange(d.Facts);
+            foreach (MediaDevice d in shown) registry.Used.AddRange(d.Provenance());
             return " USB storage devices recorded in SYSTEM: " + count + (registry.DeviceLimit ? "+" : "") + " (" +
                 string.Join("; ", shown.Select(d => MediaDeviceName(d) + " last=" + MediaTime(d.Shown))) + ")" +
                 (count > 3 ? " (+" + (count - 3) + " more)" : "");

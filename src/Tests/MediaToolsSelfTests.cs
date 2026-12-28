@@ -194,14 +194,49 @@ namespace IR_Collect.Tests
             var devZ = Enumerable.Range(0, 3).Select(i => DeviceInput("DeviceInstalled", "Disk&Ven_Z", "Z1", "Z", c0.AddDays(i))).ToList();
             var capped = MediaMatch(bulk.Concat(new[] { boostZ }).Concat(devZ).ToArray());
             if (capped.FactIds.Count != 200 || !capped.FactIds.Take(198).OrderBy(x => x).SequenceEqual(bulk.Select(f => f.Id).OrderBy(x => x)) ||
-                capped.FactIds[198] != boostZ.Id || capped.FactIds[199] != devZ[0].Id || capped.Evidence.Count != 8 ||
+                capped.FactIds[198] != boostZ.Id || capped.FactIds[199] != devZ[2].Id || capped.Evidence.Count != 8 ||
                 !capped.Summary.Contains("device=\"Z\" serial=Z1") || !capped.Explanation.EndsWith(" Fact IDs limited to 200.")) return false;
             bulk.Add(VolumeInput("removable", "0000ABCD"));
             bulk.Add(VolumeInput("removable", "0000ABCD"));
             bulk.Add(VolumeInput("removable", "0000ABCD"));
             var full = MediaMatch(bulk.Concat(new[] { boostZ }).Concat(devZ).ToArray());
-            return full.FactIds.Count == 200 && !full.FactIds.Contains(boostZ.Id) &&
-                full.Explanation.Split(new[] { "Fact IDs limited to 200." }, StringSplitOptions.None).Length == 2;
+            if (full.FactIds.Count != 200 || full.FactIds.Contains(boostZ.Id) ||
+                full.Explanation.Split(new[] { "Fact IDs limited to 200." }, StringSplitOptions.None).Length != 2) return false;
+            return GuidedHunt_media_registry_provenance(c0);
+        }
+
+        private static bool GuidedHunt_media_registry_provenance(DateTime c0)
+        {
+            // The ninth ReadyBoost record carries the device serial and the earliest time; the ninth device fact
+            // carries the shown connection time. Both must be in the fact IDs.
+            const string cls = "Disk&Ven_P";
+            var input = new System.Collections.Generic.List<Fact> { VolumeInput("removable", "0000CAFE", "P") };
+            for (int i = 0; i < 8; i++) input.Add(BoostInput("0000CAFE", "P", "", c0.AddDays(10 + i)));
+            Fact boostKey = BoostInput("0000CAFE", "P", "PP1", c0);
+            input.Add(boostKey);
+            for (int i = 0; i < 8; i++) input.Add(DeviceInput("DeviceInstalled", cls, "PP1", "", c0.AddHours(i)));
+            Fact connected = DeviceInput("DeviceLastConnected", cls, "PP1", "", c0.AddDays(1));
+            input.Add(connected);
+            var m = MediaMatch(input.ToArray());
+            if (!m.Summary.Contains(" readyboost=" + c0.ToString("o") + " device=\"SanDisk Cruzer_Fit\" serial=PP1") ||
+                !m.Summary.Contains("last=" + c0.AddDays(1).ToString("o")) ||
+                !m.FactIds.Contains(boostKey.Id) || !m.FactIds.Contains(connected.Id)) return false;
+
+            // Past the 1,024-device cap a dropped device could share the serial: no device= then.
+            var many = new System.Collections.Generic.List<Fact> { VolumeInput("removable", "0000D00D", "Q"), BoostInput("0000D00D", "Q", "QQ1", c0),
+                DeviceInput("DeviceRecorded", "Disk&Ven_A", "QQ1", "A", DateTime.MinValue) };
+            for (int i = 0; i < 1024; i++) many.Add(DeviceInput("DeviceRecorded", "Disk&Ven_F", "F" + i, "F", DateTime.MinValue));
+            many.Add(DeviceInput("DeviceRecorded", "Disk&Ven_B", "QQ1", "B", DateTime.MinValue));
+            var capped = MediaMatch(many.ToArray());
+            if (capped.Summary.Contains("device=") || !capped.Summary.Contains("readyboost=") ||
+                !capped.Summary.Contains("SYSTEM: 1024+ (")) return false;
+
+            // Overlong identity values are never compared by prefix.
+            string longClass = new string('C', 1030);
+            var longId = MediaMatch(VolumeInput("removable", "0000E00E", "R"), BoostInput("0000E00E", "R", "RR1", c0),
+                DeviceInput("DeviceRecorded", longClass + "1", "RR1", "One", DateTime.MinValue),
+                DeviceInput("DeviceRecorded", longClass + "2", "RR1", "Two", DateTime.MinValue));
+            return !longId.Summary.Contains("device=") && longId.Summary.Contains("readyboost=");
         }
 
         private static GuidedHuntRuleMatch ToolMatch(params Fact[] facts)
