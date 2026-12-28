@@ -56,6 +56,9 @@ namespace IR_Collect.Analysis.Correlation
         private int _serviceSeq;
         private int _userAssistSeq;
         private int _shellBagSeq;
+        private int _usbSeq;
+        private int _emdSeq;
+        private Dictionary<string, List<UsbDeviceRecord>> _usbDevicesByInstance;
 
         internal static void Load(CaseData data, FactStore store)
         {
@@ -177,6 +180,8 @@ namespace IR_Collect.Analysis.Correlation
             using (hive)
             {
                 ReadAutorunKeys(hive, origPath, SoftwareAutorunKeys, @"HKEY_LOCAL_MACHINE\Software", null, false, store);
+                if (!hive.IsStopped && !IsBudgetExhausted(false))
+                    LoadUsbSoftwareFromHive(hive, origPath, store);
                 RecordHiveDiagnostics(hive, origPath);
             }
         }

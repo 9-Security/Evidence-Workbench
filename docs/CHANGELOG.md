@@ -11,6 +11,7 @@
 - **案卷載入**：解壓失敗或名稱衝突時保留既有的 Case_* 資料夾。
 - **暫存資料夾清理**：收集封裝後的暫存資料夾、Fact Store 快取與記憶體分析輸出目錄改用 handle 刪除。遇到重新解析點時停止清理並警告，保留連結。
 - **舊格式 Amcache**：支援解析 Windows 8 / Server 2012 / Windows 10 1709 以前的舊格式 Amcache（`Root\File`、`Root\Programs` 數字編號值，並保留命名值回退）；檔案列以機碼 LastWrite 填入 `FirstObservedTime` 且 `ExecutedTime` 留空，程式列以機碼名稱作為 `ProgramId`、以 `a`（Unix 秒）填入 `InstallDate`（解除 v0.32.0 對應限制）。
+- **USB 儲存裝置與 ReadyBoost 紀錄**：由離線 `SYSTEM`／`SOFTWARE` 登錄檔解析 `Enum\USBSTOR`、`Enum\USB`、`MountedDevices`、`EMDMgmt` 與 `Windows Portable Devices`，新增 `UsbDevice` 與 `EMDMgmt` facts（不變動 `GH-USB-001`），並將 Fact Store 規則版本升至 21。
 
 ## [0.32.0] — 2026-12-26
 

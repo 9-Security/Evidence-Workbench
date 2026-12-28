@@ -44,6 +44,9 @@ namespace IR_Collect.Analysis.Correlation
                     }
                 }
 
+                if (!hive.IsStopped && !IsBudgetExhausted(false))
+                    LoadUsbDevicesFromSystemHive(hive, controlSet, origPath, store);
+
                 RecordHiveDiagnostics(hive, origPath);
             }
         }
