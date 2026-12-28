@@ -314,6 +314,11 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_offline_cleanup", () => CheckOfflineAmcache("cleanup"), sb) ? 0 : 1;
             failed += RunOne("Amcache_offline_dirtycap", () => CheckOfflineAmcache("dirtycap"), sb) ? 0 : 1;
             failed += RunOne("Amcache_copy_failures", AmcacheCopyFailures, sb) ? 0 : 1;
+            failed += RunOne("Amcache_legacy_numbered", AmcacheLegacyNumbered, sb) ? 0 : 1;
+            failed += RunOne("Amcache_modern_ignores_numbered", AmcacheModernIgnoresNumbered, sb) ? 0 : 1;
+            failed += RunOne("Amcache_legacy_partial_keys", AmcacheLegacyPartialKeys, sb) ? 0 : 1;
+            failed += RunOne("Amcache_legacy_bad_install_date", AmcacheLegacyBadInstallDate, sb) ? 0 : 1;
+            failed += RunOne("Amcache_legacy_mounted_lastwrite", AmcacheLegacyMountedLastWrite, sb) ? 0 : 1;
             failed += RunOne("RawNtfs_synthetic", RawNtfsSelfTests.Run, sb) ? 0 : 1;
             failed += RunOne("TreeJumpLists", TreeJumpLists, sb) ? 0 : 1;
             failed += RunOne("JumpDiagnostics", JumpDiagnostics, sb) ? 0 : 1;
@@ -2458,6 +2463,314 @@ namespace IR_Collect.Tests
                 catch (IOException ex) { return attempts == 3 && ex.Message.Contains("Amcache.hve failed") && ex.Message.Contains("LOG1 failed") && !ex.Message.Contains("optional mismatch"); }
             }
             finally { if (File.Exists(path)) File.Delete(path); }
+        }
+
+        private static bool AmcacheLegacyNumbered()
+        {
+            string dir = CreateTempDir("IRCollectAmcacheLegacy_");
+            int attempts = 0;
+            ShimCacheParser.FailRegForTest = () => attempts++;
+            try
+            {
+                const string progId = "0000e2ce9887c6c3734778b91e2495348be900000904";
+                const string sha1 = "0e4ea4b06d5c812f9d2d029d0a7bc4329f18be95";
+                const string filePath = @"C:\Program Files\VMware\VMware Tools\VMware VGAuth\VGAuthService.exe";
+                const string fileKeyPath = @"Root\File\{12345678-1234-1234-1234-1234567890ab}\20000505a";
+                const string progKeyPath = @"Root\Programs\" + progId;
+                var fileLastWrite = new DateTime(2020, 9, 18, 22, 37, 35, DateTimeKind.Utc);
+
+                var builder = new SyntheticRegfBuilder();
+                var progKey = builder.Root.EnsurePath(progKeyPath);
+                progKey.AddValue(SyntheticRegfValue.Sz("0", "VMware Tools"));
+                progKey.AddValue(SyntheticRegfValue.Sz("1", "11.0.6.15940789"));
+                progKey.AddValue(SyntheticRegfValue.Sz("2", "VMware, Inc."));
+                progKey.AddValue(SyntheticRegfValue.Qword("a", 1600468650UL));
+
+                var fileKey = builder.Root.EnsurePath(fileKeyPath, fileLastWrite);
+                fileKey.AddValue(SyntheticRegfValue.Sz("15", filePath));
+                fileKey.AddValue(SyntheticRegfValue.Sz("101", "0000" + sha1));
+                fileKey.AddValue(SyntheticRegfValue.Sz("100", progId));
+                fileKey.AddValue(SyntheticRegfValue.Sz("0", "VMware Tools Product"));
+                fileKey.AddValue(SyntheticRegfValue.Sz("1", "VMware, Inc."));
+                fileKey.AddValue(SyntheticRegfValue.Dword("16", 1u));
+                fileKey.AddValue(SyntheticRegfValue.Qword("17", 132449422550000000UL));
+
+                // Empty key and key with only unused values must still be skipped.
+                builder.Root.EnsurePath(@"Root\File\{12345678-1234-1234-1234-1234567890ab}\emptykey", fileLastWrite);
+                var ignoredKey = builder.Root.EnsurePath(@"Root\File\{12345678-1234-1234-1234-1234567890ab}\ignoredonly", fileLastWrite);
+                ignoredKey.AddValue(SyntheticRegfValue.Dword("16", 1u));
+                ignoredKey.AddValue(SyntheticRegfValue.Qword("17", 132449422550000000UL));
+
+                string hivePath = builder.WriteTo(Path.Combine(dir, "Amcache.hve"));
+                var result = AmcacheParser.ParseHive(hivePath);
+                if (attempts != 0 || result.Failed || result.ParserNotes.Count != 0) return false;
+                if (result.Programs.Count != 1 || result.Files.Count != 1) return false;
+
+                var p = result.Programs[0];
+                var f = result.Files[0];
+                return p.RegistryKey == progKeyPath &&
+                    p.ProgramName == "VMware Tools" &&
+                    p.Version == "11.0.6.15940789" &&
+                    p.Publisher == "VMware, Inc." &&
+                    string.IsNullOrEmpty(p.ProductName) &&
+                    string.IsNullOrEmpty(p.UninstallString) &&
+                    p.InstallDate == "2020-09-18T22:37:30.0000000Z" &&
+                    p.ProgramId == progId &&
+                    p.ParserNote == @"Legacy Amcache program row (Root\Programs); fields vary by Windows build." &&
+                    f.RegistryKey == fileKeyPath &&
+                    f.Path == filePath &&
+                    f.FileName == "VGAuthService.exe" &&
+                    f.Hash == sha1 &&
+                    f.ProgramId == progId &&
+                    f.ProductName == "VMware Tools Product" &&
+                    f.Publisher == "VMware, Inc." &&
+                    f.FirstObservedTime == "2020-09-18T22:37:35.0000000Z" &&
+                    string.IsNullOrEmpty(f.ExecutedTime) &&
+                    f.ParserNote == @"Legacy Amcache file row (Root\File); FirstObservedTime is the key's last write time.";
+            }
+            finally
+            {
+                ShimCacheParser.FailRegForTest = null;
+                Directory.Delete(dir, true);
+            }
+        }
+
+        private static bool AmcacheModernIgnoresNumbered()
+        {
+            string dir = CreateTempDir("IRCollectAmcacheModernNum_");
+            int attempts = 0;
+            ShimCacheParser.FailRegForTest = () => attempts++;
+            try
+            {
+                const string sha1 = "1111111111111111111111111111111111111111";
+
+                var numberedOnly = new SyntheticRegfBuilder();
+                var p1 = numberedOnly.Root.EnsurePath(@"Root\InventoryApplication\0000prog");
+                p1.AddValue(SyntheticRegfValue.Sz("0", "LegacyProg"));
+                p1.AddValue(SyntheticRegfValue.Sz("1", "1.0"));
+                p1.AddValue(SyntheticRegfValue.Sz("2", "Pub"));
+                p1.AddValue(SyntheticRegfValue.Qword("a", 1600468650UL));
+                var f1 = numberedOnly.Root.EnsurePath(@"Root\InventoryApplicationFile\item");
+                f1.AddValue(SyntheticRegfValue.Sz("15", @"C:\temp\evil.exe"));
+                f1.AddValue(SyntheticRegfValue.Sz("101", "0000" + sha1));
+                f1.AddValue(SyntheticRegfValue.Sz("100", "0000prog"));
+                f1.AddValue(SyntheticRegfValue.Sz("0", "Prod"));
+                f1.AddValue(SyntheticRegfValue.Sz("1", "Pub"));
+                var r1 = AmcacheParser.ParseHive(numberedOnly.WriteTo(Path.Combine(dir, "Amcache1.hve")));
+                if (attempts != 0 || !r1.Failed || r1.Programs.Count != 0 || r1.Files.Count != 0) return false;
+                if (!r1.ParserNotes.Any(n => n.Contains("schema variant?"))) return false;
+
+                var mixed = new SyntheticRegfBuilder();
+                var p2 = mixed.Root.EnsurePath(@"Root\InventoryApplication\0000prog2");
+                p2.AddValue(SyntheticRegfValue.Sz("Name", "ModernProg"));
+                p2.AddValue(SyntheticRegfValue.Sz("0", "WrongProg"));
+                p2.AddValue(SyntheticRegfValue.Sz("1", "9.9"));
+                p2.AddValue(SyntheticRegfValue.Sz("2", "WrongPub"));
+                p2.AddValue(SyntheticRegfValue.Qword("a", 1600468650UL));
+                var f2 = mixed.Root.EnsurePath(@"Root\InventoryApplicationFile\item2");
+                f2.AddValue(SyntheticRegfValue.Sz("LowerCaseLongPath", @"C:\modern.exe"));
+                f2.AddValue(SyntheticRegfValue.Sz("15", @"C:\wrong.exe"));
+                f2.AddValue(SyntheticRegfValue.Sz("101", "0000" + sha1));
+                f2.AddValue(SyntheticRegfValue.Sz("100", "wrongid"));
+                f2.AddValue(SyntheticRegfValue.Sz("0", "WrongProd"));
+                f2.AddValue(SyntheticRegfValue.Sz("1", "WrongPub"));
+                var r2 = AmcacheParser.ParseHive(mixed.WriteTo(Path.Combine(dir, "Amcache2.hve")));
+                if (attempts != 0 || r2.Failed || r2.Programs.Count != 1 || r2.Files.Count != 1) return false;
+
+                var prog = r2.Programs[0];
+                var file = r2.Files[0];
+                return prog.ProgramName == "ModernProg" &&
+                    string.IsNullOrEmpty(prog.Version) &&
+                    string.IsNullOrEmpty(prog.Publisher) &&
+                    string.IsNullOrEmpty(prog.InstallDate) &&
+                    string.IsNullOrEmpty(prog.ProgramId) &&
+                    file.Path == @"C:\modern.exe" &&
+                    file.FileName == "modern.exe" &&
+                    string.IsNullOrEmpty(file.Hash) &&
+                    string.IsNullOrEmpty(file.ProgramId) &&
+                    string.IsNullOrEmpty(file.ProductName) &&
+                    string.IsNullOrEmpty(file.Publisher) &&
+                    string.IsNullOrEmpty(file.FirstObservedTime);
+            }
+            finally
+            {
+                ShimCacheParser.FailRegForTest = null;
+                Directory.Delete(dir, true);
+            }
+        }
+
+        private static bool AmcacheLegacyPartialKeys()
+        {
+            string dir = CreateTempDir("IRCollectAmcachePartial_");
+            int attempts = 0;
+            ShimCacheParser.FailRegForTest = () => attempts++;
+            try
+            {
+                const string sha1 = "2222222222222222222222222222222222222222";
+                const string vol = @"Root\File\{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\";
+                var goodTime = new DateTime(2020, 9, 18, 22, 37, 35, DateTimeKind.Utc);
+                var oldTime = new DateTime(1975, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+                var builder = new SyntheticRegfBuilder();
+                builder.Root.EnsurePath(vol + "hashonly", goodTime)
+                    .AddValue(SyntheticRegfValue.Sz("101", "0000" + sha1));
+                var pathOnlyKey = builder.Root.EnsurePath(vol + "pathonly", DateTime.MinValue);
+                pathOnlyKey.AddValue(SyntheticRegfValue.Sz("15", @"C:\Windows\Temp\nohash.exe"));
+                pathOnlyKey.AddValue(SyntheticRegfValue.Sz("LastRunTime", "2020-09-18T23:00:00Z"));
+                var badTimeKey = builder.Root.EnsurePath(vol + "badtime", oldTime);
+                badTimeKey.AddValue(SyntheticRegfValue.Sz("15", @"C:\badtime.exe"));
+                badTimeKey.AddValue(SyntheticRegfValue.Sz("101", "0000" + sha1));
+                builder.Root.EnsurePath(vol + "shorthash", goodTime)
+                    .AddValue(SyntheticRegfValue.Sz("101", "00001234"));
+
+                var result = AmcacheParser.ParseHive(builder.WriteTo(Path.Combine(dir, "Amcache.hve")));
+                if (attempts != 0 || result.Failed || result.Files.Count != 3) return false;
+
+                var byKey = result.Files.ToDictionary(x => x.RegistryKey, StringComparer.OrdinalIgnoreCase);
+                AmcacheFileRecord hashOnly, pathOnly, badTime;
+                if (!byKey.TryGetValue(vol + "hashonly", out hashOnly) ||
+                    !byKey.TryGetValue(vol + "pathonly", out pathOnly) ||
+                    !byKey.TryGetValue(vol + "badtime", out badTime))
+                    return false;
+
+                return string.IsNullOrEmpty(hashOnly.Path) &&
+                    string.IsNullOrEmpty(hashOnly.FileName) &&
+                    hashOnly.Hash == sha1 &&
+                    hashOnly.FirstObservedTime == "2020-09-18T22:37:35.0000000Z" &&
+                    string.IsNullOrEmpty(hashOnly.ExecutedTime) &&
+                    hashOnly.ParserNote.StartsWith(@"Legacy Amcache file row (Root\File);", StringComparison.Ordinal) &&
+                    hashOnly.ParserNote.Contains("path not present") &&
+                    !hashOnly.ParserNote.Contains("sha1 missing") &&
+                    pathOnly.Path == @"C:\Windows\Temp\nohash.exe" &&
+                    pathOnly.FileName == "nohash.exe" &&
+                    string.IsNullOrEmpty(pathOnly.Hash) &&
+                    string.IsNullOrEmpty(pathOnly.FirstObservedTime) &&
+                    string.IsNullOrEmpty(pathOnly.ExecutedTime) &&
+                    pathOnly.ParserNote.StartsWith(@"Legacy Amcache file row (Root\File);", StringComparison.Ordinal) &&
+                    pathOnly.ParserNote.Contains("sha1 missing") &&
+                    !pathOnly.ParserNote.Contains("path not present") &&
+                    badTime.Path == @"C:\badtime.exe" &&
+                    badTime.Hash == sha1 &&
+                    string.IsNullOrEmpty(badTime.FirstObservedTime) &&
+                    string.IsNullOrEmpty(badTime.ExecutedTime);
+            }
+            finally
+            {
+                ShimCacheParser.FailRegForTest = null;
+                Directory.Delete(dir, true);
+            }
+        }
+
+        private static bool AmcacheLegacyBadInstallDate()
+        {
+            string dir = CreateTempDir("IRCollectAmcacheInstallDate_");
+            int attempts = 0;
+            ShimCacheParser.FailRegForTest = () => attempts++;
+            try
+            {
+                var builder = new SyntheticRegfBuilder();
+                Action<string, string, SyntheticRegfValue> addProg = delegate(string id, string name, SyntheticRegfValue aVal)
+                {
+                    var k = builder.Root.EnsurePath(@"Root\Programs\" + id);
+                    if (name != null) k.AddValue(SyntheticRegfValue.Sz("0", name));
+                    k.AddValue(aVal);
+                };
+                addProg("p_zero", "Zero", SyntheticRegfValue.Qword("a", 0UL));
+                addProg("p_neg", "Neg", SyntheticRegfValue.Qword("a", unchecked((ulong)-100L)));
+                addProg("p_neg1", "Neg1", SyntheticRegfValue.Qword("a", ulong.MaxValue));
+                addProg("p_before1990", "Old", SyntheticRegfValue.Qword("a", 631151999UL));
+                addProg("p_after2100", "Future", SyntheticRegfValue.Qword("a", 4133980800UL));
+                addProg("p_huge", "Huge", SyntheticRegfValue.Qword("a", 0x7FFFFFFFFFFFFFFFUL));
+                addProg("p_text", "Text", SyntheticRegfValue.Sz("a", "not-a-number"));
+                addProg("p_dword_max", "DwordMax", SyntheticRegfValue.Dword("a", 0xFFFFFFFFu));
+                addProg("p_only_a", null, SyntheticRegfValue.Qword("a", 0UL));
+                addProg("p_min_ok", "MinOk", SyntheticRegfValue.Qword("a", 631152000UL));
+                addProg("p_max_ok", "MaxOk", SyntheticRegfValue.Qword("a", 4133980799UL));
+
+                var result = AmcacheParser.ParseHive(builder.WriteTo(Path.Combine(dir, "Amcache.hve")));
+                if (attempts != 0 || result.Failed || result.Programs.Count != 11) return false;
+
+                var byId = result.Programs.ToDictionary(x => x.ProgramId, StringComparer.Ordinal);
+                foreach (string bad in new[] { "p_zero", "p_neg", "p_neg1", "p_before1990", "p_after2100", "p_huge", "p_text", "p_dword_max", "p_only_a" })
+                {
+                    AmcacheProgramRecord rec;
+                    if (!byId.TryGetValue(bad, out rec) || !string.IsNullOrEmpty(rec.InstallDate))
+                        return false;
+                }
+                return byId["p_min_ok"].InstallDate == "1990-01-01T00:00:00.0000000Z" &&
+                    byId["p_max_ok"].InstallDate == "2100-12-31T23:59:59.0000000Z";
+            }
+            finally
+            {
+                ShimCacheParser.FailRegForTest = null;
+                Directory.Delete(dir, true);
+            }
+        }
+
+        private static bool AmcacheLegacyMountedLastWrite()
+        {
+            string dir = CreateTempDir("IRCollectAmcacheMountedLegacy_");
+            try
+            {
+                const string sha1 = "3333333333333333333333333333333333333333";
+                const string progId = "0000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000904";
+                var fileLastWrite = new DateTime(2020, 9, 18, 22, 37, 35, DateTimeKind.Utc);
+                var leafValues = new Dictionary<string, string>
+                {
+                    { "15", @"C:\Program Files\App\app.exe" },
+                    { "101", "0000" + sha1 },
+                    { "100", progId }
+                };
+
+                ShimCacheParser.FailRegForTest = null;
+                ShimCacheParser.ConfigureRegForTest = psi =>
+                {
+                    psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                    psi.Arguments = "/d /c exit /b 0";
+                    return 5000;
+                };
+                AmcacheParser.OpenForTest = key =>
+                {
+                    if (key == @"Root\File")
+                        return new AmcacheParser.MountedKey { SubKeys = 1, Values = 0, Children = () => new[] { "vol1" } };
+                    if (key == @"Root\File\vol1")
+                        return new AmcacheParser.MountedKey { SubKeys = 1, Values = 0, Children = () => new[] { "20000505a" } };
+                    if (key == @"Root\File\vol1\20000505a")
+                        return new AmcacheParser.MountedKey
+                        {
+                            SubKeys = 0,
+                            Values = (uint)leafValues.Count,
+                            LastWritten = fileLastWrite,
+                            Children = () => new string[0],
+                            NameAt = (i, cap) => leafValues.Keys.ElementAt((int)i),
+                            Query = n => new AmcacheParser.ValueInfo { Type = (uint)RegistryValueKind.String, Size = (uint)(2 + 2 * leafValues[n].Length) },
+                            Read = (n, info) => leafValues[n]
+                        };
+                    return null;
+                };
+
+                string path = Path.Combine(dir, "Amcache.hve");
+                File.WriteAllBytes(path, new byte[10]);
+                var result = AmcacheParser.ParseHive(path);
+                if (result.Incomplete || result.RecoveryFailed || result.RegLoadFailed || result.FallbackUsed) return false;
+                if (result.Programs.Count != 0 || result.Files.Count != 1) return false;
+
+                var f = result.Files[0];
+                return f.RegistryKey == @"Root\File\vol1\20000505a" &&
+                    f.Path == @"C:\Program Files\App\app.exe" &&
+                    f.FileName == "app.exe" &&
+                    f.Hash == sha1 &&
+                    f.ProgramId == progId &&
+                    f.FirstObservedTime == "2020-09-18T22:37:35.0000000Z" &&
+                    string.IsNullOrEmpty(f.ExecutedTime) &&
+                    f.ParserNote == @"Legacy Amcache file row (Root\File); FirstObservedTime is the key's last write time.";
+            }
+            finally
+            {
+                AmcacheParser.OpenForTest = null;
+                ShimCacheParser.ConfigureRegForTest = null;
+                Directory.Delete(dir, true);
+            }
         }
 
         // Guided Hunt: execution evidence (Amcache/ShimCache/BAM/Process) for an executable in a

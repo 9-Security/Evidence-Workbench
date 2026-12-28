@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using IR_Collect.Utils.Regf;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -62,6 +63,14 @@ namespace IR_Collect.Utils
 
     public static class AmcacheParser
     {
+        private const string LegacyProgramsBranch = @"Root\Programs";
+        private const string LegacyFilesBranch = @"Root\File";
+        // Value names containing '\0' are skipped by both readers, so this reserved key cannot collide.
+        private const string LastWriteKey = "\0LastWrite";
+        private static readonly DateTime UnixEpochUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        private static readonly long MinInstallUnixSeconds = (long)(new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc) - UnixEpochUtc).TotalSeconds;
+        private static readonly long MaxInstallUnixSecondsExclusive = (long)(new DateTime(2101, 1, 1, 0, 0, 0, DateTimeKind.Utc) - UnixEpochUtc).TotalSeconds;
+
         public static AmcacheParseResult ParseHive(string hivePath)
         {
             var result = new AmcacheParseResult();
@@ -292,6 +301,11 @@ namespace IR_Collect.Utils
                     if (values.Count != 0)
                     {
                         if ((budget.Paths -= item.Length) < 0) return Limited(result, map);
+                        if (string.Equals(branch, LegacyFilesBranch, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string lastWrite = FormatLastWriteUtc(key.LastWritten);
+                            if (lastWrite.Length != 0) values[LastWriteKey] = lastWrite;
+                        }
                         map.Add(item.PathText(), values);
                     }
                     int skipped;
@@ -504,11 +518,23 @@ namespace IR_Collect.Utils
 
         private static void ReadBranches(AmcacheParseResult result, Func<string, BranchMap> read, Func<bool> failed = null)
         {
-            var programs = read(@"Root\InventoryApplication") ?? read(@"Root\Programs");
-            if (programs != null) ParseProgramBranch(result, programs);
+            bool legacyPrograms = false;
+            var programs = read(@"Root\InventoryApplication");
+            if (programs == null)
+            {
+                programs = read(LegacyProgramsBranch);
+                legacyPrograms = programs != null;
+            }
+            if (programs != null) ParseProgramBranch(result, programs, legacyPrograms);
             if (result.Incomplete) return;
-            var files = read(@"Root\InventoryApplicationFile") ?? read(@"Root\File");
-            if (files != null) ParseFileBranch(result, files);
+            bool legacyFiles = false;
+            var files = read(@"Root\InventoryApplicationFile");
+            if (files == null)
+            {
+                files = read(LegacyFilesBranch);
+                legacyFiles = files != null;
+            }
+            if (files != null) ParseFileBranch(result, files, legacyFiles);
             if (result.Incomplete || (failed != null && failed()) || result.Programs.Count + result.Files.Count > 0) return;
             result.FallbackUsed = true;
             result.ParserNotes.Add(programs == null && files == null
@@ -516,18 +542,37 @@ namespace IR_Collect.Utils
                 : "Amcache branch present but empty after parsing; schema variant?");
         }
 
-        private static void ParseProgramBranch(AmcacheParseResult result, BranchMap map)
+        private static void ParseProgramBranch(AmcacheParseResult result, BranchMap map, bool legacy)
         {
             foreach (var kv in map)
             {
                 var values = kv.Value;
-                string name = Pick(values, "Name", "DisplayName");
-                string publisher = Pick(values, "Publisher");
-                string version = Pick(values, "Version", "DisplayVersion");
+                string name = legacy
+                    ? Pick(values, "0", "Name", "DisplayName")
+                    : Pick(values, "Name", "DisplayName");
+                string publisher = legacy
+                    ? Pick(values, "2", "Publisher")
+                    : Pick(values, "Publisher");
+                string version = legacy
+                    ? Pick(values, "1", "Version", "DisplayVersion")
+                    : Pick(values, "Version", "DisplayVersion");
                 string product = Pick(values, "ProductName");
-                string installDate = Pick(values, "InstallDate", "InstallDateFromLinkFile", "InstallDateArpLastModified");
+                string installDate;
+                if (legacy)
+                {
+                    string rawInstall = Pick(values, "a");
+                    installDate = !string.IsNullOrEmpty(rawInstall)
+                        ? ParseUnixSecondsIso(rawInstall)
+                        : Pick(values, "InstallDate", "InstallDateFromLinkFile", "InstallDateArpLastModified");
+                }
+                else
+                {
+                    installDate = Pick(values, "InstallDate", "InstallDateFromLinkFile", "InstallDateArpLastModified");
+                }
                 string uninstall = Pick(values, "UninstallString");
                 string programId = Pick(values, "ProgramId");
+                if (legacy && string.IsNullOrWhiteSpace(programId))
+                    programId = ProgramIdFromKey(kv.Key);
                 if (IsMostlyEmpty(name, publisher, version, product, programId))
                     continue;
 
@@ -541,21 +586,34 @@ namespace IR_Collect.Utils
                     InstallDate = installDate,
                     UninstallString = uninstall,
                     ProgramId = programId,
-                    ParserNote = "Program row reconstructed from Amcache program branch; fields vary by Windows build."
+                    ParserNote = legacy
+                        ? @"Legacy Amcache program row (Root\Programs); fields vary by Windows build."
+                        : "Program row reconstructed from Amcache program branch; fields vary by Windows build."
                 });
             }
         }
 
-        private static void ParseFileBranch(AmcacheParseResult result, BranchMap map)
+        private static void ParseFileBranch(AmcacheParseResult result, BranchMap map, bool legacy)
         {
             foreach (var kv in map)
             {
                 var values = kv.Value;
-                string path = Pick(values, "LowerCaseLongPath", "LongPath", "Path");
+                string path = legacy
+                    ? Pick(values, "15", "LowerCaseLongPath", "LongPath", "Path")
+                    : Pick(values, "LowerCaseLongPath", "LongPath", "Path");
                 string fileName = Pick(values, "Name", "OriginalFileName");
                 if (string.IsNullOrWhiteSpace(fileName) && !string.IsNullOrWhiteSpace(path))
                     fileName = SafeFileName(path);
-                string hash = NormalizeSha1(Pick(values, "Sha1", "SHA1"));
+                string hash = "";
+                if (legacy)
+                {
+                    // Legacy Root\File stores the hash as value 101 = "0000" + 40-hex SHA1.
+                    string legacyFileId = NormalizeSha1(Pick(values, "101"));
+                    if (!string.IsNullOrWhiteSpace(legacyFileId) && legacyFileId.Length >= 40)
+                        hash = legacyFileId.Substring(legacyFileId.Length - 40);
+                }
+                if (string.IsNullOrWhiteSpace(hash))
+                    hash = NormalizeSha1(Pick(values, "Sha1", "SHA1"));
                 if (string.IsNullOrWhiteSpace(hash))
                 {
                     // Modern InventoryApplicationFile stores the hash as FileId = "0000" + 40-hex SHA1.
@@ -563,17 +621,29 @@ namespace IR_Collect.Utils
                     if (!string.IsNullOrWhiteSpace(fileId) && fileId.Length >= 40)
                         hash = fileId.Substring(fileId.Length - 40);
                 }
-                string product = Pick(values, "ProductName");
-                string publisher = Pick(values, "Publisher", "CompanyName");
-                string programId = Pick(values, "ProgramId");
-                string firstObserved = Pick(values, "LinkDate", "CreatedTimestamp", "CreatedTime", "Timestamp");
-                string executed = Pick(values, "LastRunTime", "LastModifiedTime");
+                string product = legacy
+                    ? Pick(values, "0", "ProductName")
+                    : Pick(values, "ProductName");
+                string publisher = legacy
+                    ? Pick(values, "1", "Publisher", "CompanyName")
+                    : Pick(values, "Publisher", "CompanyName");
+                string programId = legacy
+                    ? Pick(values, "100", "ProgramId")
+                    : Pick(values, "ProgramId");
+                string firstObserved = legacy
+                    ? Pick(values, LastWriteKey, "LinkDate", "CreatedTimestamp", "CreatedTime", "Timestamp")
+                    : Pick(values, "LinkDate", "CreatedTimestamp", "CreatedTime", "Timestamp");
+                string executed = legacy
+                    ? ""
+                    : Pick(values, "LastRunTime", "LastModifiedTime");
 
                 if (IsMostlyEmpty(path, fileName, hash, programId, product, publisher))
                     continue;
 
                 var noteParts = new List<string>();
-                noteParts.Add("Amcache file row reconstructed from registry values");
+                noteParts.Add(legacy
+                    ? @"Legacy Amcache file row (Root\File); FirstObservedTime is the key's last write time."
+                    : "Amcache file row reconstructed from registry values");
                 if (string.IsNullOrWhiteSpace(path))
                     noteParts.Add("path not present in this schema variant");
                 if (string.IsNullOrWhiteSpace(hash))
@@ -618,6 +688,7 @@ namespace IR_Collect.Utils
         {
             public RegistryKey Handle;
             public uint SubKeys, MaxChild, Values, MaxName, MaxData;
+            public DateTime LastWritten;
             public uint LinkType;
             public Func<string[]> Children;
             public Func<uint, int, string> NameAt;
@@ -667,7 +738,7 @@ namespace IR_Collect.Utils
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegQueryInfoKey(SafeRegistryHandle key, IntPtr cls, IntPtr length,
             IntPtr reserved, out uint children, out uint maxChild, IntPtr maxClass, out uint values,
-            out uint maxName, out uint maxData, IntPtr security, IntPtr written);
+            out uint maxName, out uint maxData, IntPtr security, out long written);
 
         private static MountedKey OpenMounted(string mount, string path)
         {
@@ -696,10 +767,12 @@ namespace IR_Collect.Utils
                 if (error != 0 && error != 2) throw new System.ComponentModel.Win32Exception(error);
                 if (index + 1 < parts.Length) return OpenComponent(handle, parts, index + 1);
 
+                long lastWrite;
                 error = RegQueryInfoKey(handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
                     out result.SubKeys, out result.MaxChild, IntPtr.Zero, out result.Values,
-                    out result.MaxName, out result.MaxData, IntPtr.Zero, IntPtr.Zero);
+                    out result.MaxName, out result.MaxData, IntPtr.Zero, out lastWrite);
                 if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+                result.LastWritten = RegfBinary.FromFileTimeUtcOrMin(lastWrite);
                 var key = RegistryKey.FromHandle(handle);
                 result.Handle = key;
                 // Subkey names are bounded by Windows at 255 chars and we cap the count first.
@@ -787,6 +860,11 @@ namespace IR_Collect.Utils
                         if (values.Count > 0)
                         {
                             if ((budget.Paths -= path.Length) < 0) return Limited(result, map);
+                            if (string.Equals(branch, LegacyFilesBranch, StringComparison.OrdinalIgnoreCase))
+                            {
+                                string lastWrite = FormatLastWriteUtc(key.LastWritten);
+                                if (lastWrite.Length != 0) values[LastWriteKey] = lastWrite;
+                            }
                             map.Add(path, values);
                         }
                         if (item.Depth == 3)
@@ -864,6 +942,42 @@ namespace IR_Collect.Utils
         private static bool IsMostlyEmpty(params string[] values)
         {
             return values == null || values.All(v => string.IsNullOrWhiteSpace(v));
+        }
+
+        private static string FormatLastWriteUtc(DateTime dt)
+        {
+            if (dt == DateTime.MinValue || dt.Year < 1980 || dt.Year > 2200)
+                return "";
+            DateTime utc = dt.Kind == DateTimeKind.Utc
+                ? dt
+                : (dt.Kind == DateTimeKind.Local ? dt.ToUniversalTime() : DateTime.SpecifyKind(dt, DateTimeKind.Utc));
+            return utc.ToString("o", CultureInfo.InvariantCulture);
+        }
+
+        private static string ParseUnixSecondsIso(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "";
+            string s = raw.Trim();
+            long seconds;
+            bool parsed = s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? long.TryParse(s.Substring(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out seconds)
+                : long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out seconds);
+            if (!parsed || seconds < MinInstallUnixSeconds || seconds >= MaxInstallUnixSecondsExclusive)
+                return "";
+            return UnixEpochUtc.AddSeconds(seconds).ToString("o", CultureInfo.InvariantCulture);
+        }
+
+        private static string ProgramIdFromKey(string keyPath)
+        {
+            if (string.IsNullOrEmpty(keyPath))
+                return "";
+            if (!keyPath.StartsWith(LegacyProgramsBranch + "\\", StringComparison.OrdinalIgnoreCase))
+                return "";
+            int idx = keyPath.LastIndexOf('\\');
+            if (idx < 0 || idx >= keyPath.Length - 1)
+                return "";
+            return EventLogDataHelper.SanitizeSingleLine(keyPath.Substring(idx + 1).Trim());
         }
 
         private static string Shorten(string text, int maxLen)
