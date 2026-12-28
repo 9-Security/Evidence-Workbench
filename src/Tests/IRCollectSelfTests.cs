@@ -317,6 +317,7 @@ namespace IR_Collect.Tests
             failed += RunOne("Amcache_legacy_numbered", AmcacheLegacyNumbered, sb) ? 0 : 1;
             failed += RunOne("Amcache_modern_ignores_numbered", AmcacheModernIgnoresNumbered, sb) ? 0 : 1;
             failed += RunOne("Amcache_legacy_partial_keys", AmcacheLegacyPartialKeys, sb) ? 0 : 1;
+            failed += RunOne("Amcache_legacy_fallbacks", AmcacheLegacyFallbacks, sb) ? 0 : 1;
             failed += RunOne("Amcache_legacy_bad_install_date", AmcacheLegacyBadInstallDate, sb) ? 0 : 1;
             failed += RunOne("Amcache_legacy_mounted_lastwrite", AmcacheLegacyMountedLastWrite, sb) ? 0 : 1;
             failed += RunOne("RawNtfs_synthetic", RawNtfsSelfTests.Run, sb) ? 0 : 1;
@@ -2653,6 +2654,57 @@ namespace IR_Collect.Tests
                     badTime.Hash == sha1 &&
                     string.IsNullOrEmpty(badTime.FirstObservedTime) &&
                     string.IsNullOrEmpty(badTime.ExecutedTime);
+            }
+            finally
+            {
+                ShimCacheParser.FailRegForTest = null;
+                Directory.Delete(dir, true);
+            }
+        }
+
+        private static bool AmcacheLegacyFallbacks()
+        {
+            string dir = CreateTempDir("IRCollectAmcacheFallback_");
+            int attempts = 0;
+            ShimCacheParser.FailRegForTest = () => attempts++;
+            try
+            {
+                const string sha1 = "3333333333333333333333333333333333333333";
+                const string vol = @"Root\File\{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}\";
+                var goodTime = new DateTime(2020, 9, 18, 22, 37, 35, DateTimeKind.Utc);
+                var builder = new SyntheticRegfBuilder();
+                // Value 101 that is not hex must not become a hash; the named Sha1 is used instead.
+                var badHex = builder.Root.EnsurePath(vol + "badhex", goodTime);
+                badHex.AddValue(SyntheticRegfValue.Sz("15", @"C:\badhex.exe"));
+                badHex.AddValue(SyntheticRegfValue.Sz("101", "0000" + new string('Z', 40)));
+                badHex.AddValue(SyntheticRegfValue.Sz("Sha1", sha1));
+                var zOnly = builder.Root.EnsurePath(vol + "zonly", goodTime);
+                zOnly.AddValue(SyntheticRegfValue.Sz("15", @"C:\zonly.exe"));
+                zOnly.AddValue(SyntheticRegfValue.Sz("101", new string('Z', 44)));
+                // No usable key time: the named time is used and the note does not claim LastWrite.
+                var noTime = builder.Root.EnsurePath(vol + "notime", DateTime.MinValue);
+                noTime.AddValue(SyntheticRegfValue.Sz("15", @"C:\notime.exe"));
+                noTime.AddValue(SyntheticRegfValue.Sz("LinkDate", "2020-01-01T00:00:00Z"));
+                // Invalid numbered install date falls back to the named InstallDate.
+                var program = builder.Root.EnsurePath(@"Root\Programs\0000prog");
+                program.AddValue(SyntheticRegfValue.Sz("0", "Tool"));
+                program.AddValue(SyntheticRegfValue.Qword("a", 0UL));
+                program.AddValue(SyntheticRegfValue.Sz("InstallDate", "2019-05-05"));
+
+                var result = AmcacheParser.ParseHive(builder.WriteTo(Path.Combine(dir, "Amcache.hve")));
+                if (attempts != 0 || result.Failed || result.Files.Count != 3 || result.Programs.Count != 1) return false;
+                var byKey = result.Files.ToDictionary(x => x.RegistryKey, StringComparer.OrdinalIgnoreCase);
+                AmcacheFileRecord hex, z, none;
+                if (!byKey.TryGetValue(vol + "badhex", out hex) || !byKey.TryGetValue(vol + "zonly", out z) ||
+                    !byKey.TryGetValue(vol + "notime", out none))
+                    return false;
+                return hex.Hash == sha1 &&
+                    string.IsNullOrEmpty(z.Hash) && z.ParserNote.Contains("sha1 missing") &&
+                    none.FirstObservedTime == "2020-01-01T00:00:00Z" &&
+                    none.ParserNote.Contains("key last write time unavailable") &&
+                    !none.ParserNote.Contains("FirstObservedTime is the key's last write time") &&
+                    hex.ParserNote.Contains("FirstObservedTime is the key's last write time") &&
+                    result.Programs[0].InstallDate == "2019-05-05";
             }
             finally
             {

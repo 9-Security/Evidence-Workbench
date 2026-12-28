@@ -304,7 +304,11 @@ namespace IR_Collect.Utils
                         if (string.Equals(branch, LegacyFilesBranch, StringComparison.OrdinalIgnoreCase))
                         {
                             string lastWrite = FormatLastWriteUtc(key.LastWritten);
-                            if (lastWrite.Length != 0) values[LastWriteKey] = lastWrite;
+                            if (lastWrite.Length != 0)
+                            {
+                                if ((budget.Output -= lastWrite.Length) < 0) return Limited(result, map);
+                                values[LastWriteKey] = lastWrite;
+                            }
                         }
                         map.Add(item.PathText(), values);
                     }
@@ -560,10 +564,9 @@ namespace IR_Collect.Utils
                 string installDate;
                 if (legacy)
                 {
-                    string rawInstall = Pick(values, "a");
-                    installDate = !string.IsNullOrEmpty(rawInstall)
-                        ? ParseUnixSecondsIso(rawInstall)
-                        : Pick(values, "InstallDate", "InstallDateFromLinkFile", "InstallDateArpLastModified");
+                    installDate = ParseUnixSecondsIso(Pick(values, "a"));
+                    if (string.IsNullOrEmpty(installDate))
+                        installDate = Pick(values, "InstallDate", "InstallDateFromLinkFile", "InstallDateArpLastModified");
                 }
                 else
                 {
@@ -611,6 +614,7 @@ namespace IR_Collect.Utils
                     string legacyFileId = NormalizeSha1(Pick(values, "101"));
                     if (!string.IsNullOrWhiteSpace(legacyFileId) && legacyFileId.Length >= 40)
                         hash = legacyFileId.Substring(legacyFileId.Length - 40);
+                    if (!IsHex(hash)) hash = "";
                 }
                 if (string.IsNullOrWhiteSpace(hash))
                     hash = NormalizeSha1(Pick(values, "Sha1", "SHA1"));
@@ -630,8 +634,9 @@ namespace IR_Collect.Utils
                 string programId = legacy
                     ? Pick(values, "100", "ProgramId")
                     : Pick(values, "ProgramId");
-                string firstObserved = legacy
-                    ? Pick(values, LastWriteKey, "LinkDate", "CreatedTimestamp", "CreatedTime", "Timestamp")
+                string keyLastWrite = legacy ? Pick(values, LastWriteKey) : "";
+                string firstObserved = !string.IsNullOrEmpty(keyLastWrite)
+                    ? keyLastWrite
                     : Pick(values, "LinkDate", "CreatedTimestamp", "CreatedTime", "Timestamp");
                 string executed = legacy
                     ? ""
@@ -641,9 +646,11 @@ namespace IR_Collect.Utils
                     continue;
 
                 var noteParts = new List<string>();
-                noteParts.Add(legacy
-                    ? @"Legacy Amcache file row (Root\File); FirstObservedTime is the key's last write time."
-                    : "Amcache file row reconstructed from registry values");
+                noteParts.Add(!legacy
+                    ? "Amcache file row reconstructed from registry values"
+                    : string.IsNullOrEmpty(keyLastWrite)
+                        ? @"Legacy Amcache file row (Root\File); key last write time unavailable."
+                        : @"Legacy Amcache file row (Root\File); FirstObservedTime is the key's last write time.");
                 if (string.IsNullOrWhiteSpace(path))
                     noteParts.Add("path not present in this schema variant");
                 if (string.IsNullOrWhiteSpace(hash))
@@ -863,7 +870,11 @@ namespace IR_Collect.Utils
                             if (string.Equals(branch, LegacyFilesBranch, StringComparison.OrdinalIgnoreCase))
                             {
                                 string lastWrite = FormatLastWriteUtc(key.LastWritten);
-                                if (lastWrite.Length != 0) values[LastWriteKey] = lastWrite;
+                                if (lastWrite.Length != 0)
+                                {
+                                    if ((budget.Output -= lastWrite.Length) < 0) return Limited(result, map);
+                                    values[LastWriteKey] = lastWrite;
+                                }
                             }
                             map.Add(path, values);
                         }
@@ -942,6 +953,14 @@ namespace IR_Collect.Utils
         private static bool IsMostlyEmpty(params string[] values)
         {
             return values == null || values.All(v => string.IsNullOrWhiteSpace(v));
+        }
+
+        private static bool IsHex(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            foreach (char c in text)
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+            return true;
         }
 
         private static string FormatLastWriteUtc(DateTime dt)
