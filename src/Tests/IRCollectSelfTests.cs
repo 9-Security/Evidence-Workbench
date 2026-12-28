@@ -383,6 +383,9 @@ namespace IR_Collect.Tests
             failed += RunOne("TreeRegistry_R6_LogValidationAndSequencing", TreeRegistry_R6_LogValidationAndSequencing, sb) ? 0 : 1;
             failed += RunOne("TreeRegistry_R6_GrowthBudgetAndPartialWording", TreeRegistry_R6_GrowthBudgetAndPartialWording, sb) ? 0 : 1;
             failed += RunOne("TreeRegistry_R6_CacheFingerprintAndEnumerator", TreeRegistry_R6_CacheFingerprintAndEnumerator, sb) ? 0 : 1;
+            failed += RunOne("TreeUsbDevice_Win10Win7AndSerialUnique", TreeUsbDevice_Win10Win7AndSerialUnique, sb) ? 0 : 1;
+            failed += RunOne("TreeUsbDevice_EmdMgmtAndWpdOnly", TreeUsbDevice_EmdMgmtAndWpdOnly, sb) ? 0 : 1;
+            failed += RunOne("TreeUsbDevice_HostileInputsCapsAndRevision", TreeUsbDevice_HostileInputsCapsAndRevision, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_UsrClassIntakeRulesAndCaps", TreeUserActivity_UsrClassIntakeRulesAndCaps, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_UserAssistFormatsAndLimits", TreeUserActivity_UserAssistFormatsAndLimits, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_ShellItemDecoderTypesAndVersions", TreeUserActivity_ShellItemDecoderTypesAndVersions, sb) ? 0 : 1;
