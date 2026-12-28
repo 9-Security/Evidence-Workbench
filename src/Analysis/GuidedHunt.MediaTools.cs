@@ -29,7 +29,7 @@ namespace IR_Collect.Analysis
 
         private sealed class HuntGroup
         {
-            public string Name, Label = "";
+            public string Name, Label = "", Serial = "";
             public int Count;
             public DateTime First = DateTime.MaxValue, Last = DateTime.MinValue;
             public readonly SortedSet<string> Seen = new SortedSet<string>();
@@ -122,7 +122,7 @@ namespace IR_Collect.Analysis
                 if (!groups.TryGetValue(key, out group))
                 {
                     if (groups.Count == 256) { limited = true; continue; }
-                    groups[key] = group = new HuntGroup { Name = kind + " serial=" + HuntText(serial, 32) };
+                    groups[key] = group = new HuntGroup { Name = kind + " serial=" + HuntText(serial, 32), Serial = serial };
                 }
                 if (group.Label == "") group.Label = HuntText(FirstEntity(f, "VolumeLabel"), 32);
                 group.Record(f, drive, 3);
@@ -133,21 +133,175 @@ namespace IR_Collect.Analysis
             var match = CreateMatch("GH-USB-001", "Files opened from removable, optical or non-system volumes",
                 "Medium", "Exfiltration", "T1052.001", "Exfiltration Over Physical Medium: Exfiltration over USB", "GH-HYP-USB");
             var volumes = groups.Values.OrderBy(g => g.First).ThenBy(g => g.Name, StringComparer.Ordinal).ToList();
-            match.Summary = volumes.Count + " volumes, " + total + " file records: " +
-                string.Join("; ", volumes.Take(5).Select(g => g.Name + " \"" + g.Label + "\" drives=" +
-                    string.Join(",", g.Seen) + " records=" + g.Count + " " + g.Range())) +
+            var registry = LoadMediaRegistry(facts);
+            var shown = new List<string>();
+            foreach (HuntGroup g in volumes.Take(5))
+                shown.Add(g.Name + " \"" + g.Label + "\" drives=" + string.Join(",", g.Seen) + " records=" + g.Count +
+                    " " + g.Range() + MediaVolumeLinks(g, registry));
+            match.Summary = volumes.Count + " volumes, " + total + " file records: " + string.Join("; ", shown) +
                 (volumes.Count > 5 ? " (+" + (volumes.Count - 5) + " more volumes)" : "") +
-                (limited ? " (volume limit reached)" : "") + (overflow ? " " + warning : "");
-            match.Explanation = "Shortcuts and Jump Lists show files or folders opened from these volumes. They do not show copy direction. A non-system fixed volume may also be a second internal disk. A conflicting fixed volume may reflect a subst drive, a changed drive letter or a cloned disk. Correlate with USN, ShellBags and device-connection logs.";
+                (limited ? " (volume limit reached)" : "") + MediaDeviceList(registry) + (overflow ? " " + warning : "");
+            match.Explanation = "Shortcuts and Jump Lists show files or folders opened from these volumes. They do not show copy direction. A non-system fixed volume may also be a second internal disk. A conflicting fixed volume may reflect a subst drive, a changed drive letter or a cloned disk. Correlate with USN, ShellBags and device-connection logs." +
+                (registry.Boosted ? " A ReadyBoost (EMDMgmt) record for the same volume serial indicates removable flash media, so a non-system fixed volume with such a record was most likely a USB stick reporting itself as fixed." : "") +
+                (registry.Joined ? " A device= value comes from the device serial in that ReadyBoost record matching exactly one registry USB storage device." : "") +
+                (registry.Devices.Count > 0 ? " Registry USB storage device records show that a device was connected at some time, not what was copied; the drive used to collect the evidence is listed too." : "");
             var newest = volumes.OrderByDescending(g => g.Last).ToList();
             var examples = Enumerable.Range(0, 8).SelectMany(i => newest.Where(g => g.Recent.Count > i)
                 .Select(g => g.Recent[i])).Take(8);
             HuntEvidence(match, examples.Concat(ids).Distinct(), total);
+            MediaProvenance(match, registry.Used);
             AddHypothesis(result, "GH-HYP-USB", "Establish what moved over external media",
                 "Which devices were connected when these files were opened, and were company files copied to or from them?",
-                "Shortcuts and Jump Lists keep the volume serial, label and drive type of the media a file was opened from, even after the device is gone; they show access, not copy direction, so USN records, ShellBags and device logs are needed to decide whether data left the host.",
+                "Shortcuts and Jump Lists keep the volume serial, label and drive type of the media a file was opened from, even after the device is gone; ReadyBoost (EMDMgmt) records with the same volume serial and the USB storage device records in SYSTEM can tie that volume to a physical device. They show access and connection, not copy direction, so USN records, ShellBags and device logs are needed to decide whether data left the host.",
                 new[] { match.Id }, new[] { "exfiltration", "removable-media", "usb" });
             result.RuleMatches.Add(match);
+        }
+
+        private sealed class MediaBoost
+        {
+            public DateTime First = DateTime.MaxValue;
+            public readonly List<Fact> Facts = new List<Fact>();
+            public readonly HashSet<string> Devices = new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        private sealed class MediaDevice
+        {
+            public string Name = "", Serial = "", Display = "";
+            public bool NotUnique, Friendly;
+            public DateTime Connected = DateTime.MinValue, Latest = DateTime.MinValue;
+            public readonly List<Fact> Facts = new List<Fact>();
+
+            public DateTime Shown { get { return Connected != DateTime.MinValue ? Connected : Latest; } }
+        }
+
+        private sealed class MediaRegistry
+        {
+            public readonly Dictionary<string, MediaBoost> Boosts = new Dictionary<string, MediaBoost>(StringComparer.Ordinal);
+            public readonly Dictionary<string, MediaDevice> Devices = new Dictionary<string, MediaDevice>(StringComparer.Ordinal);
+            public readonly List<Fact> Used = new List<Fact>();
+            public bool DeviceLimit, Boosted, Joined;
+        }
+
+        private static string MediaKey(string value)
+        {
+            return (value.Length <= 1024 ? value : value.Substring(0, 1024)).ToUpperInvariant();
+        }
+
+        private static string MediaTime(DateTime utc)
+        {
+            return utc == DateTime.MinValue || utc == DateTime.MaxValue ? "time unavailable" : utc.ToString("o");
+        }
+
+        // Registry USB records enrich GH-USB-001 only; they never create a match on their own.
+        private static MediaRegistry LoadMediaRegistry(List<Fact> facts)
+        {
+            var registry = new MediaRegistry();
+            foreach (Fact f in facts)
+            {
+                if (f.Source == "EMDMgmt") AddMediaBoost(registry, f);
+                else if (f.Source == "UsbDevice" && f.Action != "PortableDeviceRecorded") AddMediaDevice(registry, f);
+            }
+            return registry;
+        }
+
+        private static void AddMediaBoost(MediaRegistry registry, Fact f)
+        {
+            string serial = MediaSerial(f);
+            if (serial == "") return;
+            MediaBoost boost;
+            if (!registry.Boosts.TryGetValue(serial, out boost))
+            {
+                if (registry.Boosts.Count == 4096) return;
+                registry.Boosts[serial] = boost = new MediaBoost();
+            }
+            DateTime utc = HuntUtc(f.Time);
+            bool earliest = FactTimeMetadata.HasUsableTime(utc) && utc < boost.First;
+            if (earliest) boost.First = utc;
+            string device = FirstEntity(f, "DeviceSerial");
+            if (device != "" && boost.Devices.Count < 8) boost.Devices.Add(MediaKey(device));
+            // Keep the record behind the displayed time when the per-volume list is full.
+            if (boost.Facts.Count < 8) boost.Facts.Add(f);
+            else if (earliest) boost.Facts[7] = f;
+        }
+
+        private static void AddMediaDevice(MediaRegistry registry, Fact f)
+        {
+            string serial = FirstEntity(f, "DeviceSerial");
+            string key = MediaKey(FirstEntity(f, "DeviceClass")) + "\n" + MediaKey(serial);
+            MediaDevice device;
+            if (!registry.Devices.TryGetValue(key, out device))
+            {
+                if (registry.Devices.Count == 1024) { registry.DeviceLimit = true; return; }
+                string display = HuntText(serial, 32);
+                registry.Devices[key] = device = new MediaDevice { Serial = MediaKey(serial), Display = display == "" ? "unknown" : display };
+            }
+            // FriendlyName wins over Vendor Product whichever fact carries it.
+            string friendly = device.Friendly ? "" : HuntText(FirstEntity(f, "FriendlyName"), 64).Trim();
+            if (friendly != "")
+            {
+                device.Name = friendly;
+                device.Friendly = true;
+            }
+            else if (device.Name == "")
+                device.Name = HuntText((FirstEntity(f, "DeviceVendor") + " " + FirstEntity(f, "DeviceProduct")).Trim(), 64).Trim();
+            if (FirstEntity(f, "SerialUnique").Equals("false", StringComparison.OrdinalIgnoreCase)) device.NotUnique = true;
+            DateTime utc = HuntUtc(f.Time);
+            if (FactTimeMetadata.HasUsableTime(utc))
+            {
+                if (f.Action == "DeviceLastConnected" && utc > device.Connected) device.Connected = utc;
+                if (utc > device.Latest) device.Latest = utc;
+            }
+            if (device.Facts.Count < 8) device.Facts.Add(f);
+        }
+
+        private static string MediaDeviceName(MediaDevice device)
+        {
+            return "\"" + (device.Name == "" ? "unknown device" : device.Name) + "\" serial=" + device.Display;
+        }
+
+        private static string MediaVolumeLinks(HuntGroup group, MediaRegistry registry)
+        {
+            MediaBoost boost;
+            if (group.Serial == "" || !registry.Boosts.TryGetValue(group.Serial, out boost)) return "";
+            registry.Boosted = true;
+            registry.Used.AddRange(boost.Facts);
+            string text = " readyboost=" + MediaTime(boost.First);
+            // Several device serials for one volume serial are ambiguous; letters are never used to join.
+            if (boost.Devices.Count != 1) return text;
+            string serial = boost.Devices.First();
+            var devices = registry.Devices.Values.Where(d => d.Serial == serial).Take(2).ToList();
+            if (devices.Count != 1 || devices[0].NotUnique) return text;
+            registry.Joined = true;
+            registry.Used.AddRange(devices[0].Facts);
+            return text + " device=" + MediaDeviceName(devices[0]);
+        }
+
+        private static string MediaDeviceList(MediaRegistry registry)
+        {
+            int count = registry.Devices.Count;
+            if (count == 0) return "";
+            var shown = registry.Devices.Values.OrderByDescending(d => d.Shown)
+                .ThenBy(d => d.Name, StringComparer.Ordinal).ThenBy(d => d.Display, StringComparer.Ordinal).Take(3).ToList();
+            foreach (MediaDevice d in shown) registry.Used.AddRange(d.Facts);
+            return " USB storage devices recorded in SYSTEM: " + count + (registry.DeviceLimit ? "+" : "") + " (" +
+                string.Join("; ", shown.Select(d => MediaDeviceName(d) + " last=" + MediaTime(d.Shown))) + ")" +
+                (count > 3 ? " (+" + (count - 3) + " more)" : "");
+        }
+
+        private static void MediaProvenance(GuidedHuntRuleMatch match, List<Fact> used)
+        {
+            // Shortcut IDs keep priority; registry records fill the remaining room.
+            foreach (Fact f in used.Distinct())
+            {
+                if (match.FactIds.Count >= 200)
+                {
+                    if (!match.Explanation.EndsWith(" Fact IDs limited to 200.", StringComparison.Ordinal))
+                        match.Explanation += " Fact IDs limited to 200.";
+                    return;
+                }
+                match.FactIds.Add(f.Id ?? "");
+                if (match.Evidence.Count < 8) match.Evidence.Add(ClipHuntText(BuildEvidenceLine(f, utc: true), 512));
+            }
         }
 
         private const RegexOptions ToolOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
