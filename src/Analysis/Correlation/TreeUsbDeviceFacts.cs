@@ -21,7 +21,7 @@ namespace IR_Collect.Analysis.Correlation
 
         private const int MaxUsbStorClasses = 1024;
         private const int MaxUsbStorInstancesPerClass = 1024;
-        private const int MaxUsbDevices = 4096;
+        private const int MaxUsbDevices = 1024;
         private const int MaxUsbVidPidSubkeys = 4096;
         private const int MaxUsbVidPidInstancesPerKey = 1024;
         private const int MaxUsbVidPidEntries = 4096;
@@ -41,11 +41,37 @@ namespace IR_Collect.Analysis.Correlation
         private static readonly string[] UsbTimePropIds = { "0064", "0065", "0066", "0067" };
         private static readonly string[] UsbTimeActions =
         {
-            "DeviceFirstInstalled",
             "DeviceInstalled",
+            "DeviceFirstInstalled",
             "DeviceLastConnected",
             "DeviceLastRemoved"
         };
+
+        private int _usbFactsLeft = 2000;
+        private long _usbTextLeft = 2L * 1024 * 1024;
+        private bool _usbBudgetStopped;
+#if INCLUDE_TESTS
+        internal static bool StopAfterUsbStorForTest;
+#endif
+
+        private bool CheckUsbBudget(string origPath, long cost)
+        {
+            if (!_usbBudgetStopped && _usbFactsLeft > 0 && cost <= _usbTextLeft)
+                return true;
+            _usbBudgetStopped = true;
+            RecordKeysNotRead(origPath, 1);
+            return false;
+        }
+
+        private bool TryEmitUsbFact(string origPath, Fact fact, FactStore store)
+        {
+            long cost = Normalizers.ScheduledTaskXmlReader.FactTextCost(fact);
+            if (!CheckUsbBudget(origPath, cost) || !TryEmitFact(origPath, fact, store, false))
+                return false;
+            _usbFactsLeft--;
+            _usbTextLeft -= cost;
+            return true;
+        }
 
         private sealed class UsbDeviceRecord
         {
@@ -61,6 +87,8 @@ namespace IR_Collect.Analysis.Correlation
             internal string KeyPath = "";
             internal DateTime KeyLastWritten = DateTime.MinValue;
             internal readonly DateTime[] PropTimes = new DateTime[4];
+            internal readonly HashSet<string> Labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            internal readonly List<string> LabelDetails = new List<string>(4);
             internal string VidPid = "";
             internal readonly List<string> DriveLetters = new List<string>();
             internal readonly List<string> VolumeGuids = new List<string>();
@@ -77,18 +105,18 @@ namespace IR_Collect.Analysis.Correlation
             var bySerial = new Dictionary<string, List<UsbDeviceRecord>>(StringComparer.OrdinalIgnoreCase);
 
             ReadUsbStorDevices(hive, controlSet, origPath, devices, byInstance, bySerial);
-            if (devices.Count == 0 || hive.IsStopped)
+            if (devices.Count == 0)
                 return;
+#if INCLUDE_TESTS
+            if (StopAfterUsbStorForTest)
+                hive.Storage.TryConsumeBytes(RegfStorage.MaxBytesReadPerHive + 1);
+#endif
+            if (!hive.IsStopped)
+                ReadUsbVidPidMap(hive, controlSet, origPath, bySerial);
+            if (!hive.IsStopped)
+                ReadMountedDevices(hive, origPath, byInstance);
 
-            ReadUsbVidPidMap(hive, controlSet, origPath, bySerial);
-            if (hive.IsStopped)
-                return;
-
-            ReadMountedDevices(hive, origPath, byInstance);
-            if (hive.IsStopped)
-                return;
-
-            EmitUsbDeviceFacts(origPath, devices, store);
+            EmitUsbDeviceFacts(origPath, devices, store, hive.IsStopped);
         }
 
         private void ReadUsbStorDevices(
@@ -167,6 +195,7 @@ namespace IR_Collect.Analysis.Correlation
                         KeyPath = usbStorPath + "\\" + rawClass + "\\" + instanceName,
                         KeyLastWritten = instKey.LastWritten
                     };
+                    devices.Add(record);
                     if (hive.IsStopped) return;
                     record.ContainerId = ReadUsbStringValue(instKey, "ContainerID");
                     if (hive.IsStopped) return;
@@ -174,9 +203,8 @@ namespace IR_Collect.Analysis.Correlation
                     ReadUsbDevicePropertyTimes(hive, instKey, record.PropTimes);
                     if (hive.IsStopped) return;
 
-                    devices.Add(record);
                     AddDeviceToIndex(byInstance, instanceName, record);
-                    if (!string.IsNullOrEmpty(serial))
+                    if (serialUnique && !string.IsNullOrEmpty(serial))
                         AddDeviceToIndex(bySerial, serial, record);
                 }
             }
@@ -235,7 +263,7 @@ namespace IR_Collect.Analysis.Correlation
             if (skippedSub > 0)
                 RecordKeysNotRead(origPath, skippedSub);
 
-            int seenUsbStorEntries = 0;
+            int visitedInstances = 0;
             for (int i = 0; i < subOffsets.Length; i++)
             {
                 if (hive.IsStopped)
@@ -261,7 +289,7 @@ namespace IR_Collect.Analysis.Correlation
                     if (hive.IsStopped)
                         return;
 
-                    if (seenUsbStorEntries >= MaxUsbVidPidEntries)
+                    if (visitedInstances++ >= MaxUsbVidPidEntries)
                     {
                         long remaining = (long)(instOffsets.Length - j) + (long)(subOffsets.Length - i - 1);
                         RecordKeysNotRead(origPath, remaining);
@@ -280,14 +308,16 @@ namespace IR_Collect.Analysis.Correlation
                     if (!string.Equals(service, "USBSTOR", StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    seenUsbStorEntries++;
                     List<UsbDeviceRecord> matched;
                     if (!string.IsNullOrEmpty(instKey.Name) && bySerial.TryGetValue(instKey.Name, out matched))
                     {
                         for (int m = 0; m < matched.Count; m++)
                         {
-                            if (string.IsNullOrEmpty(matched[m].VidPid))
+                            // Null permanently marks conflicting observations for this serial.
+                            if (matched[m].VidPid == "")
                                 matched[m].VidPid = vidPid;
+                            else if (matched[m].VidPid != vidPid)
+                                matched[m].VidPid = null;
                         }
                     }
                 }
@@ -349,14 +379,14 @@ namespace IR_Collect.Analysis.Correlation
                 for (int m = 0; m < matched.Count; m++)
                 {
                     if (driveLetter != null)
-                        AddDistinctBounded(matched[m].DriveLetters, driveLetter, MaxMountedValuesPerDevice);
+                        AddDistinctBounded(origPath, matched[m].DriveLetters, driveLetter, MaxMountedValuesPerDevice);
                     if (volumeGuid != null)
-                        AddDistinctBounded(matched[m].VolumeGuids, volumeGuid, MaxMountedValuesPerDevice);
+                        AddDistinctBounded(origPath, matched[m].VolumeGuids, volumeGuid, MaxMountedValuesPerDevice);
                 }
             }
         }
 
-        private void EmitUsbDeviceFacts(string origPath, List<UsbDeviceRecord> devices, FactStore store)
+        private void EmitUsbDeviceFacts(string origPath, List<UsbDeviceRecord> devices, FactStore store, bool incomplete)
         {
             if (_usbDevicesByInstance == null)
                 _usbDevicesByInstance = new Dictionary<string, List<UsbDeviceRecord>>(StringComparer.OrdinalIgnoreCase);
@@ -390,8 +420,8 @@ namespace IR_Collect.Analysis.Correlation
                         string rawRef = ShellItemHelpers.BoundAndSanitize(
                             origPath + "#" + dev.KeyPath + @"\Properties\" + DeviceInstallPropsGuid + "\\" + UsbTimePropIds[t],
                             MaxRawRefChars);
-                        Fact fact = BuildUsbDeviceFact(dev, UsbTimeActions[t], dev.PropTimes[t], true, origPath, rawRef);
-                        if (!TryEmitFact(origPath, fact, store, false))
+                        Fact fact = BuildUsbDeviceFact(dev, UsbTimeActions[t], dev.PropTimes[t], true, origPath, rawRef, incomplete);
+                        if (!TryEmitUsbFact(origPath, fact, store))
                         {
                             RecordKeysNotRead(origPath, devices.Count - i - 1);
                             return;
@@ -410,8 +440,8 @@ namespace IR_Collect.Analysis.Correlation
                     }
 
                     string rawRef = ShellItemHelpers.BoundAndSanitize(origPath + "#" + dev.KeyPath, MaxRawRefChars);
-                    Fact fact = BuildUsbDeviceFact(dev, "DeviceRecorded", DateTime.MinValue, false, origPath, rawRef);
-                    if (!TryEmitFact(origPath, fact, store, false))
+                    Fact fact = BuildUsbDeviceFact(dev, "DeviceRecorded", DateTime.MinValue, false, origPath, rawRef, incomplete);
+                    if (!TryEmitUsbFact(origPath, fact, store))
                     {
                         RecordKeysNotRead(origPath, devices.Count - i - 1);
                         return;
@@ -431,7 +461,8 @@ namespace IR_Collect.Analysis.Correlation
             DateTime factTime,
             bool hasUsableTime,
             string origPath,
-            string rawRef)
+            string rawRef,
+            bool incomplete)
         {
             string safeVendor = ShellItemHelpers.BoundAndSanitize(dev.Vendor, MaxEntityNameChars);
             string safeProduct = ShellItemHelpers.BoundAndSanitize(dev.Product, MaxEntityNameChars);
@@ -439,7 +470,7 @@ namespace IR_Collect.Analysis.Correlation
             string safeSerial = ShellItemHelpers.BoundAndSanitize(dev.Serial, MaxEntityNameChars);
             string safeClass = ShellItemHelpers.BoundAndSanitize(dev.RawClass, MaxEntityNameChars);
             string safeFriendly = ShellItemHelpers.BoundAndSanitize(dev.FriendlyName, MaxEntityNameChars);
-            string safeVidPid = ShellItemHelpers.BoundAndSanitize(dev.VidPid, MaxEntityNameChars);
+            string safeVidPid = ShellItemHelpers.BoundAndSanitize(dev.VidPid ?? "", MaxEntityNameChars);
             string safeContainer = ShellItemHelpers.BoundAndSanitize(dev.ContainerId, MaxEntityNameChars);
             string serialUniqueText = dev.SerialUnique ? "true" : "false";
 
@@ -453,6 +484,8 @@ namespace IR_Collect.Analysis.Correlation
             fact.ParseLevel = FactProvenanceMetadata.StructuredParseLevel;
             fact.FallbackUsed = !hasUsableTime;
             AppendParserNote(fact, UsbDeviceParserNote);
+            if (incomplete)
+                AppendParserNote(fact, "USB device list may be incomplete: registry reader stopped.");
 
             var details = new List<string>(11);
             if (!string.IsNullOrEmpty(safeFriendly))
@@ -501,7 +534,23 @@ namespace IR_Collect.Analysis.Correlation
 
             LoadEmdMgmtFromHive(hive, origPath, store);
             if (!hive.IsStopped && !IsBudgetExhausted(false))
-                LoadWpdDevicesFromHive(hive, origPath, store);
+            {
+                try { LoadWpdDevicesFromHive(hive, origPath, store); }
+                finally
+                {
+                    if (_usbDevicesByInstance != null)
+                    {
+                        foreach (var group in _usbDevicesByInstance.Values)
+                        foreach (var dev in group)
+                        {
+                            if (dev.LabelDetails.Count == 0) continue;
+                            string suffix = string.Concat(dev.LabelDetails);
+                            foreach (Fact fact in dev.EmittedFacts)
+                                fact.Details += suffix;
+                        }
+                    }
+                }
+            }
         }
 
         private void LoadEmdMgmtFromHive(RegfHive hive, string origPath, FactStore store)
@@ -566,7 +615,7 @@ namespace IR_Collect.Analysis.Correlation
                 fact.AddEntity("VolumeLabel", safeLabel);
                 fact.AddEntity("DeviceSerial", safeDeviceSerial);
 
-                if (!TryEmitFact(origPath, fact, store, false))
+                if (!TryEmitUsbFact(origPath, fact, store))
                 {
                     RecordKeysNotRead(origPath, offsets.Length - i - 1);
                     return;
@@ -617,30 +666,28 @@ namespace IR_Collect.Analysis.Correlation
                 string safeLabel = ShellItemHelpers.BoundAndSanitize(rawLabel, MaxEntityNameChars);
                 string safeDetailLabel = safeLabel.Replace(';', ',');
 
-                bool attached = false;
                 List<UsbDeviceRecord> matched = FindMatchingUsbDevices(_usbDevicesByInstance, className, instance);
                 if (matched != null)
                 {
-                    for (int m = 0; m < matched.Count; m++)
+                    if (matched.Count > 8)
+                        RecordKeysNotRead(origPath, matched.Count - 8);
+                    for (int m = 0; m < matched.Count && m < 8; m++)
                     {
                         UsbDeviceRecord dev = matched[m];
-                        if (dev.EmittedFacts.Count == 0)
-                            continue;
-                        attached = true;
-                        for (int f = 0; f < dev.EmittedFacts.Count; f++)
+                        if (dev.Labels.Contains(safeLabel)) continue;
+                        if (dev.Labels.Count >= 4)
                         {
-                            if (!TryAttachVolumeLabel(dev.EmittedFacts[f], safeLabel, safeDetailLabel, origPath))
-                            {
-                                NoteBudgetStop(origPath, false);
-                                RecordKeysNotRead(origPath, offsets.Length - i - 1);
-                                return;
-                            }
+                            RecordKeysNotRead(origPath, 1);
+                            continue;
+                        }
+                        if (!TryAttachVolumeLabel(dev, safeLabel, safeDetailLabel, origPath))
+                        {
+                            RecordKeysNotRead(origPath, offsets.Length - i - 1);
+                            return;
                         }
                     }
-                }
-
-                if (attached)
                     continue;
+                }
 
                 string deviceSerial;
                 bool ignoredUnique;
@@ -664,7 +711,7 @@ namespace IR_Collect.Analysis.Correlation
                 fact.AddEntity("DeviceSerial", safeSerial);
                 fact.AddEntity("VolumeLabel", safeLabel);
 
-                if (!TryEmitFact(origPath, fact, store, false))
+                if (!TryEmitUsbFact(origPath, fact, store))
                 {
                     RecordKeysNotRead(origPath, offsets.Length - i - 1);
                     return;
@@ -673,24 +720,12 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private bool TryAttachVolumeLabel(Fact fact, string safeLabel, string safeDetailLabel, string origPath)
+        private bool TryAttachVolumeLabel(UsbDeviceRecord dev, string safeLabel, string safeDetailLabel, string origPath)
         {
-            if (fact == null || string.IsNullOrEmpty(safeLabel))
-                return true;
-
-            for (int i = 0; i < fact.EntityRefs.Count; i++)
-            {
-                EntityRef er = fact.EntityRefs[i];
-                if (er != null &&
-                    string.Equals(er.Type, "VolumeLabel", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(er.Value, safeLabel, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
-
-            string detailPiece = string.IsNullOrEmpty(fact.Details)
-                ? ("VolumeLabel=" + safeDetailLabel)
-                : ("; VolumeLabel=" + safeDetailLabel);
-            long addCost = 2L * ("VolumeLabel".Length + safeLabel.Length) + 2L * detailPiece.Length;
+            string detailPiece = "; VolumeLabel=" + safeDetailLabel;
+            long addCost = 2L * ("VolumeLabel".Length + safeLabel.Length + detailPiece.Length) * dev.EmittedFacts.Count;
+            if (!CheckUsbBudget(origPath, addCost))
+                return false;
             if (addCost > _textLeft)
             {
                 _caseTextBudgetExhausted = true;
@@ -700,8 +735,11 @@ namespace IR_Collect.Analysis.Correlation
             }
 
             _textLeft -= addCost;
-            fact.AddEntity("VolumeLabel", safeLabel);
-            fact.Details = (fact.Details ?? "") + detailPiece;
+            _usbTextLeft -= addCost;
+            dev.Labels.Add(safeLabel);
+            dev.LabelDetails.Add(detailPiece);
+            foreach (Fact fact in dev.EmittedFacts)
+                fact.AddEntity("VolumeLabel", safeLabel);
             return true;
         }
 
@@ -713,9 +751,18 @@ namespace IR_Collect.Analysis.Correlation
             if (val.Type != RegfValueType.Sz && val.Type != RegfValueType.ExpandSz)
                 return "";
             string text;
-            if (!val.TryReadText(out text) || string.IsNullOrWhiteSpace(text))
+            if (val.DataLength > MaxEntityNameChars * 2)
+            {
+                if (valueName == "Service") return ""; // Never match a truncated service.
+                byte[] prefix = val.ReadRange(0, MaxEntityNameChars * 2);
+                if (prefix == null) return "";
+                text = RegfBinary.DecodeUtf16LE(prefix, 0, prefix.Length);
+                int nul = text.IndexOf('\0');
+                if (nul >= 0) text = text.Substring(0, nul);
+            }
+            else if (!val.TryReadText(out text) || string.IsNullOrWhiteSpace(text))
                 return "";
-            return text.Trim();
+            return ShellItemHelpers.BoundAndSanitize(text.Trim(), MaxEntityNameChars);
         }
 
         internal static void ParseUsbStorClass(
@@ -760,6 +807,15 @@ namespace IR_Collect.Analysis.Correlation
                 serial = instanceName.Substring(0, lastAmp);
         }
 
+        private static bool IsUsbHexField(string field, string prefix, int digits)
+        {
+            if (field.Length != prefix.Length + digits || !field.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            for (int i = prefix.Length; i < field.Length; i++)
+                if (!Uri.IsHexDigit(field[i])) return false;
+            return true;
+        }
+
         internal static bool TryParseVidPidKeyName(string name, out string vidPid)
         {
             vidPid = null;
@@ -767,11 +823,10 @@ namespace IR_Collect.Analysis.Correlation
                 return false;
 
             string[] parts = name.Split('&');
-            if (parts.Length < 2)
+            if (parts.Length < 2 || parts.Length > 3 ||
+                !IsUsbHexField(parts[0], "VID_", 4) || !IsUsbHexField(parts[1], "PID_", 4))
                 return false;
-            if (parts[0].Length <= 4 || !parts[0].StartsWith("VID_", StringComparison.OrdinalIgnoreCase))
-                return false;
-            if (parts[1].Length <= 4 || !parts[1].StartsWith("PID_", StringComparison.OrdinalIgnoreCase))
+            if (parts.Length == 3 && !IsUsbHexField(parts[2], "MI_", 2) && !IsUsbHexField(parts[2], "REV_", 4))
                 return false;
 
             vidPid = parts[0].ToUpperInvariant() + "&" + parts[1].ToUpperInvariant();
@@ -928,8 +983,6 @@ namespace IR_Collect.Analysis.Correlation
             List<UsbDeviceRecord> candidates;
             if (!byInstance.TryGetValue(instance, out candidates) || candidates.Count == 0)
                 return null;
-            if (candidates.Count == 1 || string.IsNullOrEmpty(className))
-                return candidates;
 
             var exact = new List<UsbDeviceRecord>();
             for (int i = 0; i < candidates.Count; i++)
@@ -937,19 +990,22 @@ namespace IR_Collect.Analysis.Correlation
                 if (string.Equals(candidates[i].RawClass, className, StringComparison.OrdinalIgnoreCase))
                     exact.Add(candidates[i]);
             }
-            return exact.Count > 0 ? exact : candidates;
+            return exact.Count > 0 ? exact : null;
         }
 
-        private static void AddDistinctBounded(List<string> list, string value, int maxItems)
+        private void AddDistinctBounded(string origPath, List<string> list, string value, int maxItems)
         {
-            if (list == null || string.IsNullOrEmpty(value) || list.Count >= maxItems)
+            if (list == null || string.IsNullOrEmpty(value))
                 return;
             for (int i = 0; i < list.Count; i++)
             {
                 if (string.Equals(list[i], value, StringComparison.OrdinalIgnoreCase))
                     return;
             }
-            list.Add(value);
+            if (list.Count >= maxItems)
+                RecordKeysNotRead(origPath, 1);
+            else
+                list.Add(value);
         }
     }
 }

@@ -41,8 +41,8 @@ namespace IR_Collect.Tests
                     .AddValue(SyntheticRegfValue.Sz("FriendlyName", win10Friendly))
                     .AddValue(SyntheticRegfValue.Sz("ContainerID", win10Container));
                 SyntheticRegfKey w10Props = w10Key.EnsurePath(@"Properties\" + propsGuid);
-                w10Props.AddSubkey("0064").AddValue(MakeDevPropFileTime(tFirst));
-                w10Props.AddSubkey("0065").AddValue(MakeDevPropFileTime(tInstall));
+                w10Props.AddSubkey("0064").AddValue(MakeDevPropFileTime(tInstall));
+                w10Props.AddSubkey("0065").AddValue(MakeDevPropFileTime(tFirst));
                 w10Props.AddSubkey("0066").AddValue(MakeDevPropFileTime(tConnect));
                 w10Props.AddSubkey("0067").AddValue(MakeDevPropFileTime(tRemove));
 
@@ -65,6 +65,8 @@ namespace IR_Collect.Tests
                 sysB.Root.EnsurePath(@"ControlSet002\Enum\USB\VID_9999&PID_0001\" + win7Serial)
                     .AddValue(SyntheticRegfValue.Sz("Service", "usbhub"));
 
+                sysB.Root.EnsurePath(@"ControlSet002\Enum\USB\VID_0781&PID_5571\7&12345678")
+                    .AddValue(SyntheticRegfValue.Sz("Service", "USBSTOR"));
                 // MountedDevices: drive letter, volume GUID, and an ignored 12-byte MBR signature.
                 sysB.Root.EnsurePath("MountedDevices")
                     .AddValue(SyntheticRegfValue.Binary(@"\DosDevices\e:", Encoding.Unicode.GetBytes(win10DevicePath)))
@@ -151,6 +153,7 @@ namespace IR_Collect.Tests
 
                 Fact genFact = usbFacts.FirstOrDefault(f => TaskEntity(f, "DeviceSerial") == "7&12345678");
                 bool genOk = genFact != null &&
+                    TaskEntity(genFact, "VidPid") == null &&
                     genFact.Action == "DeviceRecorded" &&
                     TaskEntity(genFact, "SerialUnique") == "false" &&
                     TaskEntity(genFact, "DeviceClass") == genClass &&
@@ -327,11 +330,11 @@ namespace IR_Collect.Tests
                 if (classCapStore.Facts.Count != 0 || !classCapData.LoadWarnings.Any(w => w.Contains("keys not read 6 in 1 hive")))
                     return LogFailCheck(log, "TreeUsbDevice_ClassCap", "warnings=" + string.Join(" | ", classCapData.LoadWarnings.ToArray()));
 
-                // Device total cap test: 5 classes x 900 instances = 4,500 -> capped at 4,096 with 404 skipped.
+                // Device total cap test: 2 classes x 900 instances -> 1,024 with 776 skipped.
                 var devCapB = new SyntheticRegfBuilder();
                 devCapB.Root.EnsurePath("Select").AddValue(SyntheticRegfValue.Dword("Current", 1u));
                 SyntheticRegfKey devCapRoot = devCapB.Root.EnsurePath(@"ControlSet001\Enum\USBSTOR");
-                for (int c = 0; c < 5; c++)
+                for (int c = 0; c < 2; c++)
                 {
                     SyntheticRegfKey cls = devCapRoot.AddSubkey("Disk&Ven_V&Prod_P" + c.ToString(CultureInfo.InvariantCulture) + "&Rev_1");
                     for (int n = 0; n < 900; n++)
@@ -348,12 +351,118 @@ namespace IR_Collect.Tests
                 var devCapStore = new FactStore();
                 TreeRegistryFacts.Load(devCapData, devCapStore);
                 int cappedCount = devCapStore.Facts.Count(f => f.Source == "UsbDevice");
-                if (cappedCount != 4096 || !devCapData.LoadWarnings.Any(w => w.Contains("keys not read 404 in 1 hive")))
+                if (cappedCount != 1024 || !devCapData.LoadWarnings.Any(w => w.Contains("keys not read 776 in 1 hive")))
                     return LogFailCheck(log, "TreeUsbDevice_DeviceCap", "count=" + cappedCount + ", warnings=" + string.Join(" | ", devCapData.LoadWarnings.ToArray()));
 
-                return true;
+                return CheckUsbReviewCases(root, log);
             }
             finally { TryDeleteDir(root); }
+        }
+
+        private static bool CheckUsbReviewCases(string root, StringBuilder log)
+        {
+            string id;
+            if (!TreeRegistryFacts.TryParseVidPidKeyName("vid_1abc&pid_0000&MI_01", out id) ||
+                id != "VID_1ABC&PID_0000" ||
+                !TreeRegistryFacts.TryParseVidPidKeyName("VID_0000&PID_ABCD&REV_1234", out id) ||
+                TreeRegistryFacts.TryParseVidPidKeyName("VID_ABCG&PID_0001", out id) ||
+                TreeRegistryFacts.TryParseVidPidKeyName("VID_123&PID_0001", out id) ||
+                TreeRegistryFacts.TryParseVidPidKeyName("VID_1234&PID_00010", out id) ||
+                TreeRegistryFacts.TryParseVidPidKeyName("VID_1234&PID_0001&X", out id))
+                return LogFailCheck(log, "TreeUsbDevice_Format", "VID/PID validation");
+
+            var sys = new SyntheticRegfBuilder();
+            sys.Root.EnsurePath("Select").AddValue(SyntheticRegfValue.Dword("Current", 1u));
+            var devices = sys.Root.EnsurePath(@"ControlSet001\Enum\USBSTOR");
+            devices.EnsurePath(@"Disk&Ven_A\ONE&0");
+            devices.EnsurePath(@"Disk&Ven_A\TWO&0");
+            devices.EnsurePath(@"Disk&Ven_B\TWO&0");
+            devices.EnsurePath(@"Disk&Ven_A\MANY&0");
+            var sw = new SyntheticRegfBuilder();
+            var wpd = sw.Root.EnsurePath(@"Microsoft\Windows Portable Devices\Devices");
+            var mounts = sys.Root.EnsurePath("MountedDevices");
+            foreach (string serial in new[] { "ONE", "TWO" })
+            {
+                string key = "USBSTOR#Disk&Ven_Other#" + serial + "&0#";
+                mounts.AddValue(SyntheticRegfValue.Binary(@"\DosDevices\" + (serial == "ONE" ? "Q:" : "R:"), Encoding.Unicode.GetBytes(key)));
+                wpd.AddSubkey(key).AddValue(SyntheticRegfValue.Sz("FriendlyName", "Other"));
+            }
+            foreach (string pid in new[] { "0001", "0002" })
+                sys.Root.EnsurePath(@"ControlSet001\Enum\USB\VID_1234&PID_" + pid + @"\ONE")
+                    .AddValue(SyntheticRegfValue.Sz("Service", "USBSTOR"));
+            for (int i = 0; i < 9; i++)
+            {
+                string key = "USBSTOR#Disk&Ven_A#MANY&0#";
+                mounts.AddValue(SyntheticRegfValue.Binary(@"\DosDevices\" + (char)('A' + i) + ":", Encoding.Unicode.GetBytes(key)));
+                if (i < 6)
+                    wpd.AddSubkey(key + i).AddValue(SyntheticRegfValue.Sz("FriendlyName", "Label" + Math.Max(1, i)));
+            }
+            var tree = new WindowsTree {
+                SystemHivePath = sys.WriteTo(Path.Combine(root, "MATCH_SYSTEM")),
+                SystemHiveOriginalPath = "C/Windows/System32/config/SYSTEM",
+                SoftwareHivePath = sw.WriteTo(Path.Combine(root, "MATCH_SOFTWARE")),
+                SoftwareHiveOriginalPath = "C/Windows/System32/config/SOFTWARE"
+            };
+            var data = new CaseData { WindowsTree = tree };
+            var store = new FactStore();
+            TreeRegistryFacts.Load(data, store);
+            Fact many = store.Facts.FirstOrDefault(f => TaskEntity(f, "DeviceSerial") == "MANY");
+            if (many == null || many.EntityRefs.Count(e => e.Type == "VolumeLabel") != 4 ||
+                many.EntityRefs.Count(e => e.Type == "DriveLetter") != 8 ||
+                !data.LoadWarnings.Any(w => w.Contains("keys not read 2")) ||
+                store.Facts.Count(f => f.Action == "PortableDeviceRecorded") != 2 ||
+                store.Facts.Count(f => f.Action == "DeviceRecorded") != 4 ||
+                store.Facts.Any(f => f.Action == "DeviceRecorded" && f != many &&
+                    (TaskEntity(f, "VidPid") != null || TaskEntity(f, "DriveLetter") != null || TaskEntity(f, "VolumeLabel") != null)))
+                return LogFailCheck(log, "TreeUsbDevice_Match", "association or enrichment caps");
+
+            store = new FactStore();
+            TreeRegistryFacts.StopAfterUsbStorForTest = true;
+            try { TreeRegistryFacts.Load(data, store); }
+            finally { TreeRegistryFacts.StopAfterUsbStorForTest = false; }
+            if (store.Facts.Count(f => f.Action == "DeviceRecorded" && f.ParserNote.Contains("may be incomplete")) != 4)
+                return LogFailCheck(log, "TreeUsbDevice_Stop", "partial facts missing");
+
+            var usb = sys.Root.EnsurePath(@"ControlSet001\Enum\USB");
+            for (int k = 0; k < 4; k++)
+            {
+                var group = usb.AddSubkey("VID_5678&PID_000" + k);
+                for (int n = 0; n < 1024; n++)
+                    group.AddSubkey("OTHER" + n);
+            }
+            tree.SystemHivePath = sys.WriteTo(Path.Combine(root, "ENUM_SYSTEM"));
+            store = new FactStore();
+            TreeRegistryFacts.Load(data, store);
+            // Two initial USBSTOR observations, 4096 unrelated instances and two attachment skips.
+            if (!data.LoadWarnings.Any(w => w.Contains("keys not read 4 in 2 hives")))
+                return LogFailCheck(log, "TreeUsbDevice_EnumCap", "unrelated instances must count");
+
+            sw = new SyntheticRegfBuilder();
+            sw.Root.EnsurePath(@"Microsoft\Windows\CurrentVersion\Run").AddValue(SyntheticRegfValue.Sz("Later", @"C:\Later.exe"));
+            var emd = sw.Root.EnsurePath(@"Microsoft\Windows NT\CurrentVersion\EMDMgmt");
+            for (int i = 0; i < 2010; i++)
+                emd.AddSubkey("TEST__USB_" + i);
+            tree.SoftwareHivePath = sw.WriteTo(Path.Combine(root, "LIMIT_SOFTWARE"));
+            store = new FactStore();
+            TreeRegistryFacts.Load(data, store);
+            if (store.Facts.Count(f => f.Source == "EMDMgmt") != 1996 ||
+                data.LoadWarnings.Count(w => w.Contains("USB fact budget")) != 1)
+                return LogFailCheck(log, "TreeUsbDevice_Count", "combined fact budget");
+
+            sys = new SyntheticRegfBuilder();
+            sys.Root.EnsurePath("Select").AddValue(SyntheticRegfValue.Dword("Current", 1u));
+            devices = sys.Root.EnsurePath(@"ControlSet001\Enum\USBSTOR\Disk");
+            for (int i = 0; i < 900; i++)
+                devices.AddSubkey("USB" + i).AddValue(SyntheticRegfValue.Sz("FriendlyName", new string('X', 1024)));
+            tree.SystemHivePath = sys.WriteTo(Path.Combine(root, "LIMIT_SYSTEM"));
+            store = new FactStore();
+            TreeRegistryFacts.Load(data, store);
+            if (!store.Facts.Any(f => f.Id.StartsWith("TreeAutorun_")) ||
+                store.Facts.Any(f => f.Source == "EMDMgmt") ||
+                store.Facts.Count(f => f.Source == "UsbDevice") >= 900 ||
+                !data.LoadWarnings.Any(w => w.Contains("USB fact budget")))
+                return LogFailCheck(log, "TreeUsbDevice_Text", "USB text budget or later autorun");
+            return true;
         }
 
         private static SyntheticRegfValue MakeDevPropFileTime(DateTime utcTime)

@@ -333,6 +333,8 @@ namespace IR_Collect.Analysis.Correlation
             AddUnitPart(parts, "subkey limit", _subkeyLimitKeys, "key", "keys");
             AddUnitPart(parts, "value limit", _valueLimitKeys, "key", "keys");
             AddUnitPart(parts, "value data limit", _valueDataLimitKeys, "key", "keys");
+            if (_usbBudgetStopped)
+                parts.Add("USB fact budget reached (2000 facts or 2 MiB)");
             AddInHivesPart(parts, "keys not read", _keysNotRead, _keysNotReadHives);
             AddInHivesPart(parts, "value too large", _oversizedValues, _oversizedValueHives);
             AddInHivesPart(parts, "non-text values", _nonTextValues, _nonTextValueHives);
