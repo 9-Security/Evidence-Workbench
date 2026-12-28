@@ -383,7 +383,7 @@ namespace IR_Collect.Tests
             var mounts = sys.Root.EnsurePath("MountedDevices");
             foreach (string serial in new[] { "ONE", "TWO" })
             {
-                string key = "USBSTOR#Disk&Ven_Other#" + serial + "&0#";
+                string key = "_??_USBSTOR#Disk&Ven_Other#" + serial + "&0#";
                 mounts.AddValue(SyntheticRegfValue.Binary(@"\DosDevices\" + (serial == "ONE" ? "Q:" : "R:"), Encoding.Unicode.GetBytes(key)));
                 wpd.AddSubkey(key).AddValue(SyntheticRegfValue.Sz("FriendlyName", "Other"));
             }
@@ -392,7 +392,7 @@ namespace IR_Collect.Tests
                     .AddValue(SyntheticRegfValue.Sz("Service", "USBSTOR"));
             for (int i = 0; i < 9; i++)
             {
-                string key = "USBSTOR#Disk&Ven_A#MANY&0#";
+                string key = "_??_USBSTOR#Disk&Ven_A#MANY&0#";
                 mounts.AddValue(SyntheticRegfValue.Binary(@"\DosDevices\" + (char)('A' + i) + ":", Encoding.Unicode.GetBytes(key)));
                 if (i < 6)
                     wpd.AddSubkey(key + i).AddValue(SyntheticRegfValue.Sz("FriendlyName", "Label" + Math.Max(1, i)));
@@ -457,11 +457,77 @@ namespace IR_Collect.Tests
             tree.SystemHivePath = sys.WriteTo(Path.Combine(root, "LIMIT_SYSTEM"));
             store = new FactStore();
             TreeRegistryFacts.Load(data, store);
+            // Device facts stop at their own text share; SOFTWARE records still get the reserved rest.
             if (!store.Facts.Any(f => f.Id.StartsWith("TreeAutorun_")) ||
-                store.Facts.Any(f => f.Source == "EMDMgmt") ||
+                !store.Facts.Any(f => f.Source == "EMDMgmt") ||
                 store.Facts.Count(f => f.Source == "UsbDevice") >= 900 ||
                 !data.LoadWarnings.Any(w => w.Contains("USB fact budget")))
                 return LogFailCheck(log, "TreeUsbDevice_Text", "USB text budget or later autorun");
+            return CheckUsbRound3Cases(root, log, data, tree);
+        }
+
+        private static bool CheckUsbRound3Cases(string root, StringBuilder log, CaseData data, WindowsTree tree)
+        {
+            string cls, inst;
+            if (TreeRegistryFacts.TryExtractUsbStorClassAndInstance("UNRELATED_USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
+                TreeRegistryFacts.TryExtractUsbStorClassAndInstance("USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
+                !TreeRegistryFacts.TryExtractUsbStorClassAndInstance(@"\??\USBSTOR#Disk&Ven_A#ONE&0#x", out cls, out inst) ||
+                !TreeRegistryFacts.TryExtractUsbStorClassAndInstance("SWD#WPDBUSENUM#_??_USBSTOR#Disk&Ven_A#ONE&0#{x}", out cls, out inst) ||
+                cls != "Disk&Ven_A" || inst != "ONE&0")
+                return LogFailCheck(log, "TreeUsbDevice_PathPrefix", "device path prefix");
+
+            // A bounded prefix that ends inside a surrogate pair drops the half pair instead of adding U+FFFD.
+            var sys = new SyntheticRegfBuilder();
+            sys.Root.EnsurePath("Select").AddValue(SyntheticRegfValue.Dword("Current", 1u));
+            sys.Root.EnsurePath(@"ControlSet001\Enum\USBSTOR\Disk&Ven_S\SURR&0")
+                .AddValue(SyntheticRegfValue.Sz("FriendlyName", new string('A', 1023) + "\U0001F600" + new string('B', 2000)));
+            sys.Root.EnsurePath(@"ControlSet001\Enum\USBSTOR\Disk&Ven_S\SOLO&0");
+            sys.Root.EnsurePath(@"ControlSet001\Enum\USB\VID_1234&PID_0003\SOLO")
+                .AddValue(SyntheticRegfValue.Sz("Service", "USBSTOR"));
+            tree.SystemHivePath = sys.WriteTo(Path.Combine(root, "R3_SYSTEM"));
+            var store = new FactStore();
+            TreeRegistryFacts.Load(data, store);
+            Fact surr = store.Facts.FirstOrDefault(f => TaskEntity(f, "DeviceSerial") == "SURR");
+            Fact solo = store.Facts.FirstOrDefault(f => TaskEntity(f, "DeviceSerial") == "SOLO");
+            if (surr == null || TaskEntity(surr, "FriendlyName") != new string('A', 1023))
+                return LogFailCheck(log, "TreeUsbDevice_Surrogate", "half surrogate pair kept");
+            if (solo == null || TaskEntity(solo, "VidPid") != "VID_1234&PID_0003")
+                return LogFailCheck(log, "TreeUsbDevice_VidPidComplete", "complete enumeration lost VID/PID");
+
+            // When Enum\USB enumeration stops at its cap, a VID/PID seen before the stop is not trusted.
+            for (int k = 0; k < 5; k++)
+            {
+                var group = sys.Root.EnsurePath(@"ControlSet001\Enum\USB\VID_5678&PID_000" + k);
+                for (int n = 0; n < 1000; n++)
+                    group.AddSubkey("OTHER" + n);
+            }
+            tree.SystemHivePath = sys.WriteTo(Path.Combine(root, "R3_ENUM_SYSTEM"));
+            store = new FactStore();
+            TreeRegistryFacts.Load(data, store);
+            solo = store.Facts.FirstOrDefault(f => TaskEntity(f, "DeviceSerial") == "SOLO");
+            if (solo == null || TaskEntity(solo, "VidPid") != null)
+                return LogFailCheck(log, "TreeUsbDevice_VidPidIncomplete", "unverified VID/PID kept");
+
+            // Device facts use at most 1,800 of the 2,000 USB facts; SOFTWARE EMDMgmt records get the rest.
+            sys = new SyntheticRegfBuilder();
+            sys.Root.EnsurePath("Select").AddValue(SyntheticRegfValue.Dword("Current", 1u));
+            for (int c = 0; c < 2; c++)
+            {
+                var cKey = sys.Root.EnsurePath(@"ControlSet001\Enum\USBSTOR\D" + c);
+                for (int i = 0; i < 512; i++)
+                {
+                    var props = cKey.AddSubkey("S" + i).EnsurePath(@"Properties\{83da6326-97a6-4088-9453-a1923f573b29}");
+                    props.AddSubkey("0066").AddValue(MakeDevPropFileTime(new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc)));
+                    props.AddSubkey("0067").AddValue(MakeDevPropFileTime(new DateTime(2024, 1, 2, 4, 4, 5, DateTimeKind.Utc)));
+                }
+            }
+            tree.SystemHivePath = sys.WriteTo(Path.Combine(root, "R3_RESERVE_SYSTEM"));
+            store = new FactStore();
+            TreeRegistryFacts.Load(data, store);
+            int deviceFacts = store.Facts.Count(f => f.Source == "UsbDevice");
+            int emdFacts = store.Facts.Count(f => f.Source == "EMDMgmt");
+            if (deviceFacts != 1800 || emdFacts != 200 || !data.LoadWarnings.Any(w => w.Contains("USB fact budget")))
+                return LogFailCheck(log, "TreeUsbDevice_Reserve", "device " + deviceFacts + ", EMDMgmt " + emdFacts);
             return true;
         }
 

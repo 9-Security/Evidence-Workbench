@@ -50,6 +50,11 @@ namespace IR_Collect.Analysis.Correlation
         private int _usbFactsLeft = 2000;
         private long _usbTextLeft = 2L * 1024 * 1024;
         private bool _usbBudgetStopped;
+        // SYSTEM device facts may use at most this many of the shared USB facts, so a crafted device list
+        // cannot crowd out the later SOFTWARE EMDMgmt and Portable Devices records.
+        private int _usbDeviceFactsLeft = 1800;
+        private long _usbDeviceTextLeft = 1792L * 1024;
+        private bool _usbDeviceBudgetStopped;
 #if INCLUDE_TESTS
         internal static bool StopAfterUsbStorForTest;
 #endif
@@ -63,12 +68,33 @@ namespace IR_Collect.Analysis.Correlation
             return false;
         }
 
+        private bool CheckUsbText(string origPath, long cost)
+        {
+            if (cost <= _usbTextLeft)
+                return true;
+            _usbBudgetStopped = true;
+            RecordKeysNotRead(origPath, 1);
+            return false;
+        }
+
         private bool TryEmitUsbFact(string origPath, Fact fact, FactStore store)
         {
+            bool deviceFact = fact.Source == "UsbDevice";
             long cost = Normalizers.ScheduledTaskXmlReader.FactTextCost(fact);
+            if (deviceFact && (_usbDeviceFactsLeft <= 0 || cost > _usbDeviceTextLeft))
+            {
+                _usbDeviceBudgetStopped = true;
+                RecordKeysNotRead(origPath, 1);
+                return false;
+            }
             if (!CheckUsbBudget(origPath, cost) || !TryEmitFact(origPath, fact, store, false))
                 return false;
             _usbFactsLeft--;
+            if (deviceFact)
+            {
+                _usbDeviceFactsLeft--;
+                _usbDeviceTextLeft -= cost;
+            }
             _usbTextLeft -= cost;
             return true;
         }
@@ -111,8 +137,12 @@ namespace IR_Collect.Analysis.Correlation
             if (StopAfterUsbStorForTest)
                 hive.Storage.TryConsumeBytes(RegfStorage.MaxBytesReadPerHive + 1);
 #endif
-            if (!hive.IsStopped)
-                ReadUsbVidPidMap(hive, controlSet, origPath, bySerial);
+            if (hive.IsStopped || !ReadUsbVidPidMap(hive, controlSet, origPath, bySerial))
+            {
+                // A serial seen later could carry a conflicting VID/PID: keep no unverified association.
+                for (int i = 0; i < devices.Count; i++)
+                    devices[i].VidPid = "";
+            }
             if (!hive.IsStopped)
                 ReadMountedDevices(hive, origPath, byInstance);
 
@@ -245,21 +275,22 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private void ReadUsbVidPidMap(
+        private bool ReadUsbVidPidMap(
             RegfHive hive,
             string controlSet,
             string origPath,
             Dictionary<string, List<UsbDeviceRecord>> bySerial)
         {
             if (bySerial.Count == 0)
-                return;
+                return true;
 
             RegfKey usbRoot;
             if (!hive.TryOpenKey(controlSet + UsbEnumRootSuffix, out usbRoot))
-                return;
+                return true;
 
             int skippedSub;
             uint[] subOffsets = usbRoot.ReadSubkeyOffsets(MaxUsbVidPidSubkeys, out skippedSub);
+            bool complete = skippedSub == 0;
             if (skippedSub > 0)
                 RecordKeysNotRead(origPath, skippedSub);
 
@@ -267,13 +298,13 @@ namespace IR_Collect.Analysis.Correlation
             for (int i = 0; i < subOffsets.Length; i++)
             {
                 if (hive.IsStopped)
-                    return;
+                    return false;
 
                 RegfKey vidPidKey;
                 if (!usbRoot.TryOpenChildByOffset(subOffsets[i], out vidPidKey))
                     continue;
                 if (hive.IsStopped)
-                    return;
+                    return false;
 
                 string vidPid;
                 if (!TryParseVidPidKeyName(vidPidKey.Name, out vidPid))
@@ -282,29 +313,32 @@ namespace IR_Collect.Analysis.Correlation
                 int skippedInst;
                 uint[] instOffsets = vidPidKey.ReadSubkeyOffsets(MaxUsbVidPidInstancesPerKey, out skippedInst);
                 if (skippedInst > 0)
+                {
+                    complete = false;
                     RecordKeysNotRead(origPath, skippedInst);
+                }
 
                 for (int j = 0; j < instOffsets.Length; j++)
                 {
                     if (hive.IsStopped)
-                        return;
+                        return false;
 
                     if (visitedInstances++ >= MaxUsbVidPidEntries)
                     {
                         long remaining = (long)(instOffsets.Length - j) + (long)(subOffsets.Length - i - 1);
                         RecordKeysNotRead(origPath, remaining);
-                        return;
+                        return false;
                     }
 
                     RegfKey instKey;
                     if (!vidPidKey.TryOpenChildByOffset(instOffsets[j], out instKey))
                         continue;
                     if (hive.IsStopped)
-                        return;
+                        return false;
 
                     string service = ReadUsbStringValue(instKey, "Service");
                     if (hive.IsStopped)
-                        return;
+                        return false;
                     if (!string.Equals(service, "USBSTOR", StringComparison.OrdinalIgnoreCase))
                         continue;
 
@@ -322,6 +356,7 @@ namespace IR_Collect.Analysis.Correlation
                     }
                 }
             }
+            return complete;
         }
 
         private void ReadMountedDevices(
@@ -724,7 +759,8 @@ namespace IR_Collect.Analysis.Correlation
         {
             string detailPiece = "; VolumeLabel=" + safeDetailLabel;
             long addCost = 2L * ("VolumeLabel".Length + safeLabel.Length + detailPiece.Length) * dev.EmittedFacts.Count;
-            if (!CheckUsbBudget(origPath, addCost))
+            // Enrichment adds no fact, so only the text budgets apply.
+            if (!CheckUsbText(origPath, addCost))
                 return false;
             if (addCost > _textLeft)
             {
@@ -756,7 +792,14 @@ namespace IR_Collect.Analysis.Correlation
                 if (valueName == "Service") return ""; // Never match a truncated service.
                 byte[] prefix = val.ReadRange(0, MaxEntityNameChars * 2);
                 if (prefix == null) return "";
-                text = RegfBinary.DecodeUtf16LE(prefix, 0, prefix.Length);
+                int usable = prefix.Length & ~1;
+                if (usable >= 2)
+                {
+                    int last = prefix[usable - 2] | (prefix[usable - 1] << 8);
+                    if (last >= 0xD800 && last <= 0xDBFF)
+                        usable -= 2; // Do not decode half of a pair cut by the prefix.
+                }
+                text = RegfBinary.DecodeUtf16LE(prefix, 0, usable);
                 int nul = text.IndexOf('\0');
                 if (nul >= 0) text = text.Substring(0, nul);
             }
@@ -878,7 +921,10 @@ namespace IR_Collect.Analysis.Correlation
 
             const string marker = "USBSTOR#";
             int idx = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0)
+            if (idx < 4)
+                return false;
+            string prefix = text.Substring(idx - 4, 4);
+            if (prefix != "_??_" && prefix != "\\??\\")
                 return false;
 
             int classStart = idx + marker.Length;
