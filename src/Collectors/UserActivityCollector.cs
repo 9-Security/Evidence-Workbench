@@ -7,55 +7,81 @@ using IR_Collect.Utils;
 
 namespace IR_Collect.Collectors
 {
-    public static class UserActivityCollector
+    public static partial class UserActivityCollector
     {
         public static void CollectRecentFiles(string outputDir)
         {
+            var roots = new List<RecentScanRoot>();
+            List<UserProfileInfo> profiles = UserProfileHelper.GetUserProfiles();
+            if (profiles.Count == 0)
+            {
+                string user = Environment.UserName;
+                roots.Add(new RecentScanRoot { User = user, RecentOnly = true, Folder = Environment.GetFolderPath(Environment.SpecialFolder.Recent, Environment.SpecialFolderOption.DoNotVerify) });
+                roots.Add(new RecentScanRoot { User = user, RecentOnly = false, Folder = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify) });
+            }
+            else
+            {
+                foreach (UserProfileInfo profile in profiles)
+                {
+                    roots.Add(new RecentScanRoot { User = profile.UserName, RecentOnly = true, Folder = Path.Combine(profile.ProfilePath, "AppData\\Roaming\\Microsoft\\Windows\\Recent") });
+                    roots.Add(new RecentScanRoot { User = profile.UserName, RecentOnly = false, Folder = Path.Combine(profile.ProfilePath, "Desktop") });
+                }
+            }
+            CollectRecentFiles(outputDir, roots);
+        }
+
+        /// <summary>
+        /// Writes recent_files.csv, copies each .lnk into a new LnkFiles folder under a unique user_parent_name and
+        /// records the copies in lnk_files.csv. The output folder is never scanned (by path and by volume/file
+        /// identity), so a collection saved under a profile's Desktop does not copy its own output.
+        /// </summary>
+        internal static void CollectRecentFiles(string outputDir, List<RecentScanRoot> roots)
+        {
+            var stats = new LnkCopyStats();
+            var counters = new ScanCounters();
+            SetRecentFilesCoverage(null, null);
             try
             {
                 Console.WriteLine("[*] Collecting Recent Files List & LNK Copy...");
                 string csvPath = Path.Combine(outputDir, ArtifactNames.RecentFilesCsv);
-                string lnkDestDir = Path.Combine(outputDir, "LnkFiles");
-                
-                if (!Directory.Exists(lnkDestDir)) Directory.CreateDirectory(lnkDestDir);
-
-                int skipAccessDenied = 0, skipPathTooLong = 0;
+                // Creates LnkFiles (fails when it already exists) and lnk_files.csv before anything is scanned.
+                using (LnkCopier copier = LnkCopier.Create(outputDir, stats))
                 using (StreamWriter sw = new StreamWriter(csvPath, false, new System.Text.UTF8Encoding(false)))
                 {
                     sw.WriteLine("FileName,Extension,LastModified,Created,Directory");
-
-                    List<UserProfileInfo> profiles = UserProfileHelper.GetUserProfiles();
-                    if (profiles.Count == 0)
+                    var context = new RecentScanContext
                     {
-                        string currentUserRecent = Environment.GetFolderPath(Environment.SpecialFolder.Recent, Environment.SpecialFolderOption.DoNotVerify);
-                        string currentUserDesktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify);
-                        Console.WriteLine("    > Scanning Current User: " + Environment.UserName);
-                        if ((SystemCollector.AcceptLocalFolder(currentUserRecent) && Directory.Exists(currentUserRecent))) ProcessDirectory(currentUserRecent, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: true);
-                        if ((SystemCollector.AcceptLocalFolder(currentUserDesktop) && Directory.Exists(currentUserDesktop))) ProcessDirectory(currentUserDesktop, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: false);
-                    }
-                    else
+                        Csv = sw,
+                        Copier = copier,
+                        ExcludedKey = FolderKey(outputDir),
+                        ExcludedIdentity = copier.OutputIdentity,
+                        Counters = counters
+                    };
+                    string lastUser = null;
+                    foreach (RecentScanRoot root in roots ?? new List<RecentScanRoot>())
                     {
-                        foreach (UserProfileInfo profile in profiles)
+                        if (root == null || string.IsNullOrEmpty(root.Folder)) continue;
+                        copier.User = root.User ?? "";
+                        if (!string.Equals(lastUser, copier.User, StringComparison.Ordinal))
                         {
-                            string recentPath = Path.Combine(profile.ProfilePath, "AppData\\Roaming\\Microsoft\\Windows\\Recent");
-                            string desktopPath = Path.Combine(profile.ProfilePath, "Desktop");
-
-                            Console.WriteLine("    > Scanning User: " + profile.UserName);
-                            try
-                            {
-                                if ((SystemCollector.AcceptLocalFolder(recentPath) && Directory.Exists(recentPath))) ProcessDirectory(recentPath, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: true);
-                            }
-                            catch (Exception ex) { skipAccessDenied++; if (skipAccessDenied <= 2) Logger.Warning("UserActivity recentPath: " + ex.Message); }
-                            try
-                            {
-                                if ((SystemCollector.AcceptLocalFolder(desktopPath) && Directory.Exists(desktopPath))) ProcessDirectory(desktopPath, sw, lnkDestDir, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly: false);
-                            }
-                            catch (Exception ex) { skipAccessDenied++; if (skipAccessDenied <= 2) Logger.Warning("UserActivity desktopPath: " + ex.Message); }
+                            Console.WriteLine("    > Scanning User: " + copier.User);
+                            lastUser = copier.User;
+                        }
+                        try
+                        {
+                            if (SystemCollector.AcceptLocalFolder(root.Folder) && Directory.Exists(root.Folder))
+                                ProcessDirectory(root.Folder, context, root.RecentOnly);
+                        }
+                        catch (Exception ex)
+                        {
+                            CountScanError(ex, counters);
+                            if (counters.Total <= 2) Logger.Warning("UserActivity " + (root.RecentOnly ? "recentPath" : "desktopPath") + ": " + ex.GetType().Name);
                         }
                     }
                 }
-                if (skipAccessDenied > 0 || skipPathTooLong > 0)
-                    Console.WriteLine("    (Skipped: {0} access denied, {1} path too long)", skipAccessDenied, skipPathTooLong);
+                if (counters.Total > 0 || stats.Lost > 0)
+                    Console.WriteLine("    (Skipped: {0} access denied, {1} path too long, {2} other errors, {3} shortcuts not copied)",
+                        counters.AccessDenied, counters.PathTooLong, counters.Other, stats.Lost);
                 Console.WriteLine(string.Format("[+] Recent files list saved to {0}", csvPath));
             }
             catch (Exception ex)
@@ -64,17 +90,29 @@ namespace IR_Collect.Collectors
                 Logger.Warning("UserActivityCollector.CollectRecentFiles: " + ex.Message);
                 throw;
             }
+            finally
+            {
+                var gaps = stats.Gaps();
+                // Folders or files the scan could not read are gaps too: their shortcuts were never seen.
+                if (counters != null && counters.Total > 0)
+                    gaps.Add("Not scanned: " + counters.AccessDenied + " access denied, " + counters.PathTooLong +
+                        " path too long, " + counters.Other + " other (folders or files under Recent or Desktop).");
+                SetRecentFilesCoverage(gaps, stats.Detail(counters));
+            }
         }
 
-        private static void ProcessDirectory(string dir, StreamWriter sw, string copyDest, ref int skipAccessDenied, ref int skipPathTooLong, bool recentFolderOnly = false)
+        private static void ProcessDirectory(string dir, RecentScanContext context, bool recentFolderOnly)
         {
             using (var warnings = new SystemCollector.FolderWarnings())
-                ProcessDirectory(dir, sw, copyDest, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly, warnings);
+                ProcessDirectory(dir, context, recentFolderOnly, warnings);
         }
-        private static void ProcessDirectory(string dir, StreamWriter sw, string copyDest, ref int skipAccessDenied, ref int skipPathTooLong, bool recentFolderOnly, SystemCollector.FolderWarnings warnings)
+
+        private static void ProcessDirectory(string dir, RecentScanContext context, bool recentFolderOnly, SystemCollector.FolderWarnings warnings)
         {
             try
             {
+                // The collection output (or anything under it) is never scanned: it would copy the tool's own output.
+                if (context.IsOutput(dir)) return;
                 if (!warnings.Accept(dir)) return;
                 foreach (string file in Directory.GetFiles(dir))
                 {
@@ -90,16 +128,7 @@ namespace IR_Collect.Collectors
                         continue;
 
                     // Copy .lnk first so Lnk Files (Dump) is populated even when FileInfo fails (e.g. access denied on metadata)
-                    if (isLnk)
-                    {
-                        try
-                        {
-                            string safeName = fileName.Replace(" ", "_");
-                            string uniquePrefix = new DirectoryInfo(dir).Name + "_";
-                            File.Copy(file, Path.Combine(copyDest, uniquePrefix + safeName), true);
-                        }
-                        catch { /* single file copy fail */ }
-                    }
+                    if (isLnk) context.Copier.Copy(file);
 
                     try
                     {
@@ -111,11 +140,9 @@ namespace IR_Collect.Collectors
                             fi.CreationTime.ToString("yyyy-MM-dd HH:mm:ss"),
                             fi.DirectoryName
                         );
-                        sw.WriteLine(line);
+                        context.Csv.WriteLine(line);
                     }
-                    catch (UnauthorizedAccessException) { skipAccessDenied++; }
-                    catch (PathTooLongException) { skipPathTooLong++; }
-                    catch (Exception ex) { if (ex.Message != null && ex.Message.IndexOf("拒絕存取", StringComparison.OrdinalIgnoreCase) >= 0) skipAccessDenied++; else if (ex.Message != null && (ex.Message.IndexOf("太長", StringComparison.OrdinalIgnoreCase) >= 0 || ex.Message.IndexOf("260", StringComparison.OrdinalIgnoreCase) >= 0)) skipPathTooLong++; }
+                    catch (Exception ex) { CountScanError(ex, context.Counters); }
                 }
 
                 foreach (DirectoryInfo entry in new DirectoryInfo(dir).EnumerateDirectories())
@@ -127,16 +154,11 @@ namespace IR_Collect.Collectors
                     if (subName.Equals("AutomaticDestinations", StringComparison.OrdinalIgnoreCase) ||
                         subName.Equals("CustomDestinations", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    ProcessDirectory(subDir, sw, copyDest, ref skipAccessDenied, ref skipPathTooLong, recentFolderOnly, warnings);
+                    if (context.IsOutput(subDir)) continue;
+                    ProcessDirectory(subDir, context, recentFolderOnly, warnings);
                 }
             }
-            catch (UnauthorizedAccessException) { skipAccessDenied++; }
-            catch (PathTooLongException) { skipPathTooLong++; }
-            catch (Exception ex) 
-            { 
-                if (ex.Message != null && ex.Message.IndexOf("拒絕存取", StringComparison.OrdinalIgnoreCase) >= 0) skipAccessDenied++; 
-                else if (ex.Message != null && (ex.Message.IndexOf("太長", StringComparison.OrdinalIgnoreCase) >= 0 || ex.Message.IndexOf("260", StringComparison.OrdinalIgnoreCase) >= 0)) skipPathTooLong++; 
-            }
+            catch (Exception ex) { CountScanError(ex, context.Counters); }
         }
 
         public static void CollectRecentModifications(string outputDir)

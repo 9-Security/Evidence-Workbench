@@ -90,6 +90,8 @@ src\Analysis\Correlation\FactProvenanceHelper.cs
 src\Analysis\Correlation\CsvHelper.cs
 src\Analysis\Correlation\FactStore.cs
 src\Analysis\Correlation\FactStoreBuildCache.cs
+src\Analysis\Correlation\LiveLnkFacts.cs
+src\Analysis\Correlation\LiveLnkManifest.cs
 src\Analysis\Correlation\DiffBuilder.cs
 src\Analysis\Correlation\SharedEntityPivot.cs
 src\Analysis\Correlation\InvestigationGraph.cs
@@ -152,6 +154,7 @@ src\Collectors\LogCollector.cs
 src\Collectors\UsnCollector.cs
 src\Collectors\BrowserCollector.cs
 src\Collectors\UserActivityCollector.cs
+src\Collectors\UserActivityCollector.Lnk.cs
 src\Collectors\RegistryCollector.cs
 src\Collectors\RegistryActivityCollector.cs
 src\Collectors\OleCompoundFileReader.cs
@@ -347,3 +350,4 @@ src\Tests\ArchiveLongPathSiblingSelfTests.cs
 src\Tests\ArchiveLongPathSiblingR3SelfTests.cs
 src\Analysis\GuidedHunt.MediaTools.cs
 src\Tests\MediaToolsSelfTests.cs
+src\Tests\LiveLnkSelfTests.cs

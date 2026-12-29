@@ -282,10 +282,15 @@ namespace IR_Collect.Analysis.Correlation
                 TreeUsnFacts.Load(c, store);
                 if (rejectedLinks > 0) c.LoadWarnings.Add(TreeLnkWarningPrefix + rejectedLinks + " malformed, oversize, unreadable or text-budget-limited shortcuts (text budget: " + budgetSkipped + "): " + string.Join(", ", rejectedNames.ToArray()));
             }
-            else if (Directory.Exists(prefetchDir))
+            else
             {
-                var prefetchFacts = Normalizers.PrefetchNormalizer.ToFacts(prefetchDir);
-                store.Facts.AddRange(prefetchFacts);
+                if (Directory.Exists(prefetchDir))
+                {
+                    var prefetchFacts = Normalizers.PrefetchNormalizer.ToFacts(prefetchDir);
+                    store.Facts.AddRange(prefetchFacts);
+                }
+                // Shortcuts the live collector copied into LnkFiles\ (with lnk_files.csv when the collector wrote it).
+                LiveLnkFacts.Load(c, store);
             }
 
             string memoryAcquisitionPath = ResolvePath(c, basePath, ArtifactNames.MemoryAcquisitionJson);
