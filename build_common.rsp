@@ -248,6 +248,10 @@ src\Analysis\Correlation\Normalizers\LoadedModuleNormalizer.cs
 
 src\Analysis\GuidedHunt.WindowsModules.cs
 src\Tests\TreeJumpListSelfTests.cs
+src\Tests\TreeLnkIdListSelfTests.cs
+src\Tests\TreeLnkIdListR2SelfTests.cs
+src\Tests\TreeLnkIdListR3SelfTests.cs
+src\Tests\TreeLnkIdListR4SelfTests.cs
 src\Tests\TreeScheduledTaskSelfTests.cs
 src\Tests\TreeTaskLiveCompatSelfTests.cs
 src\Tests\TreeTaskXmlSafetySelfTests.cs
@@ -346,6 +350,8 @@ src\Analysis\Correlation\TreeUsnMftPathResolver.cs
 src\Analysis\Correlation\TreeUsnFacts.cs
 src\Analysis\Correlation\TreeMftLookup.cs
 src\Analysis\TreeLnkParser.cs
+src\Analysis\TreeLnkIdList.cs
+src\Analysis\TreeLnkIdListValidator.cs
 
 src\MFT\RawNtfsFileReader.cs
 

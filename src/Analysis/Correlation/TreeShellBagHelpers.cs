@@ -241,7 +241,7 @@ namespace IR_Collect.Analysis.Correlation
             return mruPositions.TryGetValue(slot, out position);
         }
 
-        private static void ResolveShellBagPathState(
+        internal static void ResolveShellBagPathState(
             BagFrame frame, ShellItemDecodeResult dec, string safeSegment,
             out string fsPath, out bool childPathTainted, out bool childCanStartFs, out bool childInsideZip)
         {
@@ -390,7 +390,7 @@ namespace IR_Collect.Analysis.Correlation
             return ShellItemHelpers.BoundAndSanitize(value, maxChars).Replace(';', ',');
         }
 
-        private static string BoundAndSanitizeWithEllipsis(string value, int maxChars)
+        internal static string BoundAndSanitizeWithEllipsis(string value, int maxChars)
         {
             if (string.IsNullOrEmpty(value)) return "";
             if (value.Length > maxChars)

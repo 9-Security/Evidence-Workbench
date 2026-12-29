@@ -13,6 +13,7 @@ namespace IR_Collect.Utils.ShellItems
         private const uint KnownFolderSignature = 0x23FEBBEEu;
         private const uint CdBurnSignature = 0x4D677541u;
         private const uint ControlPanelCategorySignature = 0x39DE2184u;
+        private const uint UsersPropertyViewSignature = 0x23A3DFD5u;
 
         internal static ShellItemDecodeResult Decode(byte[] data, string userProfile = null, bool parentIsZip = false)
         {
@@ -168,6 +169,18 @@ namespace IR_Collect.Utils.ShellItems
 
         private static void DecodeRootFolder(byte[] data, int itemEnd, string userProfile, ShellItemDecodeResult result)
         {
+            // Users property view (search results, portable devices and other property-store folders): signature at +6,
+            // so the bytes at +4 are no folder GUID. Only a 1SPS display name is read; otherwise the item stays unknown.
+            if (itemEnd >= 10 && ShellItemHelpers.ReadUInt32LE(data, 6) == UsersPropertyViewSignature)
+            {
+                if (TryDecodePropertyView(data, itemEnd, result))
+                    return;
+                result.Kind = ShellItemKind.Unknown;
+                result.Segment = null;
+                result.Note = "users property view shell item 0x1F not decoded";
+                return;
+            }
+
             result.Kind = ShellItemKind.RootFolder;
             Guid guid;
             if (!ShellItemHelpers.TryReadGuid(data, 4, itemEnd, out guid))
@@ -298,10 +311,11 @@ namespace IR_Collect.Utils.ShellItems
             bool foundTerm = false;
             bool hasControl = false;
             bool truncated = false;
+            bool lossy = false;
 
             if (StartsWithUriScheme(data, 4, itemEnd, isUnicode))
             {
-                uri = ReadUriString(data, 4, itemEnd, isUnicode, out foundTerm, out hasControl, out truncated);
+                uri = ReadUriString(data, 4, itemEnd, isUnicode, out foundTerm, out hasControl, out truncated, out lossy);
             }
             else if (itemEnd >= 6)
             {
@@ -312,18 +326,18 @@ namespace IR_Collect.Utils.ShellItems
                     if (itemEnd >= 8 && data[6] == 0 && data[7] == 0)
                         start = 8;
                     if (start < itemEnd)
-                        uri = ReadUriString(data, start, itemEnd, isUnicode, out foundTerm, out hasControl, out truncated);
+                        uri = ReadUriString(data, start, itemEnd, isUnicode, out foundTerm, out hasControl, out truncated, out lossy);
                 }
                 else if (dataSize <= itemEnd - 6)
                 {
                     int afterData = 6 + dataSize;
                     if (afterData < itemEnd)
-                        uri = ReadUriString(data, afterData, itemEnd, isUnicode, out foundTerm, out hasControl, out truncated);
+                        uri = ReadUriString(data, afterData, itemEnd, isUnicode, out foundTerm, out hasControl, out truncated, out lossy);
                     if (string.IsNullOrEmpty(uri) && dataSize >= 40 && afterData >= 46)
                     {
                         uint strLen = ShellItemHelpers.ReadUInt32LE(data, 42);
                         if (strLen > 0u && strLen <= (uint)(afterData - 46))
-                            uri = ReadUriString(data, 46, 46 + (int)strLen, isUnicode, out foundTerm, out hasControl, out truncated);
+                            uri = ReadUriString(data, 46, 46 + (int)strLen, isUnicode, out foundTerm, out hasControl, out truncated, out lossy);
                     }
                 }
                 else
@@ -343,6 +357,8 @@ namespace IR_Collect.Utils.ShellItems
             result.HasControlChar = hasControl;
             result.Truncated = truncated;
             result.FileSystemEligible = false;
+            result.Unterminated = !foundTerm;
+            result.Lossy = lossy;
             if (!foundTerm)
                 result.Note = "URI string not null-terminated";
             else if (truncated)
@@ -351,17 +367,21 @@ namespace IR_Collect.Utils.ShellItems
 
         private static string ReadUriString(
             byte[] data, int start, int end, bool isUnicode,
-            out bool foundTerm, out bool hasControl, out bool truncated)
+            out bool foundTerm, out bool hasControl, out bool truncated, out bool lossy)
         {
             int afterTerm;
+            lossy = false;
             if (isUnicode)
                 return ShellItemHelpers.ReadUtf16String(
                     data, start, end, ShellItemHelpers.MaxSegmentChars,
                     out afterTerm, out foundTerm, out hasControl, out truncated);
             bool allPrintable;
-            return ShellItemHelpers.ReadAsciiString(
+            string text = ShellItemHelpers.ReadAsciiString(
                 data, start, end, ShellItemHelpers.MaxSegmentChars,
                 out afterTerm, out foundTerm, out allPrintable, out hasControl, out truncated);
+            // Bytes outside printable ASCII are shown as '?': the shown URI is not the stored one.
+            lossy = !allPrintable;
+            return text;
         }
 
         private static bool StartsWithUriScheme(byte[] data, int start, int end, bool isUnicode)

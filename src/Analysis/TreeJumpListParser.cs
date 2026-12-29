@@ -12,6 +12,7 @@ namespace IR_Collect.Analysis
         internal DateTime? Access;
         internal string Note = "";
         internal string Reference;
+        internal bool PathFromIdList;
     }
 
     internal sealed class TreeJumpListParser
@@ -161,6 +162,13 @@ namespace IR_Collect.Analysis
                 string target;
                 if (!entry.Fields.TryGetValue("Path", out target) || string.IsNullOrWhiteSpace(target))
                     entry.Fields["Path"] = path;
+                else if (entry.PathFromIdList && !string.IsNullOrWhiteSpace(path))
+                {
+                    // The DestList name stays the Path as before; the decoded item list is kept in IdListPath.
+                    entry.Fields["Path"] = path;
+                    entry.PathFromIdList = false;
+                    entry.Note = entry.Note.Replace("; " + TreeLnkParser.IdListPathNote, "");
+                }
                 else if (!string.Equals(path, target, StringComparison.OrdinalIgnoreCase) && path.Length > 0)
                     entry.Fields["DestListPath"] = path;
                 Entries.Add(entry);
@@ -189,7 +197,8 @@ namespace IR_Collect.Analysis
 
         private bool Attach(TreeJumpDestination entry, byte[] bytes)
         {
-            var fields = TreeLnkParser.Parse(bytes).Fields;
+            var parsed = TreeLnkParser.Parse(bytes);
+            var fields = parsed.Fields;
             if (fields.Count == 0)
             {
                 Report(bytes.Length > 1048576 ? "oversized LNK" : "malformed LNK");
@@ -198,6 +207,7 @@ namespace IR_Collect.Analysis
             foreach (var field in fields)
                 if (field.Key == "ParserNote") entry.Note += "; " + field.Value;
                 else if (!string.IsNullOrWhiteSpace(field.Value)) entry.Fields[field.Key] = field.Value;
+            entry.PathFromIdList = parsed.PathFromIdList;
             return true;
         }
 
@@ -261,7 +271,7 @@ namespace IR_Collect.Analysis
             Buffer.BlockCopy(data, start, bytes, 0, bytes.Length);
             var entry = new TreeJumpDestination { Reference = "offset " + start };
             if (!Attach(entry, bytes)) return;
-            // Item-list targets are not decoded.
+            // Links whose target is only in an item list the decoder cannot read still have no destination.
             if (!HasDestination(entry)) entry.Note += "; target not readable";
             Entries.Add(entry);
         }

@@ -27,6 +27,10 @@ namespace IR_Collect.Utils.ShellItems
         internal bool HasControlChar;
         internal bool Truncated;
         internal bool FileSystemEligible;
+        /// <summary>Set by URI items whose string has no terminator inside the item (the text may be cut off).</summary>
+        internal bool Unterminated;
+        /// <summary>Set by ANSI URI items with bytes outside printable ASCII, which Segment shows as '?' (the text is not the stored one).</summary>
+        internal bool Lossy;
         internal bool HasCreatedTime;
         internal DateTime CreatedLocal;
         internal bool HasAccessedTime;
@@ -44,6 +48,7 @@ namespace IR_Collect.Utils.ShellItems
         {
             { new Guid("20D04FE0-3AEA-1069-A2D8-08002B30309D"), "My Computer" },
             { new Guid("645FF040-5081-101B-9F08-00AA002F954E"), "Recycle Bin" },
+            { new Guid("871C5380-42A0-1069-A2EA-08002B30309D"), "The Internet" },
             { new Guid("F02C1A0D-BE21-4350-88B0-7367FC96EF3C"), "Network" },
             { new Guid("208D2C60-3AEA-1069-A2D7-08002B30309D"), "My Network Places" },
             { new Guid("26EE0668-A00A-44D7-9371-BEB064C98683"), "Control Panel" },

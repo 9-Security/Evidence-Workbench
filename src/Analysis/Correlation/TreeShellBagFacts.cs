@@ -35,7 +35,8 @@ namespace IR_Collect.Analysis.Correlation
             internal bool Stopped;
         }
 
-        private sealed class BagFrame
+        // Also used by TreeLnkIdList, so LNK shell item lists build their paths exactly like ShellBags.
+        internal sealed class BagFrame
         {
             internal RegfKey Key;
             internal string KeyPath;
@@ -334,7 +335,7 @@ namespace IR_Collect.Analysis.Correlation
             return true;
         }
 
-        private static string JoinShellPath(string parent, string segment)
+        internal static string JoinShellPath(string parent, string segment)
         {
             if (string.IsNullOrEmpty(parent)) return segment ?? "";
             if (string.IsNullOrEmpty(segment)) return parent;
