@@ -387,7 +387,7 @@ namespace IR_Collect.Tests
                 if (!inputs.Any(x => x.NormalizerName == LiveLnkFacts.SelectionNormalizer && x.RelativePath == "evidence/LnkFiles" && x.Size == 2) ||
                     inputs.Any(x => x.RelativePath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || x.RelativePath.EndsWith(ArtifactNames.LnkFilesCsv)))
                     return LogFailCheck(log, "LiveLnk_manifest_cache_inputs", string.Join("|", inputs.Select(x => x.RelativePath + "/" + x.NormalizerName)));
-                if (FactStoreBuildCoordinator.WindowsRulesRevision < 23) return LogFailCheck(log, "LiveLnk_revision");
+                if (FactStoreBuildCoordinator.WindowsRulesRevision < 24) return LogFailCheck(log, "LiveLnk_revision");
 
                 // A tree case, or a case without an evidence list, never reads LnkFiles.
                 var tree = new CaseData { ExtractPath = root, WindowsTree = new WindowsTree(), EvidenceFiles = c.EvidenceFiles };

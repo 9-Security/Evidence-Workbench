@@ -8,6 +8,8 @@ namespace IR_Collect.Analysis
     internal sealed class LnkInfo
     {
         internal readonly Dictionary<string, string> Fields = new Dictionary<string, string>();
+        /// <summary>True when LinkInfo gave no path and Fields["Path"] was taken from the shell item list.</summary>
+        internal bool PathFromIdList;
     }
     internal sealed class TreeLnkFile
     {
@@ -29,6 +31,7 @@ namespace IR_Collect.Analysis
         private const int IsUnicode = 128;
         private const int VolumeIDAndLocalBasePath = 1;
         private const int CommonNetworkRelativeLink = 2;
+        internal const string IdListPathNote = "Path comes from the shell item list (LinkTargetIDList), not from LinkInfo";
         private readonly byte[] b;
         private readonly Dictionary<string, string> r;
         private Func<int, int, string> ansi;
@@ -37,6 +40,7 @@ namespace IR_Collect.Analysis
         private Action<string, int> time;
         private int flags;
         private int pos;
+        private TreeLnkIdListResult idList;
         private TreeLnkParser(byte[] bytes, LnkInfo result)
         {
             b = bytes;
@@ -104,6 +108,7 @@ namespace IR_Collect.Analysis
                 parser.ReadHeader();
                 parser.ReadLinkInfo();
                 parser.ReadStringData();
+                parser.ApplyIdList(result);
                 foreach (string key in result.Fields.Keys.ToArray())
                 {
                     int cap = key == "RawBytesHex" ? 8192 : 4096;
@@ -130,9 +135,39 @@ namespace IR_Collect.Analysis
             if((flags&HasLinkTargetIDList)!=0)
             {
                 int n=BitConverter.ToUInt16(b,pos);
-                pos=checked(pos+2+n);
-                if(pos>b.Length) throw new InvalidDataException();
+                int listEnd=checked(pos+2+n);
+                if(listEnd>b.Length) throw new InvalidDataException();
+                // Never throws: a damaged item list leaves the rest of the shortcut readable.
+                idList=TreeLnkIdList.Decode(b,pos+2,listEnd);
+                pos=listEnd;
             }
+        }
+        // Runs after LinkInfo, so a LinkInfo path always wins; the decoded list is kept as its own field.
+        private void ApplyIdList(LnkInfo result)
+        {
+            if(idList==null) return;
+            if(idList.Note!=null) AddNote(idList.Note);
+            if(idList.DecodedSegments==0) return;
+            r["IdListPath"]=idList.DisplayPath;
+            r["IdListKinds"]=idList.Kinds;
+            string path;
+            // A partial list, one with an <unknown> item, or one whose shell path is not clean (PathCandidate null)
+            // does not name the target: IdListPath only, with the reason in ParserNote.
+            if(r.TryGetValue("Path",out path) && !string.IsNullOrWhiteSpace(path)) return;
+            if(idList.PathCandidate==null)
+            {
+                if(idList.PathRejected) AddNote(TreeLnkIdList.NotUsedAsPathNote);
+                return;
+            }
+            r["Path"]=idList.PathCandidate;
+            result.PathFromIdList=true;
+            AddNote(IdListPathNote);
+        }
+        private void AddNote(string note)
+        {
+            string current;
+            r.TryGetValue("ParserNote", out current);
+            r["ParserNote"]=string.IsNullOrEmpty(current) ? note : current + "; " + note;
         }
         private void ReadLinkInfo()
         {
