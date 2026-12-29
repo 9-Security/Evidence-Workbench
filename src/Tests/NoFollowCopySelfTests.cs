@@ -189,6 +189,31 @@ namespace IR_Collect.Tests
             finally { TryDeleteDir(work); }
         }
 
+        // Recent Modifications hashes scanned files without following links: a file reached through a junction gets
+        // no hash, a normal file gets its SHA-256.
+        private static bool RecentModifications_hash_no_follow()
+        {
+            string work = CreateTempDir("IRCollectNoFollow_");
+            string link = Path.Combine(work, "Documents");
+            try
+            {
+                string target = Directory.CreateDirectory(Path.Combine(work, "elsewhere")).FullName;
+                File.WriteAllText(Path.Combine(target, "x.txt"), "secret");
+                string plain = Path.Combine(work, "plain.txt");
+                File.WriteAllText(plain, "abc");
+                if (!MakeCleanupJunction(link, target)) return false;
+                string expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+                return UserActivityCollector.ComputeSha256(plain) == expected &&
+                    UserActivityCollector.ComputeSha256(Path.Combine(link, "x.txt")) == "" &&
+                    UserActivityCollector.ComputeSha256(Path.Combine(work, "missing.txt")) == "";
+            }
+            finally
+            {
+                try { if (Directory.Exists(link)) Directory.Delete(link); } catch (IOException) { }
+                TryDeleteDir(work);
+            }
+        }
+
         private static bool NoFollowCopy_step_budget()
         {
             string work = CreateTempDir("IRCollectNoFollow_");

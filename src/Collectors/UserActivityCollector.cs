@@ -264,7 +264,7 @@ namespace IR_Collect.Collectors
                             if (fi.LastWriteTime >= limit || fi.CreationTime >= limit)
                             {
                                 string hash = "";
-                                if (fi.Length < 50 * 1024 * 1024) hash = ComputeSha256(fi.FullName);
+                                if (fi.Length < MaxHashBytes) hash = ComputeSha256(fi.FullName);
                                 sw.WriteLine(string.Format("\"{0}\",{1},\"{2}\",\"{3}\",\"{4}\",\"{5}\"",
                                     fi.FullName.Replace("\"", "\"\""),
                                     fi.Length,
@@ -359,24 +359,36 @@ namespace IR_Collect.Collectors
         }
 
 
-        private static string ComputeSha256(string file)
+        /// <summary>
+        /// SHA-256 of a scanned file, or "" when it cannot be read. The file is opened without following links or
+        /// reparse points (<see cref="SystemCollector.OpenModuleFile"/>), so a link planted in a profile cannot make the
+        /// collector open another file or a network path; files of <see cref="MaxHashBytes"/> or more are not hashed.
+        /// </summary>
+        internal static string ComputeSha256(string file)
         {
             try
             {
-                using (var sha256 = System.Security.Cryptography.SHA256.Create())
+                string status;
+                using (var handle = SystemCollector.OpenModuleFile(file, out status, true))
                 {
-                    using (var stream = File.OpenRead(file))
+                    if (handle == null) return "";
+                    using (var stream = new FileStream(handle, FileAccess.Read))
                     {
-                        var hash = sha256.ComputeHash(stream);
-                        return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                        // Read-only sharing: no writer can extend the file while it is hashed.
+                        if (stream.Length >= MaxHashBytes) return "";
+                        using (var sha256 = System.Security.Cryptography.SHA256.Create())
+                            return BitConverter.ToString(sha256.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
                     }
                 }
             }
-            catch 
+            catch (Exception)
             {
+                // Locked or unreadable files keep an empty hash, as before; logging each would flood the log.
                 return "";
             }
         }
+
+        private const long MaxHashBytes = 50L * 1024 * 1024;
     }
 
     internal sealed class UserProfileInfo
