@@ -178,6 +178,7 @@ namespace IR_Collect.Tests
             failed += RunOne("CollectionOutput_replaceable_parent_status", CollectionOutput_replaceable_parent_status, sb) ? 0 : 1;
             failed += RunOne("CollectionOutput_zip_hash_from_handle", CollectionOutput_zip_hash_from_handle, sb) ? 0 : 1;
             failed += RunOne("NoFollowCopy_keeps_timestamps", NoFollowCopy_keeps_timestamps, sb) ? 0 : 1;
+            failed += RunOne("RecentModifications_hash_no_follow", RecentModifications_hash_no_follow, sb) ? 0 : 1;
             failed += RunOne("NoFollowCopy_step_budget", NoFollowCopy_step_budget, sb) ? 0 : 1;
             failed += RunOne("NoFollowCopy_sparse_skipped", NoFollowCopy_sparse_skipped, sb) ? 0 : 1;
             failed += RunOne("NoFollowCopy_hard_link_counted", NoFollowCopy_hard_link_counted, sb) ? 0 : 1;
