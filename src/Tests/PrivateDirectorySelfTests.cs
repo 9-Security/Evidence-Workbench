@@ -14,12 +14,26 @@ namespace IR_Collect.Tests
     {
         private static bool HasPrivateRules(string path, bool folder)
         {
+            return HasPrivateRules(path, folder, false);
+        }
+
+        /// <summary>With <paramref name="liveCopy"/>, expects the principal set live working copies use for this token.</summary>
+        private static bool HasPrivateRules(string path, bool folder, bool liveCopy)
+        {
             FileSystemSecurity acl = folder ? (FileSystemSecurity)Directory.GetAccessControl(path) : File.GetAccessControl(path);
             if (acl.AreAccessRulesProtected != folder) return false;
             var expected = new HashSet<SecurityIdentifier>();
-            using (var identity = WindowsIdentity.GetCurrent()) expected.Add(identity.User);
-            expected.Add(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
-            expected.Add(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            if (liveCopy)
+            {
+                SecurityIdentifier ignoredOwner;
+                foreach (var sid in PrivateDirectory.OutputPrincipals(PrivateDirectory.IsElevated(), out ignoredOwner)) expected.Add(sid);
+            }
+            else
+            {
+                using (var identity = WindowsIdentity.GetCurrent()) expected.Add(identity.User);
+                expected.Add(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+                expected.Add(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            }
             if (folder)
             {
                 var owner = (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
@@ -262,7 +276,7 @@ namespace IR_Collect.Tests
                 File.WriteAllText(source, "test");
                 var copy = OfflineHiveCopy.Create(source, new List<string>());
                 if (copy == null) return false;
-                try { return HasPrivateRules(copy.DirectoryPath, true) && HasPrivateRules(copy.HivePath, false); }
+                try { return HasPrivateRules(copy.DirectoryPath, true, true) && HasPrivateRules(copy.HivePath, false, true); }
                 finally { HandleTreeDelete.DeleteTree(copy.DirectoryPath); }
             });
         }
@@ -286,7 +300,7 @@ namespace IR_Collect.Tests
         private static bool PrivateDirectory_ese()
         {
             PrivateDirectory.LiveCopyFolder folder = EseReader.CreateTempDirectory();
-            try { return !folder.CheckIdentity && HasPrivateRules(folder.FolderPath, true); }
+            try { return !folder.CheckIdentity && HasPrivateRules(folder.FolderPath, true, true); }
             finally { folder.Delete(); }
         }
     }

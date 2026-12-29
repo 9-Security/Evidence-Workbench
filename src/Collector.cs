@@ -945,6 +945,14 @@ namespace IR_Collect
             return step;
         }
 
+#if INCLUDE_TESTS
+        /// <summary>
+        /// Self-tests build coverage reports without enabling SeBackupPrivilege: once enabled it stays on for the
+        /// process, and later tests that expect a deny ACE to apply would then pass or fail depending on test order.
+        /// </summary>
+        internal static bool SkipBackupPrivilegeForTest;
+#endif
+
         private static void PopulateCollectionRuntimeContext(CollectionCoverageReport report)
         {
             if (report == null)
@@ -973,6 +981,15 @@ namespace IR_Collect
                 report.IsAdministrator = false;
             }
 
+            bool requestPrivilege = true;
+#if INCLUDE_TESTS
+            if (SkipBackupPrivilegeForTest)
+            {
+                requestPrivilege = false;
+                report.BackupPrivilegeStatus = "not requested (self-test)";
+            }
+#endif
+            if (requestPrivilege)
             try
             {
                 string status;

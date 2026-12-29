@@ -27,6 +27,8 @@ namespace IR_Collect.Tests
         {
             var sb = new StringBuilder();
             int failed = 0;
+            // Keep the process token as it started: an enabled SeBackupPrivilege would bypass deny ACEs in later tests.
+            Collector.SkipBackupPrivilegeForTest = true;
             failed += RunOne("OfflineHiveCopy", TestOfflineHiveCopy, sb) ? 0 : 1;
             failed += RunOne("WindowsGaps_prefetch_priority", WindowsGaps_prefetch_priority, sb) ? 0 : 1;
             failed += RunOne("WindowsGaps_autorun_commands", WindowsGaps_autorun_commands, sb) ? 0 : 1;
