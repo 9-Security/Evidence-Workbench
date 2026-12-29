@@ -34,22 +34,24 @@ namespace IR_Collect.Collectors
                 int count = 0;
                 int errors = 0;
 
+                int skipped = 0;
                 foreach (string file in files)
                 {
-                    try
+                    // No-follow copy: links and oversize files are counted as coverage gaps, not copy errors.
+                    string destFile = Path.Combine(destDir, Path.GetFileName(file));
+                    string written, error;
+                    SourceCopyOutcome outcome = NoFollowSourceCopy.Copy(file, destFile, NoFollowSourceCopy.PrefetchMaxBytes,
+                        NoFollowSourceCopy.PrefetchStepBudget, true, out written, out error);
+                    if (outcome == SourceCopyOutcome.Copied) count++;
+                    else if (outcome == SourceCopyOutcome.Locked || outcome == SourceCopyOutcome.Failed)
                     {
-                        string destFile = Path.Combine(destDir, Path.GetFileName(file));
-                        File.Copy(file, destFile, true);
-                        count++;
-                    }
-                    catch (Exception copyEx) 
-                    { 
                         errors++;
                         // Detailed error for first failure
-                        if (errors == 1) Console.WriteLine("    [!] Copy Error (Sample): " + copyEx.Message);
-                    } 
+                        if (errors == 1) Console.WriteLine("    [!] Copy Error (Sample): " + error);
+                    }
+                    else skipped++;
                 }
-                Console.WriteLine("    + Collected {0} prefetch files. (Errors: {1})", count, errors);
+                Console.WriteLine("    + Collected {0} prefetch files. (Errors: {1}, skipped (see coverage): {2})", count, errors, skipped);
                 if (errors > 0)
                     throw new IOException("One or more prefetch files could not be copied.");
             }

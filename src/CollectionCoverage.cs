@@ -95,6 +95,14 @@ namespace IR_Collect
         [DataMember(Name = "output_target_class")]
         public string OutputTargetClass { get; set; }
 
+        /// <summary>Whether the live output folder got a protected DACL: protected | not_protected (volume keeps no permissions) | unconfirmed | unknown.</summary>
+        [DataMember(Name = "output_access_protection")]
+        public string OutputAccessProtection { get; set; }
+
+        /// <summary>Fixed warning text without paths when the output is not protected or a folder above it can be replaced.</summary>
+        [DataMember(Name = "output_access_warning")]
+        public string OutputAccessWarning { get; set; }
+
         [DataMember(Name = "steps")]
         public List<CollectionCoverageStep> Steps { get; set; }
 

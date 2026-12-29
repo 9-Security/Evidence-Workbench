@@ -8,19 +8,23 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using IR_Collect.Collectors;
 using IR_Collect.Utils;
+using Microsoft.Win32.SafeHandles;
 
 namespace IR_Collect
 {
     public static class Collector
     {
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateDirectoryW")]
-        private static extern bool CreateDirectoryNative(string path, IntPtr securityAttributes);
-
         public sealed class CollectionResult
         {
             public string ZipPath { get; set; }
             public System.Collections.Generic.List<string> FailedSteps { get; set; }
             public CollectionCoverageReport CoverageReport { get; set; }
+            /// <summary>SHA-256 of the ZIP, computed from the staged file before it was published; empty when hashing failed.</summary>
+            public string Sha256 { get; set; }
+            /// <summary>Set when the .sha256 sidecar could not be written (the ZIP and Sha256 are still valid).</summary>
+            public string HashFileWarning { get; set; }
+            /// <summary>Set when the elevated working copies next to the output could not be removed (fixed text; the folder is logged).</summary>
+            public string WorkingCopyWarning { get; set; }
 
             public bool HasErrors
             {
@@ -99,13 +103,18 @@ namespace IR_Collect
             var failedSteps = new System.Collections.Generic.List<string>();
             var cfgProfile = new ConfigManager();
             string finalEvidenceId = NormalizeEvidenceId(evidenceId);
-            string outputDir = "IR_Output_" + finalEvidenceId;
+            // ZipPath is returned as before (relative to the working folder); the collection itself uses absolute
+            // paths, so a later change of the process working folder cannot redirect it.
             string zipPath = finalEvidenceId + ".zip";
-            string shaPath = zipPath + ".sha256";
+            // Path.GetFullPath drops a trailing dot or space from a folder name, so the working folder is checked as is.
+            PrivateDirectory.RefuseRewrittenNames(Directory.GetCurrentDirectory());
+            string outputDir = Path.GetFullPath("IR_Output_" + finalEvidenceId);
+            string zipFull = Path.GetFullPath(zipPath);
+            string shaPath = zipFull + ".sha256";
             bool acknowledged = requestedContext != null && requestedContext.OperatorAcknowledgedRisks;
             CollectionRunContext runContext = CollectionImpactPolicy.Create(cfgProfile, outputDir, acknowledged);
             ValidateCollectionRunContext(runContext);
-            ValidateCollectionOutputTargets(outputDir, zipPath, shaPath);
+            ValidateCollectionOutputTargets(outputDir, zipFull, shaPath);
 
             string collectionModeProfile = runContext.CollectionModeProfile;
             Console.WriteLine("Collection mode profile: " + collectionModeProfile);
@@ -113,232 +122,275 @@ namespace IR_Collect
             Console.WriteLine("Collecting System Info...");
             report("Collecting System Info...");
             
-            CreateCollectionOutputDirectory(outputDir);
-
-            File.WriteAllText(
-                Path.Combine(outputDir, ArtifactNames.SystemInfoTxt),
-                IR_Collect.Collectors.LiveWindowsHostReader.BuildSystemInfoText(),
-                new System.Text.UTF8Encoding(false));
-
-            lock (_stepTimings) { _stepTimings.Clear(); }
-
-            report("Collecting System Info...");
-            RunCollectorStep("System Info", delegate { IR_Collect.Collectors.SystemCollector.Collect(outputDir); }, failedSteps);
-            
-            report("Collecting Persistence...");
-            RunCollectorStep("Persistence", delegate { IR_Collect.Collectors.PersistenceCollector.Collect(outputDir); }, failedSteps);
-
-            report("Collecting Execution Artifacts...");
-            RunCollectorStep("Execution Artifacts", delegate { IR_Collect.Collectors.ExecutionArtifactCollector.Collect(outputDir); }, failedSteps);
-
-            report("Collecting Event Logs...");
-            RunCollectorStep("Event Logs", delegate { IR_Collect.Collectors.LogCollector.Collect(outputDir); }, failedSteps);
-
-            report("Collecting USN Journal...");
-            string sysDrive = Path.GetPathRoot(Environment.SystemDirectory).Substring(0, 1);
-            RunCollectorStep("USN Journal", delegate { IR_Collect.Collectors.UsnCollector.Collect(outputDir, sysDrive); }, failedSteps);
-
-            report("Collecting MFT...");
-            try 
+            // A local output path that passes through a link, junction, mount point or subst drive is refused here,
+            // before any collector runs, so every later write by path reaches the folder the handle holds.
+            PrivateDirectory.Outcome outputProtection = CreateCollectionOutputDirectory(outputDir);
+            // The verified handle stays open until the output tree is packaged and removed: while it is open nobody
+            // can rename the folder away and put a junction in its place. The finally block is entered right away.
+            try
             {
-                Console.WriteLine("Starting MFT Dump...");
-                string mftFile = IR_Collect.MFT.MftDumper.DumpMft(sysDrive, outputDir);
-                Console.WriteLine("MFT Dumped to: " + mftFile);
-                
-                // Quick Parse Demo
-                var parseResult = IR_Collect.MFT.MftParser.ParseWithDiagnostics(mftFile, 5000); // Parse first 5000 entries for preview
-                var entries = parseResult.Entries;
-                if (parseResult.SkippedRecords > 0)
+                runContext.OutputAccessProtection = outputProtection.Status;
+                runContext.OutputAccessWarning = outputProtection.Warning ?? "";
+                if (!string.IsNullOrEmpty(runContext.OutputAccessWarning))
                 {
-                    Console.WriteLine("MFT parse warning: skipped " + parseResult.SkippedRecords + " malformed records.");
-                    failedSteps.Add("MFT");
+                    Console.WriteLine("[!] ==================== OUTPUT PERMISSIONS WARNING ====================");
+                    Console.WriteLine("[!] " + runContext.OutputAccessWarning);
+                    Console.WriteLine("[!] ====================================================================");
                 }
-                
-                using (StreamWriter sw = new StreamWriter(Path.Combine(outputDir, ArtifactNames.MftPreviewCsv), false, new System.Text.UTF8Encoding(false)))
+
+                // Elevated Amcache/SRUM working copies go to a held private folder outside the output tree (never into the ZIP).
+                PrivateDirectory.BeginLiveWork(outputDir);
+                File.WriteAllText(
+                    Path.Combine(outputDir, ArtifactNames.SystemInfoTxt),
+                    IR_Collect.Collectors.LiveWindowsHostReader.BuildSystemInfoText(),
+                    new System.Text.UTF8Encoding(false));
+
+                lock (_stepTimings) { _stepTimings.Clear(); }
+
+                report("Collecting System Info...");
+                RunCollectorStep("System Info", delegate { IR_Collect.Collectors.SystemCollector.Collect(outputDir); }, failedSteps);
+            
+                report("Collecting Persistence...");
+                RunCollectorStep("Persistence", delegate { IR_Collect.Collectors.PersistenceCollector.Collect(outputDir); }, failedSteps);
+
+                report("Collecting Execution Artifacts...");
+                RunCollectorStep("Execution Artifacts", delegate { IR_Collect.Collectors.ExecutionArtifactCollector.Collect(outputDir); }, failedSteps);
+
+                report("Collecting Event Logs...");
+                RunCollectorStep("Event Logs", delegate { IR_Collect.Collectors.LogCollector.Collect(outputDir); }, failedSteps);
+
+                report("Collecting USN Journal...");
+                string sysDrive = Path.GetPathRoot(Environment.SystemDirectory).Substring(0, 1);
+                RunCollectorStep("USN Journal", delegate { IR_Collect.Collectors.UsnCollector.Collect(outputDir, sysDrive); }, failedSteps);
+
+                report("Collecting MFT...");
+                try 
                 {
-                    sw.WriteLine("Record,InUse,IsDir,FileName,FullPath,Size,StdCreated,StdModified,StdMftModified,StdAccessed,FnCreated,FnModified,FnMftModified,FnAccessed");
-                    foreach (var e in entries)
+                    Console.WriteLine("Starting MFT Dump...");
+                    string mftFile = IR_Collect.MFT.MftDumper.DumpMft(sysDrive, outputDir);
+                    Console.WriteLine("MFT Dumped to: " + mftFile);
+                
+                    // Quick Parse Demo
+                    var parseResult = IR_Collect.MFT.MftParser.ParseWithDiagnostics(mftFile, 5000); // Parse first 5000 entries for preview
+                    var entries = parseResult.Entries;
+                    if (parseResult.SkippedRecords > 0)
                     {
-                        sw.WriteLine(string.Format("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13}",
-                            e.RecordNumber,
-                            e.InUse,
-                            e.IsDirectory,
-                            IR_Collect.Utils.CsvUtils.EscapeField(e.FileName),
-                            IR_Collect.Utils.CsvUtils.EscapeField(e.FullPath),
-                            e.Size,
-                            FormatMftTime(e.StdCreated),
-                            FormatMftTime(e.StdModified),
-                            FormatMftTime(e.StdMftModified),
-                            FormatMftTime(e.StdAccessed),
-                            FormatMftTime(e.FnCreated),
-                            FormatMftTime(e.FnModified),
-                            FormatMftTime(e.FnMftModified),
-                            FormatMftTime(e.FnAccessed)
-                        ));
+                        Console.WriteLine("MFT parse warning: skipped " + parseResult.SkippedRecords + " malformed records.");
+                        failedSteps.Add("MFT");
                     }
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("MFT Collection Error: " + ex.Message);
-                Logger.Error("MFT Collection", ex);
-                failedSteps.Add("MFT");
-            }
-            
-
-
-            report("Collecting Recent Files...");
-            RunCollectorStep("Recent Files", delegate { UserActivityCollector.CollectRecentFiles(outputDir); }, failedSteps);
-            report("Collecting Recent Modifications (7d)...");
-            RunCollectorStep("Recent Modifications", delegate { UserActivityCollector.CollectRecentModifications(outputDir); }, failedSteps);
-            report("Collecting Browser History...");
-            RunCollectorStep("Browser History", delegate { BrowserCollector.CollectBrowserHistory(outputDir); }, failedSteps);
-            report("Collecting Registry Hives...");
-            RunCollectorStep("Registry Hives", delegate { RegistryCollector.CollectRegistryHives(outputDir); }, failedSteps);
-            report("Collecting Registry Activity...");
-            RunCollectorStep("Registry Activity", delegate { RegistryActivityCollector.Collect(outputDir); }, failedSteps);
-            report("Collecting Jump Lists...");
-            RunCollectorStep("Jump Lists", delegate { JumpListsCollector.Collect(outputDir); }, failedSteps);
-            report("Collecting Installed Software...");
-            RunCollectorStep("Installed Software", delegate { SoftwareCollector.Collect(outputDir); }, failedSteps);
-            report("Collecting Prefetch...");
-            RunCollectorStep("Prefetch", delegate { PrefetchCollector.Collect(outputDir); }, failedSteps);
-            report("Collecting File Integrity...");
-            RunCollectorStep("Integrity", delegate { IntegrityCollector.Collect(outputDir); }, failedSteps);
-
-            report("Building Activity Timeline...");
-            try
-            {
-                ActivityTimelineBuilder.Build(outputDir);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("Activity Timeline Build Error: " + ex.Message);
-                Logger.Error("Activity Timeline Build", ex);
-                failedSteps.Add("Activity Timeline");
-            }
-
-            report("Memory acquisition...");
-            try
-            {
-                MemoryAcquisitionCollector.Collect(
-                    outputDir,
-                    runContext.SkippedByProfile.Contains(CollectionImpactPolicy.MemoryAcquisitionStep));
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("Memory acquisition error: " + ex.Message);
-                Logger.Error("Memory acquisition", ex);
-                failedSteps.Add("Memory acquisition");
-            }
-
-            report("Memory analysis handoff...");
-            try
-            {
-                MemoryAnalysisCollector.Collect(
-                    outputDir,
-                    runContext.SkippedByProfile.Contains(CollectionImpactPolicy.MemoryAnalysisStep));
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("Memory analysis handoff error: " + ex.Message);
-                Logger.Error("Memory analysis handoff", ex);
-                failedSteps.Add("Memory analysis handoff");
-            }
-
-            CollectionCoverageReport coverageReport = null;
-            try
-            {
-                coverageReport = BuildCollectionCoverageReportForPolicy(outputDir, finalEvidenceId, failedSteps, runContext);
-                CollectionCoverageSerializer.SaveToFile(coverageReport, Path.Combine(outputDir, ArtifactNames.CollectionCoverageJson));
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("Collection coverage report error: " + ex.Message);
-                Logger.Warning("CollectionCoverageReport: " + ex.Message);
-                failedSteps.Add("Collection Coverage");
-            }
-
-            report("Packaging...");
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-
-            var cfg = new ConfigManager();
-
-            int delaySec = 3;
-            try
-            {
-                int n;
-                if (int.TryParse(cfg.Get("PostCollectDelaySeconds"), out n) && n >= 0)
-                    delaySec = Math.Min(n, 30);
-            }
-            catch (Exception ex) { Logger.Warning("PostCollectDelaySeconds read: " + ex.Message); }
-
-            if (delaySec > 0)
-            {
-                Console.WriteLine("Waiting for file locks to release (" + delaySec + "s)...");
-                System.Threading.Thread.Sleep(delaySec * 1000);
-            }
-
-            // Write the per-step timing breakdown into the output so it is captured in the ZIP.
-            try { WriteCollectionTiming(outputDir); } catch (Exception ex) { Logger.Warning("WriteCollectionTiming: " + (ex.Message ?? "")); }
-
-            // Package Output
-            Console.WriteLine("Packaging data to: " + zipPath);
-            PackDir(outputDir, zipPath);
-            if (!File.Exists(zipPath))
-                throw new IOException("Packaging failed: zip file was not created: " + zipPath);
-
-            string sha256 = ComputeSha256(zipPath);
-            if (!string.IsNullOrEmpty(sha256))
-            {
-                WriteNewTextAtomic(shaPath, sha256);
-                Console.WriteLine("SHA256: " + sha256);
-            }
-            else
-            {
-                Console.WriteLine("SHA256 failed for: " + zipPath);
-                failedSteps.Add("SHA256");
-            }
-
-            bool hasCoverageFailures = CoverageReportHasFailedSteps(coverageReport);
-            bool hasCoverageGaps = CoverageReportHasGaps(coverageReport);
-            if (failedSteps.Count > 0 || hasCoverageFailures)
-                Console.WriteLine("Collection completed with errors. Output: " + zipPath);
-            else if (hasCoverageGaps)
-                Console.WriteLine("Collection completed with coverage gaps. Output: " + zipPath);
-            else
-                Console.WriteLine("Collection Complete. Output: " + zipPath);
-
-            bool deleteOutputDir = true;
-            try
-            {
-                string v = cfg.Get("DeleteOutputDirAfterZip");
-                if (v == "0" || string.Equals(v, "false", StringComparison.OrdinalIgnoreCase))
-                    deleteOutputDir = false;
-            }
-            catch (Exception ex) { Logger.Warning("DeleteOutputDirAfterZip config read failed: " + ex.Message); }
-            if (deleteOutputDir && !string.IsNullOrEmpty(outputDir) && Directory.Exists(outputDir))
-            {
-                try
-                {
-                    HandleTreeDelete.DeleteTree(outputDir);
-                    Console.WriteLine("Temporary directory removed: " + outputDir);
+                
+                    using (StreamWriter sw = new StreamWriter(Path.Combine(outputDir, ArtifactNames.MftPreviewCsv), false, new System.Text.UTF8Encoding(false)))
+                    {
+                        sw.WriteLine("Record,InUse,IsDir,FileName,FullPath,Size,StdCreated,StdModified,StdMftModified,StdAccessed,FnCreated,FnModified,FnMftModified,FnAccessed");
+                        foreach (var e in entries)
+                        {
+                            sw.WriteLine(string.Format("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13}",
+                                e.RecordNumber,
+                                e.InUse,
+                                e.IsDirectory,
+                                IR_Collect.Utils.CsvUtils.EscapeField(e.FileName),
+                                IR_Collect.Utils.CsvUtils.EscapeField(e.FullPath),
+                                e.Size,
+                                FormatMftTime(e.StdCreated),
+                                FormatMftTime(e.StdModified),
+                                FormatMftTime(e.StdMftModified),
+                                FormatMftTime(e.StdAccessed),
+                                FormatMftTime(e.FnCreated),
+                                FormatMftTime(e.FnModified),
+                                FormatMftTime(e.FnMftModified),
+                                FormatMftTime(e.FnAccessed)
+                            ));
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine("Could not remove temporary directory (files may be in use): " + HandleTreeDelete.SafeMessage(ex));
-                    var unsafeEntry = ex as UnsafeTreeEntryException;
-                    if (unsafeEntry == null || !unsafeEntry.Logged)
-                        Logger.Warning("DeleteOutputDir: " + HandleTreeDelete.SafeMessage(ex));
+                    Console.WriteLine("MFT Collection Error: " + ex.Message);
+                    Logger.Error("MFT Collection", ex);
+                    failedSteps.Add("MFT");
                 }
+            
+
+
+                report("Collecting Recent Files...");
+                RunCollectorStep("Recent Files", delegate { UserActivityCollector.CollectRecentFiles(outputDir); }, failedSteps);
+                report("Collecting Recent Modifications (7d)...");
+                RunCollectorStep("Recent Modifications", delegate { UserActivityCollector.CollectRecentModifications(outputDir); }, failedSteps);
+                report("Collecting Browser History...");
+                RunCollectorStep("Browser History", delegate { BrowserCollector.CollectBrowserHistory(outputDir); }, failedSteps);
+                report("Collecting Registry Hives...");
+                RunCollectorStep("Registry Hives", delegate { RegistryCollector.CollectRegistryHives(outputDir); }, failedSteps);
+                report("Collecting Registry Activity...");
+                RunCollectorStep("Registry Activity", delegate { RegistryActivityCollector.Collect(outputDir); }, failedSteps);
+                report("Collecting Jump Lists...");
+                RunCollectorStep("Jump Lists", delegate { JumpListsCollector.Collect(outputDir); }, failedSteps);
+                report("Collecting Installed Software...");
+                RunCollectorStep("Installed Software", delegate { SoftwareCollector.Collect(outputDir); }, failedSteps);
+                report("Collecting Prefetch...");
+                RunCollectorStep("Prefetch", delegate { PrefetchCollector.Collect(outputDir); }, failedSteps);
+                report("Collecting File Integrity...");
+                RunCollectorStep("Integrity", delegate { IntegrityCollector.Collect(outputDir); }, failedSteps);
+
+                report("Building Activity Timeline...");
+                try
+                {
+                    ActivityTimelineBuilder.Build(outputDir);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Activity Timeline Build Error: " + ex.Message);
+                    Logger.Error("Activity Timeline Build", ex);
+                    failedSteps.Add("Activity Timeline");
+                }
+
+                report("Memory acquisition...");
+                try
+                {
+                    MemoryAcquisitionCollector.Collect(
+                        outputDir,
+                        runContext.SkippedByProfile.Contains(CollectionImpactPolicy.MemoryAcquisitionStep));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Memory acquisition error: " + ex.Message);
+                    Logger.Error("Memory acquisition", ex);
+                    failedSteps.Add("Memory acquisition");
+                }
+
+                report("Memory analysis handoff...");
+                try
+                {
+                    MemoryAnalysisCollector.Collect(
+                        outputDir,
+                        runContext.SkippedByProfile.Contains(CollectionImpactPolicy.MemoryAnalysisStep));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Memory analysis handoff error: " + ex.Message);
+                    Logger.Error("Memory analysis handoff", ex);
+                    failedSteps.Add("Memory analysis handoff");
+                }
+
+                CollectionCoverageReport coverageReport = null;
+                try
+                {
+                    coverageReport = BuildCollectionCoverageReportForPolicy(outputDir, finalEvidenceId, failedSteps, runContext);
+                    CollectionCoverageSerializer.SaveToFile(coverageReport, Path.Combine(outputDir, ArtifactNames.CollectionCoverageJson));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Collection coverage report error: " + ex.Message);
+                    Logger.Warning("CollectionCoverageReport: " + ex.Message);
+                    failedSteps.Add("Collection Coverage");
+                }
+
+                report("Packaging...");
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+
+                var cfg = new ConfigManager();
+
+                int delaySec = 3;
+                try
+                {
+                    int n;
+                    if (int.TryParse(cfg.Get("PostCollectDelaySeconds"), out n) && n >= 0)
+                        delaySec = Math.Min(n, 30);
+                }
+                catch (Exception ex) { Logger.Warning("PostCollectDelaySeconds read: " + ex.Message); }
+
+                if (delaySec > 0)
+                {
+                    Console.WriteLine("Waiting for file locks to release (" + delaySec + "s)...");
+                    System.Threading.Thread.Sleep(delaySec * 1000);
+                }
+
+                // Write the per-step timing breakdown into the output so it is captured in the ZIP.
+                try { WriteCollectionTiming(outputDir); } catch (Exception ex) { Logger.Warning("WriteCollectionTiming: " + (ex.Message ?? "")); }
+
+                // A working folder that cannot be removed is reported; packaging continues.
+                string workingCopyWarning = PrivateDirectory.EndLiveWork();
+                // Package Output
+                Console.WriteLine("Packaging data to: " + zipPath);
+                PackResult pack = PackDir(outputDir, zipFull);
+                string sha256 = pack.Sha256;
+                string hashFileWarning = pack.HashFileWarning;
+                if (string.IsNullOrEmpty(pack.ZipPath) || !File.Exists(pack.ZipPath))
+                    throw new IOException("Packaging failed: zip file was not created: " + zipPath);
+                // The relative name is kept when the ZIP landed where it was requested; otherwise the actual path.
+                if (!string.Equals(pack.ZipPath, Path.GetFullPath(zipPath), StringComparison.OrdinalIgnoreCase))
+                    zipPath = pack.ZipPath;
+
+                if (!string.IsNullOrEmpty(sha256))
+                {
+                    Console.WriteLine("SHA256: " + sha256);
+                    Logger.Info("SHA256 of " + zipPath + ": " + sha256);
+                    if (hashFileWarning.Length != 0) Console.WriteLine("[!] " + hashFileWarning);
+                }
+                else
+                {
+                    Console.WriteLine("SHA256 failed for: " + zipPath);
+                    failedSteps.Add("SHA256");
+                }
+
+                bool hasCoverageFailures = CoverageReportHasFailedSteps(coverageReport);
+                bool hasCoverageGaps = CoverageReportHasGaps(coverageReport);
+                if (failedSteps.Count > 0 || hasCoverageFailures)
+                    Console.WriteLine("Collection completed with errors. Output: " + zipPath);
+                else if (hasCoverageGaps)
+                    Console.WriteLine("Collection completed with coverage gaps. Output: " + zipPath);
+                else
+                    Console.WriteLine("Collection Complete. Output: " + zipPath);
+
+                bool deleteOutputDir = true;
+                try
+                {
+                    string v = cfg.Get("DeleteOutputDirAfterZip");
+                    if (v == "0" || string.Equals(v, "false", StringComparison.OrdinalIgnoreCase))
+                        deleteOutputDir = false;
+                }
+                catch (Exception ex) { Logger.Warning("DeleteOutputDirAfterZip config read failed: " + ex.Message); }
+                if (deleteOutputDir && !string.IsNullOrEmpty(outputDir) && Directory.Exists(outputDir))
+                {
+                    try
+                    {
+                        // The held handle does not share delete access: it is closed right before the tree is opened
+                        // by name, and the opened folder must be the one created for this collection.
+                        HandleTreeDelete.DeleteTree(outputDir, outputProtection.Dispose, outputProtection.Volume, outputProtection.FileId, true);
+                        Console.WriteLine("Temporary directory removed: " + outputDir);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine("Could not remove temporary directory (files may be in use): " + HandleTreeDelete.SafeMessage(ex));
+                        var unsafeEntry = ex as UnsafeTreeEntryException;
+                        if (unsafeEntry == null || !unsafeEntry.Logged)
+                            Logger.Warning("DeleteOutputDir: " + HandleTreeDelete.SafeMessage(ex));
+                    }
+                }
+                return new CollectionResult
+                {
+                    ZipPath = zipPath,
+                    FailedSteps = failedSteps.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                    CoverageReport = coverageReport,
+                    Sha256 = sha256 ?? "",
+                    HashFileWarning = hashFileWarning,
+                    WorkingCopyWarning = workingCopyWarning
+                };
             }
-            return new CollectionResult
+            finally
             {
-                ZipPath = zipPath,
-                FailedSteps = failedSteps.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-                CoverageReport = coverageReport
-            };
+                PrivateDirectory.EndLiveWork();
+                outputProtection.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// The parent-folder warning for a planned output folder name (empty when only trusted accounts can replace the
+        /// folders above it). The GUI asks before collecting; the console run prints the same text from the collection.
+        /// </summary>
+        public static string CheckCollectionOutputLocation(string outputDirectoryName)
+        {
+            return PrivateDirectory.CheckCollectionOutputParents(Path.GetFullPath(outputDirectoryName));
         }
 
         /// <summary>Output directory name (under current working directory unless otherwise rooted) used before ZIP packaging.</summary>
@@ -382,6 +434,10 @@ namespace IR_Collect
             report.OutputTargetClass = runContext != null
                 ? (runContext.OutputTargetClass ?? CollectionImpactPolicy.OutputUnknown)
                 : CollectionImpactPolicy.OutputUnknown;
+            report.OutputAccessProtection = runContext != null && !string.IsNullOrEmpty(runContext.OutputAccessProtection)
+                ? runContext.OutputAccessProtection
+                : CollectionImpactPolicy.OutputUnknown;
+            report.OutputAccessWarning = runContext != null ? (runContext.OutputAccessWarning ?? "") : "";
             report.RestrictedSteps = runContext != null && runContext.RestrictedSteps != null
                 ? new System.Collections.Generic.List<string>(runContext.RestrictedSteps)
                 : new System.Collections.Generic.List<string>();
@@ -877,6 +933,16 @@ namespace IR_Collect
             int rejected;
             if (FolderGaps.TryGetValue(stepName, out rejected) && rejected > 0)
                 missing.Add("Folders skipped as unsafe, redirected or unreadable: " + rejected + ".");
+            string copyGap;
+            if (CopyGaps.TryGetValue(stepName, out copyGap) && !string.IsNullOrEmpty(copyGap))
+            {
+                missing.Add(copyGap);
+                detail = string.IsNullOrEmpty(detail) ? copyGap : detail + "; " + copyGap;
+            }
+            // Acquired with caveats (shared-write opens, hard links): detail only, not a gap.
+            string copyInfo;
+            if (CopyInfo.TryGetValue(stepName, out copyInfo) && !string.IsNullOrEmpty(copyInfo))
+                detail = string.IsNullOrEmpty(detail) ? copyInfo : detail + "; " + copyInfo;
             var step = new CollectionCoverageStep();
             step.Step = stepName;
             step.Detail = detail ?? "";
@@ -886,6 +952,14 @@ namespace IR_Collect
             step.Status = DetermineCoverageStatus(failed, step.ArtifactsPresent.Count, step.ArtifactsMissing.Count);
             return step;
         }
+
+#if INCLUDE_TESTS
+        /// <summary>
+        /// Self-tests build coverage reports without enabling SeBackupPrivilege: once enabled it stays on for the
+        /// process, and later tests that expect a deny ACE to apply would then pass or fail depending on test order.
+        /// </summary>
+        internal static bool SkipBackupPrivilegeForTest;
+#endif
 
         private static void PopulateCollectionRuntimeContext(CollectionCoverageReport report)
         {
@@ -915,6 +989,15 @@ namespace IR_Collect
                 report.IsAdministrator = false;
             }
 
+            bool requestPrivilege = true;
+#if INCLUDE_TESTS
+            if (SkipBackupPrivilegeForTest)
+            {
+                requestPrivilege = false;
+                report.BackupPrivilegeStatus = "not requested (self-test)";
+            }
+#endif
+            if (requestPrivilege)
             try
             {
                 string status;
@@ -1008,32 +1091,232 @@ namespace IR_Collect
             return report != null && (report.PartialSteps > 0 || report.MissingSteps > 0);
         }
 
-        internal static void PackDir(string sourceDir, string zipFile)
+        /// <summary>Result of <see cref="PackDir"/>: where the ZIP was published, its hash, and a sidecar warning.</summary>
+        internal sealed class PackResult
         {
+            /// <summary>Absolute path of the published ZIP (a numeric suffix when the name was taken).</summary>
+            internal string ZipPath;
+            /// <summary>SHA-256 computed from the staged ZIP before it was published; empty when hashing failed.</summary>
+            internal string Sha256 = "";
+            /// <summary>Set when the .sha256 sidecar could not be published (the ZIP and Sha256 are still valid).</summary>
+            internal string HashFileWarning = "";
+        }
+
+        private const int MaxZipNameAttempts = 1000;
+
+        /// <summary>
+        /// Packs <paramref name="sourceDir"/> into a new ZIP. ZipFile writes the archive itself, so it is built in a new
+        /// private staging folder next to the target (held open), given the private DACL there, hashed from a handle that
+        /// shares read only, and published by renaming that same handle without replacing anything: when the name is
+        /// taken, the next free <c>name_N.zip</c> is used. The <c>.sha256</c> sidecar is written in the staging folder
+        /// through a handle and published the same way next to the actual ZIP. Each published file is checked to be the
+        /// staged one (volume serial and file ID). When the ZIP cannot be published, the staged copy is kept and reported.
+        /// </summary>
+        internal static PackResult PackDir(string sourceDir, string zipFile)
+        {
+            string stagingDir = null;
             string stagedZip = null;
+            bool keepStaged = false;
+            PrivateDirectory.Outcome staging = null;
+            SafeFileHandle zipHandle = null;
             try
             {
-                if (File.Exists(zipFile))
-                    throw new IOException("Packaging target already exists: " + zipFile);
-                stagedZip = AtomicFile.CreateTempPath(zipFile);
+                string target = Path.GetFullPath(zipFile);
+                // The staging folder gets the same link refusal as the output folder.
+                stagingDir = Path.Combine(Path.GetDirectoryName(target),
+                    "." + Path.GetFileName(target) + ".staging-" + Guid.NewGuid().ToString("N"));
+                staging = PrivateDirectory.CreateCollectionOutput(stagingDir, false, true);
+                stagedZip = Path.Combine(stagingDir, Path.GetFileName(target));
                 CompressionLevel level = GetConfiguredCompressionLevel();
                 var sw = Stopwatch.StartNew();
                 Console.WriteLine("[i] Packaging (compression: " + level + "; choose Optimal in Advanced -> Settings for smallest output)...");
                 ZipFile.CreateFromDirectory(sourceDir, stagedZip, level, false);
-                File.Move(stagedZip, Path.GetFullPath(zipFile));
-                stagedZip = null;
+                ProtectStagedZip(staging, stagingDir, stagedZip, ref keepStaged);
+                try { zipHandle = PrivateOutputFile.OpenForPublish(stagedZip); }
+                catch (Exception) { keepStaged = true; throw; }
+                var result = new PackResult();
+                result.Sha256 = HashHandle(zipHandle);
+                SafeFileHandle shaHandle = string.IsNullOrEmpty(result.Sha256) ? null :
+                    StageHashFile(Path.Combine(stagingDir, Path.GetFileName(target) + ".sha256"), result.Sha256, result);
+                bool shaPublished = false;
+                try
+                {
+                    try { result.ZipPath = PublishUnique(zipHandle, target); }
+                    catch (PublishedUnverifiedException) { stagedZip = null; throw; }
+                    catch (Exception) { keepStaged = true; throw; }
+                    stagedZip = null;
+                    if (shaHandle != null)
+                        shaPublished = PublishHashFile(shaHandle, result.ZipPath + ".sha256", result);
+                }
+                finally
+                {
+                    if (shaHandle != null)
+                    {
+                        if (!shaPublished) PrivateOutputFile.TryDeleteByHandle(shaHandle, "staged hash file");
+                        shaHandle.Dispose();
+                    }
+                }
                 sw.Stop();
                 Console.WriteLine(string.Format("    [t] Packaging done in {0:N1}s", sw.Elapsed.TotalSeconds));
+                return result;
             }
             catch (Exception ex)
             {
-                Console.WriteLine("Packaging failed: " + ex.Message);
+                string message = keepStaged && stagedZip != null
+                    ? ex.Message + "; the packaged ZIP is kept in " + stagedZip : ex.Message;
+                Console.WriteLine("Packaging failed: " + message);
                 Logger.Error("PackDir", ex);
-                throw new IOException("Packaging failed: " + ex.Message, ex);
+                throw new IOException("Packaging failed: " + message, ex);
             }
             finally
             {
+                CleanUpStaging(staging, zipHandle, stagedZip, keepStaged);
+            }
+        }
+
+        // Local NTFS must give the ZIP its private DACL (keep the staged copy otherwise); a share may refuse explicit
+        // ACLs, and the ZIP then keeps the staging folder's permissions.
+        private static void ProtectStagedZip(PrivateDirectory.Outcome staging, string stagingDir, string stagedZip, ref bool keepStaged)
+        {
+            try { PrivateOutputFile.Protect(stagedZip); }
+            catch (Exception protectError)
+            {
+                if (staging.Status == PrivateDirectory.Protected && !PrivateDirectory.IsRemote(stagingDir))
+                {
+                    keepStaged = true;
+                    throw new IOException("Could not set private permissions on the ZIP (" + protectError.Message + ")", protectError);
+                }
+                Console.WriteLine("[!] Could not set private permissions on the ZIP: " + protectError.Message);
+                Logger.Warning("PackDir: could not set private ZIP permissions: " + protectError.Message);
+            }
+        }
+
+        // Renames the hashed handle to the target, or to name_1.zip, name_2.zip ... when a name (or its .sha256) is taken.
+        private static string PublishUnique(SafeFileHandle zipHandle, string target)
+        {
+            string folder = Path.GetDirectoryName(target);
+            string stem = Path.GetFileNameWithoutExtension(target);
+            string extension = Path.GetExtension(target);
+            for (int i = 0; i < MaxZipNameAttempts; i++)
+            {
+                string candidate = i == 0 ? target : Path.Combine(folder, stem + "_" + i + extension);
+                // A folder with either name counts as taken too.
+                if (File.Exists(candidate) || Directory.Exists(candidate) ||
+                    File.Exists(candidate + ".sha256") || Directory.Exists(candidate + ".sha256")) continue;
+                try { PrivateOutputFile.RenameNoReplace(zipHandle, candidate); }
+                catch (IOException ex)
+                {
+                    int error = PrivateOutputFile.Win32Error(ex);
+                    if (error == PrivateOutputFile.FileExistsError || error == PrivateOutputFile.AlreadyExistsError) continue;
+                    throw;
+                }
+                if (!PrivateOutputFile.IsSameFile(zipHandle, candidate))
+                    throw new PublishedUnverifiedException(candidate);
+                if (i != 0) Console.WriteLine("[!] " + Path.GetFileName(target) + " already exists; the ZIP is published as " + Path.GetFileName(candidate));
+                return candidate;
+            }
+            throw new IOException("No free ZIP name next to " + target);
+        }
+
+        /// <summary>The rename succeeded but the file at the published name could not be confirmed as the packaged one.</summary>
+        internal sealed class PublishedUnverifiedException : IOException
+        {
+            internal PublishedUnverifiedException(string published)
+                : base("The ZIP was published as " + published + " but could not be verified as the packaged file") { }
+        }
+
+        // The sidecar is written in the private staging folder through a handle; a failure is a warning only.
+        private static SafeFileHandle StageHashFile(string path, string sha256, PackResult result)
+        {
+            SafeFileHandle handle = null;
+            try
+            {
+                handle = PrivateOutputFile.CreateNewForPublish(path);
+                PrivateOutputFile.WriteAll(handle, new System.Text.UTF8Encoding(false).GetBytes(sha256));
+                return handle;
+            }
+            catch (Exception ex)
+            {
+                if (handle != null)
+                {
+                    PrivateOutputFile.TryDeleteByHandle(handle, "staged hash file");
+                    handle.Dispose();
+                }
+                result.HashFileWarning = HashFileWarning(Path.GetFileName(path), ex.Message, sha256);
+                return null;
+            }
+        }
+
+        private static bool PublishHashFile(SafeFileHandle handle, string target, PackResult result)
+        {
+            try
+            {
+                PrivateOutputFile.RenameNoReplace(handle, target);
+                if (!PrivateOutputFile.IsSameFile(handle, target))
+                    throw new IOException("the published file is not the staged one");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // A name taken after the check: the ZIP and its printed hash stand; the staged sidecar is removed.
+                result.HashFileWarning = HashFileWarning(Path.GetFileName(target), ex.Message, result.Sha256);
+                return false;
+            }
+        }
+
+        internal static string HashFileWarning(string name, string reason, string sha256)
+        {
+            string warning = "Could not write " + name + " (" + reason + "); the SHA-256 is " + sha256 + ".";
+            Logger.Warning("SHA256 sidecar: " + warning);
+            return warning;
+        }
+
+        // Staged files are removed through their handles while the staging folder is still held, never by name after;
+        // the empty staging folder is removed through its own handle. A kept staged ZIP stays with its folder.
+        private static void CleanUpStaging(PrivateDirectory.Outcome staging, SafeFileHandle zipHandle, string stagedZip, bool keepStaged)
+        {
+            if (zipHandle != null)
+            {
+                if (stagedZip != null && !keepStaged) PrivateOutputFile.TryDeleteByHandle(zipHandle, "staged ZIP");
+                zipHandle.Dispose();
+            }
+            else if (stagedZip != null && !keepStaged && staging != null && staging.Handle != null)
+            {
+                // ZipFile failed before a handle existed: the partial file is in the held private folder.
                 AtomicFile.TryDelete(stagedZip);
+            }
+            if (staging == null) return;
+            if (!keepStaged) PrivateOutputFile.TryDeleteByHandle(staging.Handle, "packaging staging folder");
+            staging.Dispose();
+        }
+
+        // Reads through a non-owning wrapper so the publish handle stays open for the rename.
+        private static string HashHandle(SafeFileHandle handle)
+        {
+            try
+            {
+                using (var stream = new FileStream(new SafeFileHandle(handle.DangerousGetHandle(), false), FileAccess.Read, 65536))
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("SHA256 failed: " + ex.Message);
+                Logger.Warning("PackDir SHA256: " + ex.Message);
+                return "";
+            }
+        }
+
+        private static void TryDeleteEmptyDirectory(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                if (Directory.Exists(path)) Directory.Delete(path, false);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning("Packaging staging folder cleanup: " + (ex.Message ?? ""));
             }
         }
 
@@ -1049,17 +1332,18 @@ namespace IR_Collect
                     string.Join(", ", collisions.ToArray()));
         }
 
-        internal static void CreateCollectionOutputDirectory(string outputDir)
+        /// <summary>
+        /// Claims a new output folder (never an existing one) with a protected DACL (SYSTEM and Administrators when
+        /// elevated, plus the current user when not). Folders and files the collectors create inside inherit it.
+        /// The returned outcome holds the verified folder handle; the caller must dispose it.
+        /// </summary>
+        internal static PrivateDirectory.Outcome CreateCollectionOutputDirectory(string outputDir)
         {
             if (string.IsNullOrWhiteSpace(outputDir))
                 throw new ArgumentException("Collection output directory is null or empty.", "outputDir");
-            string fullPath = Path.GetFullPath(outputDir);
-            if (!CreateDirectoryNative(fullPath, IntPtr.Zero))
-            {
-                int error = Marshal.GetLastWin32Error();
-                throw new IOException("Collection output directory could not be claimed without overwrite: " +
-                    fullPath + " (Win32 error " + error + ").");
-            }
+            // Checked before Path.GetFullPath, which would drop a trailing dot or space from a folder name.
+            PrivateDirectory.RefuseRewrittenNames(outputDir);
+            return PrivateDirectory.CreateCollectionOutput(Path.GetFullPath(outputDir), true, true);
         }
 
         internal static void WriteNewTextAtomic(string destination, string content)
@@ -1067,7 +1351,7 @@ namespace IR_Collect
             string temp = AtomicFile.CreateTempPath(destination);
             try
             {
-                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var stream = PrivateOutputFile.CreateNew(temp))
                 using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)))
                     writer.Write(content ?? "");
                 File.Move(temp, Path.GetFullPath(destination));
@@ -1142,7 +1426,7 @@ namespace IR_Collect
             return name;
         }
 
-        private static string ComputeSha256(string path)
+        internal static string ComputeSha256(string path)
         {
             try
             {
@@ -1167,11 +1451,16 @@ namespace IR_Collect
             new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, double>>();
 
         private static readonly System.Collections.Generic.Dictionary<string, int> FolderGaps = new System.Collections.Generic.Dictionary<string, int>();
+        private static readonly System.Collections.Generic.Dictionary<string, string> CopyGaps = new System.Collections.Generic.Dictionary<string, string>();
+        private static readonly System.Collections.Generic.Dictionary<string, string> CopyInfo = new System.Collections.Generic.Dictionary<string, string>();
 
-        private static void RunCollectorStep(string stepName, Action action, System.Collections.Generic.List<string> failedSteps)
+        internal static void RunCollectorStep(string stepName, Action action, System.Collections.Generic.List<string> failedSteps)
         {
             IR_Collect.Collectors.SystemCollector.FolderRejections = 0;
             FolderGaps[stepName] = 0;
+            NoFollowSourceCopy.ResetStepCounters();
+            CopyGaps[stepName] = "";
+            CopyInfo[stepName] = "";
             var sw = Stopwatch.StartNew();
             try
             {
@@ -1186,6 +1475,12 @@ namespace IR_Collect
             finally
             {
                 FolderGaps[stepName] = IR_Collect.Collectors.SystemCollector.FolderRejections;
+                string copyGap = NoFollowSourceCopy.StepGapNote();
+                CopyGaps[stepName] = copyGap;
+                if (copyGap.Length != 0) Console.WriteLine("    [!] " + stepName + ": " + copyGap);
+                string copyInfo = NoFollowSourceCopy.StepInfoNote();
+                CopyInfo[stepName] = copyInfo;
+                if (copyInfo.Length != 0) Console.WriteLine("    [i] " + stepName + ": " + copyInfo);
                 sw.Stop();
                 double sec = sw.Elapsed.TotalSeconds;
                 // Per-step timing: shown on the console (CLI) and persisted to collection_timing.txt.

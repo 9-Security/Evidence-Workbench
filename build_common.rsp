@@ -163,6 +163,7 @@ src\Collectors\ActivityTimelineBuilder.cs
 src\Collectors\SoftwareCollector.cs
 src\Collectors\IntegrityCollector.cs
 src\Collectors\PrefetchCollector.cs
+src\Collectors\NoFollowSourceCopy.cs
 src\Collectors\MemoryAcquisitionCollector.cs
 src\Collectors\MemoryAnalysisCollector.cs
 src\Utils\Logger.cs
@@ -176,6 +177,9 @@ src\Utils\X500NameReader.cs
 src\Utils\CsvUtils.cs
 src\Utils\JsonText.cs
 src\Tests\PrivateDirectorySelfTests.cs
+src\Tests\CollectionOutputAclSelfTests.cs
+src\Tests\CollectionOutputPathSelfTests.cs
+src\Tests\NoFollowCopySelfTests.cs
 src\Tests\JsonTextSelfTests.cs
 src\Utils\AmcacheParser.cs
 src\Utils\ShimCacheParser.cs
@@ -187,6 +191,9 @@ src\Utils\TreeSrumRecovery.cs
 src\Utils\TreeSrumRecovery.Selection.cs
 src\Utils\TreeSrumRecovery.Files.cs
 src\Utils\PrivateDirectory.cs
+src\Utils\PrivateDirectory.PathChecks.cs
+src\Utils\PrivateDirectory.LiveWork.cs
+src\Utils\PrivateOutputFile.cs
 src\Utils\TreeSrumRecovery.Security.cs
 src\Utils\TreeSrumRecovery.Disk.cs
 src\Utils\TreeSrumRecovery.Cleanup.cs
@@ -236,6 +243,7 @@ src\Tests\WindowsNetworkSideLoadSelfTests.cs
 src\Tests\WindowsTreeSelfTests.cs
 src\Tests\HostTimeZoneSelfTests.cs
 src\Collectors\SystemCollector.Modules.cs
+src\Collectors\SystemCollector.ModulesFallback.cs
 src\Analysis\Correlation\Normalizers\LoadedModuleNormalizer.cs
 
 src\Analysis\GuidedHunt.WindowsModules.cs

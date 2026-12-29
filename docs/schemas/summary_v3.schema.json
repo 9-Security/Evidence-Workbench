@@ -74,7 +74,9 @@
         "operator_acknowledged_risks": { "type": "boolean" },
         "restricted_steps": { "type": "array", "items": { "type": "string" } },
         "skipped_by_profile": { "type": "array", "items": { "type": "string" } },
-        "output_target_class": { "enum": ["system_disk", "removable", "network", "unknown", ""] }
+        "output_target_class": { "enum": ["system_disk", "removable", "network", "unknown", ""] },
+        "output_access_protection": { "enum": ["protected", "replaceable_parent", "not_protected", "unconfirmed", "unknown", "", null] },
+        "output_access_warning": { "type": ["string", "null"] }
       }
     }
   }

@@ -12,6 +12,10 @@ namespace IR_Collect
         public bool OperatorAcknowledgedRisks { get; set; }
         public List<string> RestrictedSteps { get; set; }
         public List<string> SkippedByProfile { get; set; }
+        /// <summary>protected | not_protected | unconfirmed | unknown (output folder not created yet).</summary>
+        public string OutputAccessProtection { get; set; }
+        /// <summary>Fixed warning text without paths; empty when the output folder is private and its parents are safe.</summary>
+        public string OutputAccessWarning { get; set; }
 
         public CollectionRunContext()
         {
@@ -20,6 +24,8 @@ namespace IR_Collect
             OutputTargetPath = "";
             RestrictedSteps = new List<string>();
             SkippedByProfile = new List<string>();
+            OutputAccessProtection = CollectionImpactPolicy.OutputUnknown;
+            OutputAccessWarning = "";
         }
     }
 

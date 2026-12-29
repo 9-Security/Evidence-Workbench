@@ -9,6 +9,7 @@ namespace IR_Collect.Utils
         internal bool LogsSkipped { get; private set; }
         internal string HivePath { get; private set; }
         internal string DirectoryPath { get; private set; }
+        private PrivateDirectory.LiveCopyFolder folder;
         /// <summary>A refusal decided by the evidence screen or the copy budget, as opposed to a temp-side failure.</summary>
         private sealed class HiveReadException : IOException
         {
@@ -24,9 +25,11 @@ namespace IR_Collect.Utils
             var copy = new OfflineHiveCopy();
             try
             {
-                string directory = Path.Combine(Path.GetTempPath(), "IRCOL_HIVE_" + Guid.NewGuid().ToString("N"));
-                PrivateDirectory.Create(directory);
-                copy.DirectoryPath = directory;
+                // Elevated live collection: the working copy goes into a held private working folder next to the output
+                // (or in %SystemRoot%\Temp), never inside the output tree, so the unelevated half of the same account
+                // cannot read it or swap the folder and it never enters the ZIP.
+                copy.folder = PrivateDirectory.CreateLiveCopyFolder("IRCOL_HIVE_");
+                copy.DirectoryPath = copy.folder.FolderPath;
                 copy.HivePath = Path.Combine(copy.DirectoryPath, Path.GetFileName(source));
                 long remaining = limit;
                 Probe(source, copy.HivePath, false, ref remaining);
@@ -162,7 +165,7 @@ namespace IR_Collect.Utils
             if (stillLoaded || string.IsNullOrEmpty(DirectoryPath)) return;
             for (int attempt = 0; attempt < 4; attempt++)
             {
-                try { HandleTreeDelete.DeleteTree(DirectoryPath); return; }
+                try { folder.Delete(); return; }
                 catch (Exception ex)
                 {
                     var unsafeEntry = ex as UnsafeTreeEntryException;

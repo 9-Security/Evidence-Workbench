@@ -24,6 +24,20 @@ namespace IR_Collect
         }
         internal static string BuildCollectionCompletionMessage(bool caseLoaded, bool loadAttempted, IR_Collect.Collector.CollectionResult collectionResult)
         {
+            string message = BuildCollectionCompletionMessageCore(caseLoaded, loadAttempted, collectionResult);
+            // The console is hidden in GUI mode, so an unprotected or replaceable output is repeated here.
+            if (collectionResult != null && collectionResult.CoverageReport != null &&
+                !string.IsNullOrEmpty(collectionResult.CoverageReport.OutputAccessWarning))
+                message += "\n\nOutput permissions: " + collectionResult.CoverageReport.OutputAccessWarning;
+            if (collectionResult != null && !string.IsNullOrEmpty(collectionResult.HashFileWarning))
+                message += "\n\nHash file: " + collectionResult.HashFileWarning;
+            if (collectionResult != null && !string.IsNullOrEmpty(collectionResult.WorkingCopyWarning))
+                message += "\n\nWorking copies: " + collectionResult.WorkingCopyWarning;
+            return message;
+        }
+
+        private static string BuildCollectionCompletionMessageCore(bool caseLoaded, bool loadAttempted, IR_Collect.Collector.CollectionResult collectionResult)
+        {
             bool hasErrors = collectionResult != null && collectionResult.HasErrors;
             bool hasCoverageGaps = collectionResult != null && collectionResult.HasCoverageGaps;
             if (hasErrors)
@@ -82,6 +96,29 @@ namespace IR_Collect
             catch (InvalidOperationException) { }
         }
 
+        // Warns before collection when other accounts could replace a folder above the output; the operator may cancel.
+        private bool ConfirmCollectionOutputLocation(string collectionOutputName)
+        {
+            string warning;
+            try { warning = IR_Collect.Collector.CheckCollectionOutputLocation(collectionOutputName); }
+            catch (Exception ex)
+            {
+                Logger.Warning("Output location check: " + ex.Message);
+                return MessageBox.Show(
+                    "Could not check the permissions of the folders that will hold the collection output.\n\n" +
+                    "Start collection here anyway?",
+                    "Collection output location", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            }
+            if (string.IsNullOrEmpty(warning)) return true;
+            return MessageBox.Show(
+                "Output permissions warning:\n\n" + warning + "\n\n" +
+                "The collection would be reported as output_access_protection=replaceable_parent.\n\n" +
+                "Start collection here anyway?",
+                "Collection output location", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
         private void BtnCollect_Click(object sender, EventArgs e)
         {
             if (!IsAdmin())
@@ -96,6 +133,7 @@ namespace IR_Collect
             string profile = CollectionModeProfileHelper.GetActive(config);
             string collectionOutputName = IR_Collect.Collector.GetCollectionOutputDirectoryName(evidenceId);
             CollectionRunContext runContext = CollectionImpactPolicy.Create(config, collectionOutputName, false);
+            if (!ConfirmCollectionOutputLocation(collectionOutputName)) return;
             if (CollectionModeProfileHelper.IsTriageFast(profile))
             {
                 MessageBox.Show(
