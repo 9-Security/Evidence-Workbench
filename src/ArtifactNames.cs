@@ -49,6 +49,10 @@ namespace IR_Collect
         public const string Filesystem7DaysCsv = "filesystem_7days.csv";
         public const string InstalledSoftwareCsv = "installed_software.csv";
         public const string RecentFilesCsv = "recent_files.csv";
+        /// <summary>Folder of shortcut (.lnk) files copied from the profiles' Recent and Desktop folders.</summary>
+        public const string LnkFilesFolder = "LnkFiles";
+        /// <summary>Manifest of the copied shortcuts: copied name, user, original path and source file times (UTC).</summary>
+        public const string LnkFilesCsv = "lnk_files.csv";
         public const string JumpListsCsv = "jump_lists.csv";
         public const string FileIntegrityCsv = "file_integrity.csv";
         public const string CollectionCoverageJson = "collection_coverage.json";

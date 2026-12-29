@@ -76,7 +76,7 @@ namespace IR_Collect.Analysis.Correlation
     public static class FactStoreBuildCoordinator
     {
         public const string CacheSchema = "fact_store_build_cache_v1";
-        internal const int WindowsRulesRevision = 22;
+        internal const int WindowsRulesRevision = 23;
         private const string CacheFileName = "fact_store_build_cache_v1.json.gz";
         private const long MaxCompressedCacheBytes = 1024L * 1024L * 1024L;
         private const long MaxDecompressedCacheBytes = 4L * 1024L * 1024L * 1024L;
@@ -223,6 +223,7 @@ namespace IR_Collect.Analysis.Correlation
             }
             AddTreeRegistryLogInputs(c, records);
             AddTreeSrumInputs(c, records);
+            AddLiveLnkInputs(c, records);
             foreach (var kvp in FactStore.GetEventLogFilteredCsvPaths(c))
             {
                 AddInput(c, records, kvp.Value, Normalizers.EventLogNormalizer.SourcePrefix + ":" + kvp.Key);
@@ -314,6 +315,28 @@ namespace IR_Collect.Analysis.Correlation
                     FullPath = cand.Path
                 };
             }
+        }
+
+        // Live shortcuts (LnkFiles\*.lnk and lnk_files.csv) are fingerprinted from the evidence list's sizes and
+        // hashes, so no file is read or hashed here (oversize ones included) and a change beyond the 5,000-file cap
+        // still changes the cache identity.
+        private static void AddLiveLnkInputs(
+            CaseData c,
+            Dictionary<string, FactStoreInputFingerprint> records)
+        {
+            int count;
+            string token = LiveLnkFacts.SelectionFingerprint(c, out count);
+            if (token == null) return;
+            string relative = "evidence/" + ArtifactNames.LnkFilesFolder;
+            records[relative + "|" + LiveLnkFacts.SelectionNormalizer] = new FactStoreInputFingerprint
+            {
+                RelativePath = relative,
+                Size = count,
+                MtimeUtc = "",
+                Sha256 = token,
+                NormalizerName = LiveLnkFacts.SelectionNormalizer,
+                FullPath = ""
+            };
         }
 
         private static void AddTreeSrumInputs(
@@ -768,7 +791,9 @@ namespace IR_Collect.Analysis.Correlation
 
         private static bool IsLnkWarning(string warning)
         {
-            return warning.StartsWith(FactStore.TreeLnkWarningPrefix, StringComparison.OrdinalIgnoreCase);
+            return warning.StartsWith(FactStore.TreeLnkWarningPrefix, StringComparison.OrdinalIgnoreCase) ||
+                warning.StartsWith(LiveLnkFacts.WarningPrefix, StringComparison.OrdinalIgnoreCase) ||
+                warning.StartsWith(LiveLnkFacts.ManifestWarningPrefix, StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsUsnWarning(string warning)
@@ -833,7 +858,8 @@ namespace IR_Collect.Analysis.Correlation
         private static bool IsLnkInput(FactStoreInputFingerprint input)
         {
             string name = Path.GetFileName((input.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
-            return name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+            return name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(input.NormalizerName, LiveLnkFacts.SelectionNormalizer, StringComparison.Ordinal);
         }
 
         private static bool IsUsnOrMftInput(FactStoreInputFingerprint input)

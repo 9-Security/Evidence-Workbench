@@ -577,7 +577,15 @@ namespace IR_Collect
             var missing = new System.Collections.Generic.List<string>();
             bool failed = ContainsFailedStep(failedSteps, "Recent Files");
             AddFileCoverage(outputDir, ArtifactNames.RecentFilesCsv, "recent_files.csv", present, missing);
-            return CreateCoverageStep("Recent Files", failed, present, missing, "recent files CSV");
+            // Optional: older collectors did not write the shortcut manifest, so its absence is not a gap.
+            if (File.Exists(Path.Combine(outputDir, ArtifactNames.LnkFilesCsv))) present.Add(ArtifactNames.LnkFilesCsv);
+            // Shortcuts the step could not copy (oversize, links, failures, cap) make the step partial.
+            System.Collections.Generic.List<string> gaps;
+            string detail;
+            IR_Collect.Collectors.UserActivityCollector.ConsumeRecentFilesCoverage(out gaps, out detail);
+            missing.AddRange(gaps);
+            return CreateCoverageStep("Recent Files", failed, present, missing,
+                string.IsNullOrEmpty(detail) ? "recent files CSV plus shortcut manifest" : detail);
         }
 
         private static CollectionCoverageStep BuildRecentModificationCoverageStep(string outputDir, System.Collections.Generic.List<string> failedSteps)
