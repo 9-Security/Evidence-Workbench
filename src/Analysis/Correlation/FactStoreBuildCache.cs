@@ -76,7 +76,7 @@ namespace IR_Collect.Analysis.Correlation
     public static class FactStoreBuildCoordinator
     {
         public const string CacheSchema = "fact_store_build_cache_v1";
-        internal const int WindowsRulesRevision = 21;
+        internal const int WindowsRulesRevision = 22;
         private const string CacheFileName = "fact_store_build_cache_v1.json.gz";
         private const long MaxCompressedCacheBytes = 1024L * 1024L * 1024L;
         private const long MaxDecompressedCacheBytes = 4L * 1024L * 1024L * 1024L;
@@ -542,8 +542,19 @@ namespace IR_Collect.Analysis.Correlation
                 "|mft=" + cfg.Get("MftMaxEntries") +
                 "|event_days=" + cfg.Get("EventLogDays") +
                 "|event_max=" + cfg.Get("EventLogMaxEvents") +
-                "|zone=" + HostTimeZone.Resolve(c).Zone.ToSerializedString();
+                "|zone=" + HostTimeZone.Resolve(c).Zone.ToSerializedString() +
+                SetupApiSkippedIdentity(c);
             return HashText(value);
+        }
+
+        // setupapi logs that intake left out change the facts (the incomplete note and GH-USB-001 first=) without
+        // changing any selected input, so their names are part of the identity. Empty when none were left out.
+        private static string SetupApiSkippedIdentity(CaseData c)
+        {
+            if (c == null || c.WindowsTree == null || c.WindowsTree.SetupApiSkippedLogs == null || c.WindowsTree.SetupApiSkippedLogs.Count == 0)
+                return "";
+            return "|setupapi_skipped=" + c.WindowsTree.SetupApiSkippedLogs.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                ":" + HashText(string.Join("\n", c.WindowsTree.SetupApiSkippedLogs.Select(p => (p ?? "").ToUpperInvariant()).ToArray()));
         }
 
         private static string ValidateEnvelope(
@@ -686,6 +697,7 @@ namespace IR_Collect.Analysis.Correlation
             bool jumpListChanged = false;
             bool lnkChanged = false;
             bool usnChanged = false;
+            bool setupApiChanged = false;
             for (int i = 0; i < changedList.Count; i++)
             {
                 FactStoreInputFingerprint item = changedList[i];
@@ -700,6 +712,7 @@ namespace IR_Collect.Analysis.Correlation
                 if (IsJumpListInput(item)) jumpListChanged = true;
                 if (IsLnkInput(item)) lnkChanged = true;
                 if (IsUsnOrMftInput(item)) usnChanged = true;
+                if (IsSetupApiInput(item)) setupApiChanged = true;
             }
 
             lock (c.LoadWarnings)
@@ -711,6 +724,8 @@ namespace IR_Collect.Analysis.Correlation
                     if (jumpListChanged && IsJumpListWarning(warning)) continue;
                     if (lnkChanged && IsLnkWarning(warning)) continue;
                     if (usnChanged && IsUsnWarning(warning)) continue;
+                    // SetupAPI times are converted with the SYSTEM hive's time zone rules.
+                    if ((setupApiChanged || registryChanged) && IsSetupApiWarning(warning)) continue;
                     if (changedTokens.Any(x => warning.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0))
                         continue;
                     if (!c.LoadWarnings.Any(x => string.Equals(x, warning, StringComparison.OrdinalIgnoreCase)))
@@ -728,6 +743,7 @@ namespace IR_Collect.Analysis.Correlation
                 IsJumpListWarning(warning) ||
                 IsLnkWarning(warning) ||
                 IsUsnWarning(warning) ||
+                IsSetupApiWarning(warning) ||
                 warning.StartsWith("Scheduled task XML (", StringComparison.OrdinalIgnoreCase) ||
                 warning.StartsWith(ArtifactNames.ScheduledTasksXml + ": text budget reached;", StringComparison.OrdinalIgnoreCase) ||
                 warning.StartsWith(ArtifactNames.ScheduledTasksXml + " could not be read;", StringComparison.OrdinalIgnoreCase);
@@ -758,6 +774,11 @@ namespace IR_Collect.Analysis.Correlation
         private static bool IsUsnWarning(string warning)
         {
             return TreeUsnFacts.IsLoaderWarning(warning);
+        }
+
+        private static bool IsSetupApiWarning(string warning)
+        {
+            return TreeSetupApiFacts.IsLoaderWarning(warning);
         }
 
         private static bool StartsWithCountThen(string text, string marker)
@@ -821,6 +842,12 @@ namespace IR_Collect.Analysis.Correlation
             return string.Equals(name, "$MFT", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, ArtifactNames.MftDumpBin, StringComparison.OrdinalIgnoreCase) ||
                 WindowsTreeIntake.IsUsnJournalFileName(name);
+        }
+
+        private static bool IsSetupApiInput(FactStoreInputFingerprint input)
+        {
+            string name = Path.GetFileName((input.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
+            return WindowsTreeIntake.IsSetupApiLogName(name);
         }
 
         private static string FormatInputSample(IEnumerable<FactStoreInputFingerprint> inputs)

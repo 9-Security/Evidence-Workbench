@@ -386,6 +386,18 @@ namespace IR_Collect.Tests
             failed += RunOne("TreeUsbDevice_Win10Win7AndSerialUnique", TreeUsbDevice_Win10Win7AndSerialUnique, sb) ? 0 : 1;
             failed += RunOne("TreeUsbDevice_EmdMgmtAndWpdOnly", TreeUsbDevice_EmdMgmtAndWpdOnly, sb) ? 0 : 1;
             failed += RunOne("TreeUsbDevice_HostileInputsCapsAndRevision", TreeUsbDevice_HostileInputsCapsAndRevision, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_UsbInstallsAndPacificTime", TreeSetupApi_UsbInstallsAndPacificTime, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_TimeZoneRules", TreeSetupApi_TimeZoneRules, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_EncodingsAndHostileInput", TreeSetupApi_EncodingsAndHostileInput, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_CapsAndIntake", TreeSetupApi_CapsAndIntake, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_TimeFieldsAndBiasLimits", TreeSetupApi_TimeFieldsAndBiasLimits, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_ReaderHardening", TreeSetupApi_ReaderHardening, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_EarliestAndIdentity", TreeSetupApi_EarliestAndIdentity, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_ConvertibleFirstAndTokens", TreeSetupApi_ConvertibleFirstAndTokens, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_SkippedLogsInCacheIdentity", TreeSetupApi_SkippedLogsInCacheIdentity, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_HiveReadFailure", TreeSetupApi_HiveReadFailure, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_EarliestWarningWording", TreeSetupApi_EarliestWarningWording, sb) ? 0 : 1;
+            failed += RunOne("TreeSetupApi_ControlSetAndLongNames", TreeSetupApi_ControlSetAndLongNames, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_UsrClassIntakeRulesAndCaps", TreeUserActivity_UsrClassIntakeRulesAndCaps, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_UserAssistFormatsAndLimits", TreeUserActivity_UserAssistFormatsAndLimits, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_ShellItemDecoderTypesAndVersions", TreeUserActivity_ShellItemDecoderTypesAndVersions, sb) ? 0 : 1;
@@ -467,6 +479,7 @@ namespace IR_Collect.Tests
             failed += RunOne("GuidedHunt_media", GuidedHunt_media, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_media_registry", GuidedHunt_media_registry, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_media_registry_limits", GuidedHunt_media_registry_limits, sb) ? 0 : 1;
+            failed += RunOne("GuidedHunt_media_setupapi", GuidedHunt_media_setupapi, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_tools", GuidedHunt_tools, sb) ? 0 : 1;
             failed += RunOne("GuidedHunt_flags_event_log_cleared", GuidedHunt_flags_event_log_cleared, sb) ? 0 : 1;
             failed += RunOne("JsonText_roundtrip", JsonText_roundtrip, sb) ? 0 : 1;

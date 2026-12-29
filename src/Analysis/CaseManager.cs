@@ -1469,6 +1469,14 @@ namespace IR_Collect.Analysis
                             yield return lnkFile.FilePath;
                     }
                 }
+                if (c.WindowsTree.SetupApiLogFiles != null)
+                {
+                    foreach (TreeTaskFile setupApiLog in c.WindowsTree.SetupApiLogFiles)
+                    {
+                        if (setupApiLog != null && !string.IsNullOrEmpty(setupApiLog.FilePath) && seen.Add(setupApiLog.FilePath))
+                            yield return setupApiLog.FilePath;
+                    }
+                }
             }
         }
 
