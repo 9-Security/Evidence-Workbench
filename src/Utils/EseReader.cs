@@ -42,6 +42,7 @@ namespace IR_Collect.Utils
         private bool _inited;
         private readonly string _dbPath;
         private readonly string _tempPath;
+        private readonly PrivateDirectory.LiveCopyFolder _tempFolder;
 
         // --- JET constants ---
         private const uint JET_paramSystemPath = 0;
@@ -74,19 +75,19 @@ namespace IR_Collect.Utils
             coltypUnsignedLong = 14, coltypLongLong = 15, coltypGUID = 16, coltypUnsignedShort = 17;
 
         // The warning is logged by PrivateDirectory; it is kept out of parser notes, which become CSV rows and facts.
-        internal static string CreateTempDirectory(out string warning)
+        internal static PrivateDirectory.LiveCopyFolder CreateTempDirectory()
         {
-            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
-                "IRCol_ESE_" + Guid.NewGuid().ToString("N"));
-            warning = PrivateDirectory.Create(path);
-            return path;
+            // Elevated live collection: the working folder goes into a held private working folder next to the output
+            // (or in %SystemRoot%\Temp), never inside the output tree, so the unelevated half of the same account
+            // cannot read it or swap the folder and it never enters the ZIP.
+            return PrivateDirectory.CreateLiveCopyFolder("IRCol_ESE_");
         }
 
         internal EseReader(string dbPath)
         {
             _dbPath = dbPath;
-            string warning;
-            _tempPath = CreateTempDirectory(out warning);
+            _tempFolder = CreateTempDirectory();
+            _tempPath = _tempFolder.FolderPath;
             try
             {
                 Open();
@@ -300,7 +301,7 @@ namespace IR_Collect.Utils
             try { if (_attached) NativeMethods.JetDetachDatabaseW(_sesid, _dbPath); } catch { }
             try { if (_sesid != IntPtr.Zero) NativeMethods.JetEndSession(_sesid, 0); } catch { }
             try { if (_inited) NativeMethods.JetTerm(_instance); } catch { }
-            try { if (!string.IsNullOrEmpty(_tempPath)) HandleTreeDelete.DeleteTree(_tempPath); }
+            try { if (_tempFolder != null) _tempFolder.Delete(); }
             catch (Exception ex)
             {
                 try { Logger.Warning("EseReader temp cleanup: " + HandleTreeDelete.SafeMessage(ex)); }

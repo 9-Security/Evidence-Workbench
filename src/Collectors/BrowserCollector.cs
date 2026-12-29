@@ -6,6 +6,8 @@ namespace IR_Collect.Collectors
 {
     public static class BrowserCollector
     {
+        internal const int MaxChromiumProfiles = 100;
+
         public static void CollectBrowserHistory(string outputDir)
         {
             var failures = new List<string>();
@@ -20,36 +22,39 @@ namespace IR_Collect.Collectors
                 {
                     string username = profile.UserName;
                     string userDir = profile.ProfilePath;
-
-                    var browsers = new Dictionary<string, string>
+                    // One user's profiles cannot use up the step budget for everyone.
+                    using (NoFollowSourceCopy.ForUser(userDir, NoFollowSourceCopy.BrowserUserBudget))
                     {
-                        { "Chrome", "AppData\\Local\\Google\\Chrome\\User Data" },
-                        { "Edge", "AppData\\Local\\Microsoft\\Edge\\User Data" },
-                        { "Brave", "AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data" },
-                        { "Vivaldi", "AppData\\Local\\Vivaldi\\User Data" }
-                    };
-
-                    foreach (var b in browsers)
-                    {
-                        CollectChromiumProfiles(Path.Combine(userDir, b.Value), b.Key, username, browserDir, failures);
-                    }
-
-                    CollectSingleHistory(Path.Combine(userDir, "AppData\\Roaming\\Opera Software\\Opera Stable\\History"),
-                        Path.Combine(browserDir, string.Format("Opera_{0}_History", SanitizeFilePart(username))), failures);
-                    CollectSingleHistory(Path.Combine(userDir, "AppData\\Roaming\\Opera Software\\Opera GX Stable\\History"),
-                        Path.Combine(browserDir, string.Format("OperaGX_{0}_History", SanitizeFilePart(username))), failures);
-
-                    string firefoxProfiles = Path.Combine(userDir, "AppData\\Roaming\\Mozilla\\Firefox\\Profiles");
-                    if (SystemCollector.AcceptLocalFolder(firefoxProfiles) && Directory.Exists(firefoxProfiles))
-                    {
-                        foreach (string firefoxProfileDir in Directory.GetDirectories(firefoxProfiles))
+                        var browsers = new Dictionary<string, string>
                         {
-                            if (!warnings.Accept(firefoxProfileDir) || SystemCollector.IsReparseDirectory(File.GetAttributes(firefoxProfileDir))) continue;
-                            string placesPath = Path.Combine(firefoxProfileDir, "places.sqlite");
-                            if (File.Exists(placesPath))
+                            { "Chrome", "AppData\\Local\\Google\\Chrome\\User Data" },
+                            { "Edge", "AppData\\Local\\Microsoft\\Edge\\User Data" },
+                            { "Brave", "AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data" },
+                            { "Vivaldi", "AppData\\Local\\Vivaldi\\User Data" }
+                        };
+
+                        foreach (var b in browsers)
+                        {
+                            CollectChromiumProfiles(Path.Combine(userDir, b.Value), b.Key, username, browserDir, failures);
+                        }
+
+                        CollectSingleHistory(Path.Combine(userDir, "AppData\\Roaming\\Opera Software\\Opera Stable\\History"),
+                            Path.Combine(browserDir, string.Format("Opera_{0}_History", SanitizeFilePart(username))), failures);
+                        CollectSingleHistory(Path.Combine(userDir, "AppData\\Roaming\\Opera Software\\Opera GX Stable\\History"),
+                            Path.Combine(browserDir, string.Format("OperaGX_{0}_History", SanitizeFilePart(username))), failures);
+
+                        string firefoxProfiles = Path.Combine(userDir, "AppData\\Roaming\\Mozilla\\Firefox\\Profiles");
+                        if (SystemCollector.AcceptLocalFolder(firefoxProfiles) && Directory.Exists(firefoxProfiles))
+                        {
+                            foreach (string firefoxProfileDir in Directory.GetDirectories(firefoxProfiles))
                             {
-                                string profileName = Path.GetFileName(firefoxProfileDir);
-                                CopyBrowserDatabase(placesPath, Path.Combine(browserDir, string.Format("Firefox_{0}_{1}_places.sqlite", SanitizeFilePart(username), SanitizeFilePart(profileName))), failures);
+                                if (!warnings.Accept(firefoxProfileDir) || SystemCollector.IsReparseDirectory(File.GetAttributes(firefoxProfileDir))) continue;
+                                string placesPath = Path.Combine(firefoxProfileDir, "places.sqlite");
+                                if (File.Exists(placesPath))
+                                {
+                                    string profileName = Path.GetFileName(firefoxProfileDir);
+                                    CopyBrowserDatabase(placesPath, Path.Combine(browserDir, string.Format("Firefox_{0}_{1}_places.sqlite", SanitizeFilePart(username), SanitizeFilePart(profileName))), failures);
+                                }
                             }
                         }
                     }
@@ -74,12 +79,20 @@ namespace IR_Collect.Collectors
             using (var warnings = new SystemCollector.FolderWarnings())
             try
             {
+                int overLimit = 0;
                 foreach (string profileDir in Directory.GetDirectories(userDataDir))
                 {
                     if (!warnings.Accept(profileDir) || SystemCollector.IsReparseDirectory(File.GetAttributes(profileDir))) continue;
                     string historyPath = Path.Combine(profileDir, "History");
-                    if (File.Exists(historyPath))
-                        files.Add(historyPath);
+                    if (!File.Exists(historyPath)) continue;
+                    // A user can create any number of profile folders; the rest is a coverage gap.
+                    if (files.Count >= MaxChromiumProfiles) { overLimit++; continue; }
+                    files.Add(historyPath);
+                }
+                if (overLimit > 0)
+                {
+                    NoFollowSourceCopy.CountProfilesOverLimit(overLimit);
+                    Console.WriteLine(string.Format("   [!] {0} Chromium profiles over the limit of {1} skipped in {2}", overLimit, MaxChromiumProfiles, userDataDir));
                 }
             }
             catch (Exception ex)
@@ -128,48 +141,47 @@ namespace IR_Collect.Collectors
 
         private static void CopyBrowserDatabase(string source, string dest, List<string> failures)
         {
-            if (!CopyFileSafe(source, dest, failures)) return;
+            string written = CopyFileSafe(source, dest, failures);
+            if (written == null) return;
             foreach (string sidecar in GetSqliteSidecarPaths(source))
             {
                 if (!File.Exists(sidecar)) continue;
-                CopyOptionalSidecar(sidecar, dest + sidecar.Substring(source.Length), failures);
+                // Sidecars follow the name the database actually got, so SQLite still pairs them.
+                CopyOptionalSidecar(sidecar, written + sidecar.Substring(source.Length), failures);
             }
         }
 
-        private static bool CopyFileSafe(string source, string dest, List<string> failures)
+        /// <summary>
+        /// Copies one browser file without following links (see NoFollowSourceCopy); a file locked by a running
+        /// browser is read with read/write sharing. Returns the written path, or null when nothing was copied.
+        /// Refused links and oversize files are coverage gaps, not step failures.
+        /// </summary>
+        private static string CopyFileSafe(string source, string dest, List<string> failures)
         {
-            try
+            string written, error;
+            SourceCopyOutcome outcome = NoFollowSourceCopy.Copy(source, dest, NoFollowSourceCopy.BrowserMaxBytes,
+                NoFollowSourceCopy.BrowserStepBudget, true, out written, out error);
+            switch (outcome)
             {
-                // Try simple copy
-                File.Copy(source, dest, true);
-                Console.WriteLine(string.Format("   [+] Collected: {0}", Path.GetFileName(dest)));
-                return true;
+                case SourceCopyOutcome.Copied:
+                    Console.WriteLine(string.Format("   [+] Collected: {0}", Path.GetFileName(written)));
+                    return written;
+                case SourceCopyOutcome.Missing:
+                    return null;
+                case SourceCopyOutcome.RefusedLink:
+                    Console.WriteLine(string.Format("   [!] Skipped link or reparse point: {0}", source));
+                    return null;
+                case SourceCopyOutcome.TooLarge:
+                case SourceCopyOutcome.Sparse:
+                case SourceCopyOutcome.OverBudget:
+                case SourceCopyOutcome.LowSpace:
+                    Console.WriteLine(string.Format("   [!] Skipped ({0}): {1}", error, source));
+                    return null;
+                default:
+                    Console.WriteLine(string.Format("   [!] Failed to copy {0}: {1}", source, error));
+                    if (failures != null) failures.Add(source + ": " + error);
+                    return null;
             }
-            catch (IOException)
-            {
-                // If locked, try to read via FileStream with ReadWrite share
-                try
-                {
-                    using (FileStream srcFs = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                    using (FileStream destFs = new FileStream(dest, FileMode.Create, FileAccess.Write))
-                    {
-                        srcFs.CopyTo(destFs);
-                    }
-                    Console.WriteLine(string.Format("   [+] Collected (Locked): {0}", Path.GetFileName(dest)));
-                    return true;
-                }
-                catch (Exception ex)
-                {
-                   Console.WriteLine(string.Format("   [!] Failed to copy {0}: {1}", source, ex.Message));
-                   if (failures != null) failures.Add(source + ": " + ex.Message);
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(string.Format("   [!] Failed to copy {0}: {1}", source, ex.Message));
-                if (failures != null) failures.Add(source + ": " + ex.Message);
-            }
-            return false;
         }
 
         private static void CopyOptionalSidecar(string source, string dest, List<string> failures)

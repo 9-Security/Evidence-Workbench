@@ -26,6 +26,7 @@ Local Collect 屬於 **Live Response**；folder/archive 分析會維持 evidence
 - Windows 7 到 Windows 11
 - 建議以系統管理員執行，才能取得較完整的 Event Log、Registry、Prefetch、MFT 等資料
 - 建議從外接儲存裝置執行，並讓輸出寫到外接儲存裝置
+- 輸出資料夾、ZIP 與 `.sha256` 使用私人 DACL。以提高權限收集後，只有提高權限的系統管理員或 SYSTEM 能開啟（檔案總管會要求提高權限；請以提高權限的命令提示字元複製出來）；未提高權限的收集另允許執行收集的帳戶。只有本機 NTFS 上的輸出受保護：FAT/exFAT 無法保護，網路分享無法確認，`collection_coverage.json` 會註明（`output_access_protection`）。請使用只有系統管理員能修改的資料夾（不要用 `C:\` 下繼承 `Authenticated Users: Modify` 的資料夾），否則狀態為 `replaceable_parent`，GUI 會在開始前詢問。UAC 關閉或使用內建 Administrator 帳戶時，該使用者的每個程序都已是完整系統管理員，這項保護無法區分它們。輸出路徑經過連結、junction、掛載點或 subst 磁碟機時拒絕收集；請從實際的資料夾路徑執行。
 
 ### 2.2 現場操作注意事項
 

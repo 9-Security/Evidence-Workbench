@@ -157,6 +157,55 @@ namespace IR_Collect.Tests
             failed += RunOne("PrivateDirectory_analysis", PrivateDirectory_analysis, sb) ? 0 : 1;
             failed += RunOne("PrivateDirectory_hive", PrivateDirectory_hive, sb) ? 0 : 1;
             failed += RunOne("PrivateDirectory_ese", PrivateDirectory_ese, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_private_dacl", CollectionOutput_private_dacl, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_existing_refused", CollectionOutput_existing_refused, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_no_persistent_acl_reported", CollectionOutput_no_persistent_acl_reported, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_zip_and_hash_private", CollectionOutput_zip_and_hash_private, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_gui_message_repeats_warning", CollectionOutput_gui_message_repeats_warning, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_remote_mismatch_is_warning", CollectionOutput_remote_mismatch_is_warning, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_normal_file_identical", NoFollowCopy_normal_file_identical, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_never_overwrites", NoFollowCopy_never_overwrites, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_size_bound", NoFollowCopy_size_bound, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_refuses_junction", NoFollowCopy_refuses_junction, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_refuses_file_symlink", NoFollowCopy_refuses_file_symlink, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_gap_in_coverage_step", NoFollowCopy_gap_in_coverage_step, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_held_handle_blocks_rename", CollectionOutput_held_handle_blocks_rename, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_elevated_principals", CollectionOutput_elevated_principals, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_inheritance_reaches_grandchildren", CollectionOutput_inheritance_reaches_grandchildren, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_noninheritable_ace_rejected", CollectionOutput_noninheritable_ace_rejected, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_replaceable_parent_status", CollectionOutput_replaceable_parent_status, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_zip_hash_from_handle", CollectionOutput_zip_hash_from_handle, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_keeps_timestamps", NoFollowCopy_keeps_timestamps, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_step_budget", NoFollowCopy_step_budget, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_sparse_skipped", NoFollowCopy_sparse_skipped, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_hard_link_counted", NoFollowCopy_hard_link_counted, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_shared_write_counted", NoFollowCopy_shared_write_counted, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_changed_during_copy", NoFollowCopy_changed_during_copy, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_info_note_in_coverage", NoFollowCopy_info_note_in_coverage, sb) ? 0 : 1;
+            failed += RunOne("BrowserProfiles_capped", BrowserProfiles_capped, sb) ? 0 : 1;
+            failed += RunOne("NoDontReparse_fallback_refuses_links", NoDontReparse_fallback_refuses_links, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_junction_in_requested_path", CollectionOutput_junction_in_requested_path, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_dot_folder_behind_junction", CollectionOutput_dot_folder_behind_junction, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_plain_and_short_paths_accepted", CollectionOutput_plain_and_short_paths_accepted, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_rewritten_names_refused", CollectionOutput_rewritten_names_refused, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_cleanup_checks_identity", CollectionOutput_cleanup_checks_identity, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_integrity_level_decides_elevation", CollectionOutput_integrity_level_decides_elevation, sb) ? 0 : 1;
+            failed += RunOne("LiveCopyTemp_elevated_principals", LiveCopyTemp_elevated_principals, sb) ? 0 : 1;
+            failed += RunOne("LiveWork_next_to_output_when_elevated", LiveWork_next_to_output_when_elevated, sb) ? 0 : 1;
+            failed += RunOne("LiveWork_fallback_is_checked_and_held", LiveWork_fallback_is_checked_and_held, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_unlisted_parent_accepted", CollectionOutput_unlisted_parent_accepted, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_loopback_hosts", CollectionOutput_loopback_hosts, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_real_path_comparison", CollectionOutput_real_path_comparison, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_case_only_junction_refused", CollectionOutput_case_only_junction_refused, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_per_user_budget", NoFollowCopy_per_user_budget, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_low_free_space", NoFollowCopy_low_free_space, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_free_space_rechecked_while_streaming", NoFollowCopy_free_space_rechecked_while_streaming, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_retry_rechecks_admission", NoFollowCopy_retry_rechecks_admission, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_write_failure_refunds_reservation", NoFollowCopy_write_failure_refunds_reservation, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_hard_link_copied_in_profile", NoFollowCopy_hard_link_copied_in_profile, sb) ? 0 : 1;
+            failed += RunOne("CollectionOutput_publish_name_checks", CollectionOutput_publish_name_checks, sb) ? 0 : 1;
+            failed += RunOne("NoFollowCopy_compressed_allocation_ratio", NoFollowCopy_compressed_allocation_ratio, sb) ? 0 : 1;
+            failed += RunOne("NoDontReparse_fallback_relative_walk", NoDontReparse_fallback_relative_walk, sb) ? 0 : 1;
             failed += RunOne("ArchiveIntake_zip_maps_windows_invalid_name", ArchiveIntake_zip_maps_windows_invalid_name, sb) ? 0 : 1;
             failed += RunOne("ArchiveIntake_tar_pax_preserves_unicode_path", ArchiveIntake_tar_pax_preserves_unicode_path, sb) ? 0 : 1;
             failed += RunOne("ArchiveIntake_rejects_zip_expansion_bomb_without_partial_output", ArchiveIntake_rejects_zip_expansion_bomb_without_partial_output, sb) ? 0 : 1;
@@ -8448,16 +8497,15 @@ namespace IR_Collect.Tests
                 string source = Path.Combine(work, "source");
                 Directory.CreateDirectory(source);
                 File.WriteAllText(Path.Combine(source, "new.txt"), "new", new UTF8Encoding(false));
-                bool packRejected = false;
-                try { Collector.PackDir(source, zipPath); }
-                catch (IOException) { packRejected = true; }
+                // A taken ZIP name is never overwritten: the package is published under the next free name.
+                bool packRejected = Collector.PackDir(source, zipPath).ZipPath != zipPath;
 
                 bool shaPublishRejected = false;
                 try { Collector.WriteNewTextAtomic(shaPath, "new-hash"); }
                 catch (IOException) { shaPublishRejected = true; }
 
                 string claimedDirectory = Path.Combine(work, "claimed");
-                Collector.CreateCollectionOutputDirectory(claimedDirectory);
+                Collector.CreateCollectionOutputDirectory(claimedDirectory).Dispose();
                 bool directoryClaimRejected = false;
                 try { Collector.CreateCollectionOutputDirectory(claimedDirectory); }
                 catch (IOException) { directoryClaimRejected = true; }

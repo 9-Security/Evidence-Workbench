@@ -78,9 +78,20 @@ namespace IR_Collect.Utils
         /// <summary>Missing roots are ignored. On failure earlier deletions stand and the root remains.</summary>
         internal static int DeleteTree(string root)
         {
+            return DeleteTree(root, null, 0, 0, false);
+        }
+
+        /// <summary>
+        /// With <paramref name="checkIdentity"/>, deletes the tree only when the folder opened by name is the expected
+        /// one (volume serial and file ID, as captured from a handle held earlier). <paramref name="beforeOpen"/>, when
+        /// given, runs right before the root is opened, for the caller to close a handle that does not share delete access.
+        /// </summary>
+        internal static int DeleteTree(string root, Action beforeOpen, uint expectedVolume, ulong expectedId, bool checkIdentity)
+        {
             string path = Path.GetFullPath(root);
             if (path.Length <= Path.GetPathRoot(path).Length) throw new IOException("Refusing volume root");
             path = path.TrimEnd('\\');
+            if (beforeOpen != null) beforeOpen();
             using (var handle = OpenRoot(path))
             {
                 if (handle.IsInvalid)
@@ -92,9 +103,24 @@ namespace IR_Collect.Utils
                 HandleInfo info = Inspect(handle, path);
                 if ((info.Attributes & FileAttributes.Directory) == 0)
                     throw new UnsafeTreeEntryException(SafeText(path) + ": expected directory");
+                if (checkIdentity && (info.VolumeSerialNumber != expectedVolume ||
+                    (((ulong)info.IndexHigh << 32) | info.IndexLow) != expectedId))
+                    throw new UnsafeTreeEntryException(SafeText(path) + ": not the folder created for this collection; left in place");
                 VerifyRoot(handle, path);
                 return DeleteDirectory(handle, path, info, 0, new byte[65536]);
             }
+        }
+
+        /// <summary>Volume serial and file ID of an open file or folder.</summary>
+        internal static bool TryGetIdentity(SafeFileHandle handle, out uint volume, out ulong id)
+        {
+            HandleInfo info;
+            volume = 0;
+            id = 0;
+            if (handle == null || handle.IsInvalid || !GetFileInformationByHandle(handle, out info)) return false;
+            volume = info.VolumeSerialNumber;
+            id = ((ulong)info.IndexHigh << 32) | info.IndexLow;
+            return true;
         }
 
         internal static string SafeText(string text)

@@ -36,16 +36,23 @@ namespace IR_Collect.Collectors
             Console.WriteLine("[*] Collecting Jump Lists...");
             var entries = new List<JumpListEntry>();
             int errorCount = 0;
+            // Each source is copied first (no-follow) and then parsed from the acquired copy, so the CSV and the
+            // raw files come from the same bytes and the source is opened only once.
+            string destDir = Path.Combine(outputDir, "JumpLists");
             
             try
             {
+                Directory.CreateDirectory(destDir);
                 foreach (UserProfileInfo profile in UserProfileHelper.GetUserProfiles())
                 {
                     string recentBase = Path.Combine(profile.ProfilePath, "AppData\\Roaming\\Microsoft\\Windows\\Recent");
                     try
                     {
-                        CollectFromPath(Path.Combine(recentBase, "AutomaticDestinations"), entries, "Automatic", profile.UserName, ref errorCount);
-                        CollectFromPath(Path.Combine(recentBase, "CustomDestinations"), entries, "Custom", profile.UserName, ref errorCount);
+                        using (NoFollowSourceCopy.ForUser(profile.ProfilePath, NoFollowSourceCopy.JumpListUserBudget))
+                        {
+                            CollectFromPath(Path.Combine(recentBase, "AutomaticDestinations"), destDir, entries, "Automatic", profile.UserName, ref errorCount);
+                            CollectFromPath(Path.Combine(recentBase, "CustomDestinations"), destDir, entries, "Custom", profile.UserName, ref errorCount);
+                        }
                     }
                     catch (Exception ex) { errorCount++; Logger.Warning("JumpLists user dir: " + ex.Message); }
                 }
@@ -84,27 +91,11 @@ namespace IR_Collect.Collectors
                 Console.WriteLine("Jump Lists CSV Write Error: " + ex.Message);
             }
 
-            // Copy raw files
-            try
-            {
-                string destDir = Path.Combine(outputDir, "JumpLists");
-                if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
-                var copiedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var e in entries)
-                {
-                    if (!string.IsNullOrEmpty(e.FilePath) && copiedFiles.Add(e.FilePath) && File.Exists(e.FilePath))
-                    {
-                        string destFile = Path.Combine(destDir, Path.GetFileName(e.FilePath));
-                        try { File.Copy(e.FilePath, destFile, true); } catch (Exception ex) { errorCount++; Logger.Warning("JumpLists copy: " + ex.Message); }
-                    }
-                }
-            }
-            catch (Exception ex) { errorCount++; Logger.Warning("JumpLists copy raw: " + ex.Message); }
             if (errorCount > 0)
                 throw new InvalidOperationException("Jump Lists collection incomplete: " + errorCount + " error(s).");
         }
 
-        private static void CollectFromPath(string dir, List<JumpListEntry> entries, string type, string userName, ref int errorCount)
+        private static void CollectFromPath(string dir, string destDir, List<JumpListEntry> entries, string type, string userName, ref int errorCount)
         {
             if (!SystemCollector.AcceptLocalFolder(dir) || !Directory.Exists(dir)) return;
             
@@ -119,39 +110,37 @@ namespace IR_Collect.Collectors
                 foreach (string file in files)
                 {
                     string appId = Path.GetFileNameWithoutExtension(file);
-                    ParseJumpListFile(file, appId, type, userName, entries, ref errorCount);
+                    ParseJumpListFile(file, destDir, appId, type, userName, entries, ref errorCount);
                 }
             }
             catch (Exception ex) { errorCount++; Logger.Warning("CollectFromPath: " + ex.Message); }
         }
 
-        private static void ParseJumpListFile(string filePath, string appId, string type, string user, List<JumpListEntry> entries, ref int errorCount)
+        private static void ParseJumpListFile(string filePath, string destDir, string appId, string type, string user, List<JumpListEntry> entries, ref int errorCount)
         {
             try
             {
-                // Jump list files live in the user profile and are attacker-writable; cap the read so a
+                // Jump list files live in the user profile and are attacker-writable; cap the parse so a
                 // crafted multi-hundred-MB file cannot OOM the collection. Real jump lists are far smaller.
                 const long MaxJumpListBytes = 16L * 1024 * 1024;
-                byte[] data;
-                using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                // Copied without following links: a planted symlink must not make the collector read another
+                // file or connect to a remote share. Links, oversize and vanished files are coverage gaps.
+                string written, error;
+                SourceCopyOutcome outcome = NoFollowSourceCopy.Copy(filePath, Path.Combine(destDir, Path.GetFileName(filePath)),
+                    NoFollowSourceCopy.JumpListMaxBytes, NoFollowSourceCopy.JumpListStepBudget, true, out written, out error);
+                if (outcome == SourceCopyOutcome.Locked || outcome == SourceCopyOutcome.Failed)
+                    throw new IOException("Jump list source not copied (" + error + "): " + filePath);
+                if (outcome != SourceCopyOutcome.Copied) return;
+                // The copy carries the source's times.
+                DateTime fileTime = File.GetLastWriteTime(written);
+                long len = new FileInfo(written).Length;
+                if (len <= 0) return;
+                if (len > MaxJumpListBytes)
                 {
-                    long len = fs.Length;
-                    if (len <= 0) return;
-                    if (len > MaxJumpListBytes)
-                    {
-                        Logger.Warning("ParseJumpListFile: skipping oversized jump list (" + (len / 1024 / 1024) + " MB): " + filePath);
-                        return;
-                    }
-                    data = new byte[(int)len];
-                    // FileStream.Read may return fewer bytes than requested; loop until full or EOF so the
-                    // tail is never left as stale zeros that get mis-parsed as shell-item / LNK data.
-                    int total = 0;
-                    int read;
-                    while (total < data.Length && (read = fs.Read(data, total, data.Length - total)) > 0)
-                        total += read;
-                    if (total < data.Length)
-                        Array.Resize(ref data, total);
+                    Logger.Warning("ParseJumpListFile: copied but not parsed, oversized jump list (" + (len / 1024 / 1024) + " MB): " + filePath);
+                    return;
                 }
+                byte[] data = File.ReadAllBytes(written);
                 JumpListPathExtractionResult extraction = ExtractJumpListPathsWithDiagnostics(data);
                 string details = BuildCollectorDetails(Path.GetFileName(filePath), extraction);
 
@@ -161,7 +150,7 @@ namespace IR_Collect.Collectors
                         {
                             entries.Add(new JumpListEntry
                             {
-                                Time = File.GetLastWriteTime(filePath),
+                                Time = fileTime,
                                 Source = "JumpList_" + type,
                                 AppId = appId,
                                 Path = path,
@@ -176,7 +165,7 @@ namespace IR_Collect.Collectors
                         // At least record the file exists
                         entries.Add(new JumpListEntry
                         {
-                            Time = File.GetLastWriteTime(filePath),
+                            Time = fileTime,
                             Source = "JumpList_" + type,
                             AppId = appId,
                             Path = "",

@@ -26,6 +26,7 @@ root read-only, but the tool is not a full disk-imaging forensics platform.
 - Windows 7 through Windows 11
 - Run **elevated (Administrator)** for richer Event Log, Registry, Prefetch, MFT, and related data.
 - Prefer running from **removable media** and writing output to removable media.
+- The output folder, ZIP and `.sha256` get a private DACL. After an elevated collection only an elevated administrator or SYSTEM can open them (Explorer asks for elevation; copy them off from an elevated prompt); a collection that is not elevated also allows the collecting account. The output is protected only on local NTFS: on FAT/exFAT it is not access-protected and on a network share it cannot be confirmed, and `collection_coverage.json` says so (`output_access_protection`). Use a folder only administrators can change (not a folder under `C:\` that inherits `Authenticated Users: Modify`); otherwise the status is `replaceable_parent` and the GUI asks before it starts. With UAC off or on the built-in Administrator account every process of that user is already a full administrator, so this protection does not separate them. An output path that passes through a link, junction, mount point or subst drive is refused; run the tool from a real folder path.
 
 ### 2.2 On-scene considerations
 

@@ -285,10 +285,9 @@ namespace IR_Collect.Tests
 
         private static bool PrivateDirectory_ese()
         {
-            string warning;
-            string path = EseReader.CreateTempDirectory(out warning);
-            try { return HasPrivateRules(path, true); }
-            finally { HandleTreeDelete.DeleteTree(path); }
+            PrivateDirectory.LiveCopyFolder folder = EseReader.CreateTempDirectory();
+            try { return !folder.CheckIdentity && HasPrivateRules(folder.FolderPath, true); }
+            finally { folder.Delete(); }
         }
     }
 }

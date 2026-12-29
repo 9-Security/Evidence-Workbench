@@ -450,7 +450,7 @@ namespace IR_Collect.Collectors
                     throw new FileNotFoundException("SRUDB.dat not found.", srcDb);
 
                 if (!TryCopyLockedFileWithEsentutl(srcDb, destDb))
-                    File.Copy(srcDb, destDb, true);
+                    CopySrumDatabaseNoFollow(srcDb, destDb);
 
                 string srcDir = Path.GetDirectoryName(srcDb) ?? "";
                 string logName = Path.GetFileName(ArtifactNames.SrumLog);
@@ -518,13 +518,34 @@ namespace IR_Collect.Collectors
             return false;
         }
 
+        // Fallback when esentutl fails: a no-follow copy to the exact name the SRUM export reads.
+        private static void CopySrumDatabaseNoFollow(string srcDb, string destDb)
+        {
+            // esentutl may leave a partial file behind; it is ours, in the private output folder.
+            if (File.Exists(destDb)) File.Delete(destDb);
+            string written, error;
+            SourceCopyOutcome outcome = NoFollowSourceCopy.Copy(srcDb, destDb, NoFollowSourceCopy.SrumMaxBytes,
+                NoFollowSourceCopy.NoStepBudget, true, out written, out error);
+            if (outcome != SourceCopyOutcome.Copied)
+                throw new IOException("SRUDB.dat copy failed (" + outcome + "): " + error);
+            if (!string.Equals(written, Path.GetFullPath(destDb), StringComparison.OrdinalIgnoreCase))
+            {
+                File.Delete(written);
+                throw new IOException("SRUDB.dat copy target was taken.");
+            }
+        }
+
         private static void CopyIfExists(string srcPath, string destPath)
         {
             try
             {
                 if (!File.Exists(srcPath))
                     return;
-                File.Copy(srcPath, destPath, true);
+                string written, error;
+                SourceCopyOutcome outcome = NoFollowSourceCopy.Copy(srcPath, destPath, NoFollowSourceCopy.SrumMaxBytes,
+                    NoFollowSourceCopy.NoStepBudget, true, out written, out error);
+                if (outcome != SourceCopyOutcome.Copied && outcome != SourceCopyOutcome.Missing)
+                    Logger.Warning("ExecutionArtifactCollector.CopyIfExists: " + outcome + ": " + error);
             }
             catch (Exception ex)
             {

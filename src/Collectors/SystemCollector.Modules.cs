@@ -334,30 +334,52 @@ namespace IR_Collect.Collectors
             uint result;
             return OpenModuleHandle(CanonicalizeBinaryPath(path), false, out status, out result, true);
         }
-        private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleHandle(string path, bool component, out string status, out uint result, bool metadataOnly = false, bool allowShareWrite = false)
+        internal static bool FinalPathMatches(string finalPath, string path)
+        {
+            if (finalPath == null || path == null || path.Length < 3 || path[1] != ':') return false;
+            int volumeEnd = finalPath.StartsWith(@"\Device\", StringComparison.OrdinalIgnoreCase) ? finalPath.IndexOf('\\', 8) : -1;
+            if (volumeEnd < 0) return false;
+            return string.Equals(finalPath.Substring(volumeEnd).TrimEnd('\\'), path.Substring(2).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
+        // NtCreateFile of <paramref name="name"/>, relative to <paramref name="root"/> when given. Returns null with the NTSTATUS on failure.
+        private static Microsoft.Win32.SafeHandles.SafeFileHandle NtOpenModule(Microsoft.Win32.SafeHandles.SafeFileHandle root, string name, uint access, uint share, uint options, uint objectFlags, out uint result)
         {
             result = 0xC0000001;
-            status = "Unreadable";
-            IntPtr text = IntPtr.Zero, name = IntPtr.Zero;
+            if (name == null || name.Length > 32766) return null;
+            IntPtr text = IntPtr.Zero, unicode = IntPtr.Zero;
+            bool added = false;
             try
             {
-                string nt = @"\??\" + path;
-                if (nt.Length > 32766) return null;
-                text = System.Runtime.InteropServices.Marshal.StringToHGlobalUni(nt);
-                var u = new IR_Collect.MFT.NativeMethods.ModuleUnicode { Length = (ushort)(nt.Length * 2), MaximumLength = (ushort)(nt.Length * 2 + 2), Buffer = text };
-                name = System.Runtime.InteropServices.Marshal.AllocHGlobal(System.Runtime.InteropServices.Marshal.SizeOf(u));
-                System.Runtime.InteropServices.Marshal.StructureToPtr(u, name, false);
-                var a = new IR_Collect.MFT.NativeMethods.ModuleAttributes { Length = System.Runtime.InteropServices.Marshal.SizeOf(typeof(IR_Collect.MFT.NativeMethods.ModuleAttributes)), Name = name, Flags = 0x1040 };
+                if (root != null) root.DangerousAddRef(ref added);
+                text = System.Runtime.InteropServices.Marshal.StringToHGlobalUni(name);
+                var u = new IR_Collect.MFT.NativeMethods.ModuleUnicode { Length = (ushort)(name.Length * 2), MaximumLength = (ushort)(name.Length * 2 + 2), Buffer = text };
+                unicode = System.Runtime.InteropServices.Marshal.AllocHGlobal(System.Runtime.InteropServices.Marshal.SizeOf(u));
+                System.Runtime.InteropServices.Marshal.StructureToPtr(u, unicode, false);
+                var a = new IR_Collect.MFT.NativeMethods.ModuleAttributes { Length = System.Runtime.InteropServices.Marshal.SizeOf(typeof(IR_Collect.MFT.NativeMethods.ModuleAttributes)), Root = root != null ? root.DangerousGetHandle() : IntPtr.Zero, Name = unicode, Flags = objectFlags };
                 IR_Collect.MFT.NativeMethods.ModuleIo io;
                 Microsoft.Win32.SafeHandles.SafeFileHandle h;
-                uint share = (component || metadataOnly) ? 7u : (allowShareWrite ? 3u : 1u);
-                result = IR_Collect.MFT.NativeMethods.NtCreateFile(out h, (component || metadataOnly) ? 0x100080u : 0x80100000u, ref a, out io, IntPtr.Zero, 0, share, 1, component ? 0x204020u : 0x60u, IntPtr.Zero, 0);
-                if (result != 0) { if (h != null) h.Dispose(); status = ModuleOpenStatus(result); return null; }
-                try { if (h.IsInvalid || !ValidModuleFinalPath(ModuleFinalPath(h) + (component ? @"\" : "")) || (!component && ModuleNameSurrogate(ModuleTag(h).Tag))) { status = "Redirected-NotRead"; h.Dispose(); return null; } }
-                catch { h.Dispose(); throw; }
-                return h;
+                result = IR_Collect.MFT.NativeMethods.NtCreateFile(out h, access, ref a, out io, IntPtr.Zero, 0, share, 1, options, IntPtr.Zero, 0);
+                if (result == 0 && h != null && !h.IsInvalid) return h;
+                if (h != null) h.Dispose();
+                if (result == 0) result = 0xC0000001;
+                return null;
             }
-            finally { if (name != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeHGlobal(name); if (text != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeHGlobal(text); }
+            finally
+            {
+                if (added) root.DangerousRelease();
+                if (unicode != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeHGlobal(unicode);
+                if (text != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeHGlobal(text);
+            }
+        }
+        private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenModuleHandleRaw(string path, bool component, out string status, out uint result, bool metadataOnly, bool allowShareWrite, uint objectFlags)
+        {
+            status = "Unreadable";
+            uint share = (component || metadataOnly) ? 7u : (allowShareWrite ? 3u : 1u);
+            var h = NtOpenModule(null, @"\??\" + path, (component || metadataOnly) ? 0x100080u : 0x80100000u, share, component ? 0x204020u : 0x60u, objectFlags, out result);
+            if (h == null) { if (result != 0xC0000001) status = ModuleOpenStatus(result); return null; }
+            try { if (!ValidModuleFinalPath(ModuleFinalPath(h) + (component ? @"\" : "")) || (!component && ModuleNameSurrogate(ModuleTag(h).Tag))) { status = "Redirected-NotRead"; h.Dispose(); return null; } }
+            catch { h.Dispose(); throw; }
+            return h;
         }
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         internal struct ModuleIdentity

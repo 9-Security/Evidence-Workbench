@@ -1619,6 +1619,9 @@ namespace IR_Collect
                 if (!string.IsNullOrWhiteSpace(c.CollectionCoverage.CollectionModeProfile))
                     sb.AppendLine("- Collection mode profile: " + CollectionModeProfileHelper.Normalize(c.CollectionCoverage.CollectionModeProfile));
                 sb.AppendLine("- Output target class: " + (string.IsNullOrWhiteSpace(c.CollectionCoverage.OutputTargetClass) ? "unknown" : c.CollectionCoverage.OutputTargetClass));
+                if (!string.IsNullOrWhiteSpace(c.CollectionCoverage.OutputAccessProtection))
+                    sb.AppendLine("- Output access protection: " + c.CollectionCoverage.OutputAccessProtection +
+                        (string.IsNullOrWhiteSpace(c.CollectionCoverage.OutputAccessWarning) ? "" : " (" + c.CollectionCoverage.OutputAccessWarning + ")"));
                 sb.AppendLine("- Operator acknowledged live-response risks: " + (c.CollectionCoverage.OperatorAcknowledgedRisks ? "yes" : "no"));
                 if (c.CollectionCoverage.RestrictedSteps != null && c.CollectionCoverage.RestrictedSteps.Count > 0)
                     sb.AppendLine("- Restricted steps: " + string.Join(", ", c.CollectionCoverage.RestrictedSteps.ToArray()));
@@ -2267,6 +2270,9 @@ namespace IR_Collect
                 if (!string.IsNullOrWhiteSpace(c.CollectionCoverage.CollectionModeProfile))
                     sb.AppendLine("<p><b>Collection mode profile:</b> " + EscapeHtml(CollectionModeProfileHelper.Normalize(c.CollectionCoverage.CollectionModeProfile)) + "</p>");
                 sb.AppendLine("<p><b>Output target class:</b> " + EscapeHtml(string.IsNullOrWhiteSpace(c.CollectionCoverage.OutputTargetClass) ? "unknown" : c.CollectionCoverage.OutputTargetClass) + "</p>");
+                if (!string.IsNullOrWhiteSpace(c.CollectionCoverage.OutputAccessProtection))
+                    sb.AppendLine("<p><b>Output access protection:</b> " + EscapeHtml(c.CollectionCoverage.OutputAccessProtection +
+                        (string.IsNullOrWhiteSpace(c.CollectionCoverage.OutputAccessWarning) ? "" : " (" + c.CollectionCoverage.OutputAccessWarning + ")")) + "</p>");
                 sb.AppendLine("<p><b>Operator acknowledged live-response risks:</b> " + (c.CollectionCoverage.OperatorAcknowledgedRisks ? "yes" : "no") + "</p>");
                 if (c.CollectionCoverage.RestrictedSteps != null && c.CollectionCoverage.RestrictedSteps.Count > 0)
                     sb.AppendLine("<p><b>Restricted steps:</b> " + EscapeHtml(string.Join(", ", c.CollectionCoverage.RestrictedSteps.ToArray())) + "</p>");

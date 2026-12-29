@@ -185,6 +185,8 @@ namespace IR_Collect.Analysis
             d.CollectionModeProfile = src.CollectionModeProfile;
             d.OperatorAcknowledgedRisks = src.OperatorAcknowledgedRisks;
             d.OutputTargetClass = src.OutputTargetClass;
+            d.OutputAccessProtection = src.OutputAccessProtection;
+            d.OutputAccessWarning = src.OutputAccessWarning;
             d.RestrictedSteps = src.RestrictedSteps != null ? new List<string>(src.RestrictedSteps) : new List<string>();
             d.SkippedByProfile = src.SkippedByProfile != null ? new List<string>(src.SkippedByProfile) : new List<string>();
             d.Steps = new List<CollectionCoverageStep>();
