@@ -405,6 +405,8 @@ namespace IR_Collect.Tests
             failed += RunOne("JumpPropertyStore", JumpPropertyStore, sb) ? 0 : 1;
             failed += RunOne("JumpUnpaddedLastSector", JumpUnpaddedLastSector, sb) ? 0 : 1;
             failed += RunOne("JumpPartialDirectorySector", JumpPartialDirectorySector, sb) ? 0 : 1;
+            failed += RunOne("JumpPropertyStoreEdges", JumpPropertyStoreEdges, sb) ? 0 : 1;
+            failed += RunOne("JumpPartialMiniFatSector", JumpPartialMiniFatSector, sb) ? 0 : 1;
             failed += RunOne("JumpTreeIntake", JumpTreeIntake, sb) ? 0 : 1;
             failed += RunOne("JumpFileTimes", JumpFileTimes, sb) ? 0 : 1;
             failed += RunOne("TreeTask_EncodingsAndMetadata", TreeTask_EncodingsAndMetadata, sb) ? 0 : 1;
