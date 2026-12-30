@@ -147,8 +147,17 @@ namespace IR_Collect.Analysis
                 int chars = BitConverter.ToUInt16(data, start + fixedSize - 2);
                 offset += fixedSize + chars * 2 + (version == 1 ? 0 : 4);
                 if (offset > data.Length) { Report("truncated entries", count - index); break; }
+                // An entry whose fixed fields and name are whole is kept even when its property store is unreadable;
+                // the entries after it cannot be located and stop there.
+                bool storeLost = version > 1 && !SkipPropertyStore(data, ref offset);
+                if (storeLost) Report("unreadable property store");
                 uint number = BitConverter.ToUInt32(data, start + 88);
-                if (!seen.Add(number)) { Report("duplicate entry number"); continue; }
+                if (!seen.Add(number))
+                {
+                    Report("duplicate entry number");
+                    if (storeLost) { Report("truncated entries", count - index - 1); break; }
+                    continue;
+                }
                 var entry = Numbered(number);
                 ReadMetadata(data, start, version, entry);
                 string path = Cap(Encoding.Unicode.GetString(data, start + fixedSize, chars * 2).TrimEnd('\0'), entry);
@@ -171,8 +180,26 @@ namespace IR_Collect.Analysis
                 }
                 else if (!string.Equals(path, target, StringComparison.OrdinalIgnoreCase) && path.Length > 0)
                     entry.Fields["DestListPath"] = path;
+                if (storeLost) entry.Note += "; property store unreadable";
                 Entries.Add(entry);
+                if (storeLost) { Report("truncated entries", count - index - 1); break; }
             }
+        }
+
+        // Windows 10/11 DestList entries end with a 4-byte size; when it is not zero, a serialized property store
+        // ("1SPS" after its first 4-byte storage size) of that many bytes follows and is skipped. Without that
+        // signature the field is taken as older layouts use it and the next entry follows directly, as before.
+        // False when a property store's size is under 8 or runs past the stream, so no later entry is misread.
+        private static bool SkipPropertyStore(byte[] data, ref int offset)
+        {
+            uint size = BitConverter.ToUInt32(data, offset - 4);
+            if (size == 0) return true;
+            bool signed = data.Length - offset >= 8 && data[offset + 4] == 0x31 && data[offset + 5] == 0x53 &&
+                data[offset + 6] == 0x50 && data[offset + 7] == 0x53;
+            if (!signed) return true;
+            if (size < 8 || size > (uint)(data.Length - offset)) return false;
+            offset += (int)size;
+            return true;
         }
 
         private static void ReadMetadata(byte[] data, int start, uint version, TreeJumpDestination entry)

@@ -99,6 +99,9 @@ namespace IR_Collect.Collectors
             private int sectorSize;
             private int miniSectorSize;
             private int totalSectors;
+            // Bytes of a final sector the file does not fill: Windows writes Jump Lists without padding the last
+            // sector, so a stream may end inside it. Only stream data chains read it, and only the bytes present.
+            private int trailingBytes;
             private uint miniStreamCutoff;
 
             public Reader(byte[] data, OleCompoundFileResult result)
@@ -132,8 +135,7 @@ namespace IR_Collect.Collectors
                 totalSectors = (data.Length - sectorSize) / sectorSize;
                 if (totalSectors <= 0)
                     throw new InvalidDataException("CFB contains no sectors.");
-                if ((data.Length - sectorSize) % sectorSize != 0)
-                    Warn("CFB has a truncated trailing sector.");
+                trailingBytes = (data.Length - sectorSize) % sectorSize;
 
                 uint numberOfDirectorySectors = ReadUInt32(0x28);
                 uint numberOfFatSectors = ReadUInt32(0x2C);
@@ -177,7 +179,7 @@ namespace IR_Collect.Collectors
                         Warn("CFB root mini stream exceeds the supported size limit.");
                     else
                         rootMiniStream = ReadFatChain(root.StartSector, (long)root.StreamSize,
-                            MaxAggregateStreamBytes, "root mini stream");
+                            MaxAggregateStreamBytes, "root mini stream", true);
                 }
 
                 int aggregateBytes = 0;
@@ -203,7 +205,7 @@ namespace IR_Collect.Collectors
                             rootMiniStream, "stream '" + SafeName(entry.Name) + "'");
                     else
                         streamData = ReadFatChain(entry.StartSector, (long)entry.StreamSize,
-                            MaxSingleStreamBytes, "stream '" + SafeName(entry.Name) + "'");
+                            MaxSingleStreamBytes, "stream '" + SafeName(entry.Name) + "'", true);
 
                     aggregateBytes += streamData.Length;
                     result.Streams.Add(new OleCompoundStream { Name = entry.Name, Data = streamData });
@@ -322,7 +324,10 @@ namespace IR_Collect.Collectors
                 }
             }
 
-            private byte[] ReadFatChain(uint startSector, long expectedBytes, int maxBytes, string label)
+            // Only stream data (allowTrailing) may end in the partial final sector; the directory and mini FAT must
+            // come from whole sectors.
+            private byte[] ReadFatChain(uint startSector, long expectedBytes, int maxBytes, string label,
+                bool allowTrailing = false)
             {
                 if (expectedBytes == 0)
                     return new byte[0];
@@ -335,7 +340,8 @@ namespace IR_Collect.Collectors
                 {
                     if (sid == EndOfChain)
                         break;
-                    if (!IsNormalSector(sid) || sid >= fat.Count)
+                    bool trailing = allowTrailing && trailingBytes > 0 && sid == (uint)totalSectors && sid < fat.Count;
+                    if (!trailing && (!IsNormalSector(sid) || sid >= fat.Count))
                     {
                         Warn("CFB " + label + " chain references an invalid sector.");
                         break;
@@ -346,13 +352,20 @@ namespace IR_Collect.Collectors
                         break;
                     }
 
-                    int offset = SectorOffset(sid);
+                    int offset = trailing ? (totalSectors + 1) * sectorSize : SectorOffset(sid);
                     int take = sectorSize;
                     if (expectedBytes >= 0)
                         take = (int)Math.Min(take, expectedBytes - output.Length);
                     take = (int)Math.Min(take, maxBytes - output.Length);
                     if (take <= 0)
                         break;
+                    if (trailing && take > trailingBytes)
+                    {
+                        // The stream needs more of the final sector than the file holds.
+                        Warn("CFB has a truncated trailing sector.");
+                        output.Write(data, offset, trailingBytes);
+                        break;
+                    }
                     output.Write(data, offset, take);
                     if (expectedBytes >= 0 && output.Length >= expectedBytes)
                         break;
