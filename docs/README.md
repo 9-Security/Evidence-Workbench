@@ -182,6 +182,7 @@ publish_release.bat REM 正式版建置、封裝；加 -Publish 可上傳 GitHub
 
 ## 最近更新 (Recent Updates)
 
+- **v0.33.0（2026-12-31）**：現場收集的捷徑與 Jump List 也成為 facts，`GH-USB-001` 適用於現場收集；離線登錄檔新增 USB 儲存裝置、ReadyBoost 與 SetupAPI 安裝紀錄；以提高權限收集時輸出只有系統管理員能讀，來源複製不跟隨連結；修正 Windows 10/11 Jump List 條目遺失。CSV 欄位不變，新增 `lnk_files.csv`、`jump_list_files.csv`。
 - **v0.32.0（2026-12-26）**：不需系統管理員，也能從 KAPE、Velociraptor、CyLR 等收集的資料夾或 ZIP 讀出捷徑、Jump List、排程工作、Run 機碼與服務、UserAssist、ShellBags、USN Journal、SAM 帳號、Amcache 與 ShimCache；新增外接媒體（`GH-USB-001`）與反鑑識工具（`GH-ANTIFOR-001`）規則；暫存資料夾刪除改為以 handle 固定路徑。CSV 欄位不變，`summary_v3` 新增選用的 `windows_host`。
 - **v0.31.1（2026-12-19）**：特製或損壞的 Jump List 檔案不再使收集停滯。欄位與 schema 不變。
 - **v0.31.0（2026-12-19）**：以系統管理員分析時不再改動證據的登錄檔；收集時不連線到證據指定的網路位置；新增側載模組、私有位址連線、隱藏 Run 項目與假冒資安產品規則；收集被鎖定的 Amcache 與各程序載入的模組；修正 Velociraptor ZIP 遺漏事件記錄與 Windows 7 ShimCache。既有 CSV 欄位與 JSON schema 不變，新增 `loaded_modules.csv`。
