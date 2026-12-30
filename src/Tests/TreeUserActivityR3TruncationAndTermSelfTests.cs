@@ -33,6 +33,7 @@ namespace IR_Collect.Tests
             string volOver = new string('v', 1024) + @"\..\x";
             string uriOver = "https://example.test/" + new string('u', 1024);
             string exact1024 = new string('z', 1024);
+            string exact255 = new string('w', 255);
 
             byte[] asciiOverItem = TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, asciiOver);
             byte[] utf16OverItem = TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "LONGB~1", utf16Over, 9);
@@ -80,7 +81,8 @@ namespace IR_Collect.Tests
             //   0: truncated ASCII short name -> 0: ChildA -> 0: GrandA
             //   1: truncated UTF-16 long name -> 0: ChildB -> 0: GrandB
             //   2: truncated delegate -> 0: ChildD
-            //   3: exact 1,024-char long name (positive control) -> 0: ExactChild
+            //   3: exact 1,024-char long name (decoded whole, but over the 255-char Windows name limit) -> 0: ExactChild
+            //   4: exact 255-char long name (positive control) -> 0: Exact255Child
             bag.AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildRootFolderItem(new Guid("20D04FE0-3AEA-1069-A2D8-08002B30309D"))));
             SyntheticRegfKey kComp = bag.AddSubkey("0");
             kComp.AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildVolumeItem(0x2F, @"C:\")));
@@ -101,6 +103,9 @@ namespace IR_Collect.Tests
 
             kC.AddValue(SyntheticRegfValue.Binary("3", exact1024Item));
             kC.AddSubkey("3").AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "EXCHILD", "ExactChild", 9)));
+
+            kC.AddValue(SyntheticRegfValue.Binary("4", TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "EXACT2~1", exact255, 9)));
+            kC.AddSubkey("4").AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "EX255C~1", "Exact255Child", 9)));
 
             // 1: Network ->
             //   0: truncated 0xC3 network location -> 0: ChildN
@@ -142,12 +147,19 @@ namespace IR_Collect.Tests
                 !spGrandB.EndsWith(@"\ChildB\GrandB", StringComparison.Ordinal))
                 return LogFailCheck(log, "R3TruncShellPathText", "spA=" + spGrandA + ", spB=" + spGrandB);
 
-            // Boundary positive controls: exact 1,024-char segment and its child DO get Path entities.
+            // An exact 1,024-char segment is decoded whole (full text in ShellPath) but is no valid Windows name (over
+            // 255 characters), so it and its child get no Path; an exact 255-char segment and its child do.
             Fact exactFact = FindBagFactByBagPath(bags, @"0\0\3");
             Fact exactChild = FindBagFactByBagPath(bags, @"0\0\3\0");
-            if (exactFact == null || TaskEntity(exactFact, "Path") != (@"C:\" + exact1024) ||
-                exactChild == null || TaskEntity(exactChild, "Path") != (@"C:\" + exact1024 + @"\ExactChild"))
-                return LogFailCheck(log, "R3TruncExact1024Bag", "exact 1024-char segment lost Path entity");
+            if (exactFact == null || TaskEntity(exactFact, "Path") != null ||
+                ExtractBagDetail(exactFact, "ShellPath") != (@"My Computer\C:\" + exact1024) ||
+                exactChild == null || TaskEntity(exactChild, "Path") != null)
+                return LogFailCheck(log, "R3TruncExact1024Bag", "exact 1024-char segment got a Path entity or lost its ShellPath text");
+            Fact exact255Fact = FindBagFactByBagPath(bags, @"0\0\4");
+            Fact exact255Child = FindBagFactByBagPath(bags, @"0\0\4\0");
+            if (exact255Fact == null || TaskEntity(exact255Fact, "Path") != (@"C:\" + exact255) ||
+                exact255Child == null || TaskEntity(exact255Child, "Path") != (@"C:\" + exact255 + @"\Exact255Child"))
+                return LogFailCheck(log, "R3TruncExact255Bag", "exact 255-char segment lost Path entity");
 
             return true;
         }

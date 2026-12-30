@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using IR_Collect.Analysis.Correlation;
+using IR_Collect.Utils;
 using IR_Collect.Utils.ShellItems;
 
 namespace IR_Collect.Analysis
@@ -69,6 +70,7 @@ namespace IR_Collect.Analysis
             internal string LastFsPath;
             internal string LastUri;
             internal string LastServer;
+            internal bool LastServerRejected;
             internal int Segments;
             internal bool Truncated;
             internal bool Trailing;
@@ -135,7 +137,8 @@ namespace IR_Collect.Analysis
                 result.FileSystemPath = state.LastFsPath;
             if (result.Complete && !result.HasUnknownSegment && result.DecodedSegments > 0)
             {
-                bool displayUsable = state.DisplaySafe && (!result.Tainted || state.AllowlistedKindsOnly);
+                // A server root refused by ServerRootOf leaves no candidate, as when the final validator refuses one.
+                bool displayUsable = state.DisplaySafe && (!result.Tainted || state.AllowlistedKindsOnly) && !state.LastServerRejected;
                 result.PathCandidate = ChooseCandidate(result, displayUsable);
                 result.PathRejected = result.PathCandidate == null;
             }
@@ -191,7 +194,9 @@ namespace IR_Collect.Analysis
                 state.AllowlistedKindsOnly = state.AllowlistedKindsOnly && IsAllowlistedKind(dec.Kind);
                 state.LastFsPath = Append(frame, dec, safeSegment, ref state.Truncated);
                 state.SawZip = state.SawZip || frame.InsideZip || dec.Kind == ShellItemKind.ZipContents;
-                state.LastServer = dec.Kind == ShellItemKind.NetworkLocation && cleanBefore ? ServerRootOf(frame, dec, safeSegment) : null;
+                bool serverRejected = false;
+                state.LastServer = dec.Kind == ShellItemKind.NetworkLocation && cleanBefore ? ServerRootOf(frame, dec, safeSegment, out serverRejected) : null;
+                state.LastServerRejected = serverRejected;
                 if (state.Truncated) { state.Stop = "path is longer than " + MaxPathChars.ToString(CultureInfo.InvariantCulture) + " characters"; return; }
             }
         }
@@ -224,17 +229,22 @@ namespace IR_Collect.Analysis
                 segment.IndexOf('\uFFFD') < 0 && HasUriScheme(segment);
         }
 
-        // ShellBags treats a network location without a share ("\\server" or "server") as a clean network container: it
-        // has no file system path yet, but a clean start for one. ResolveShellBagPathState decides that; this only
-        // rechecks the name and returns it as "\\server". Called after Append, so frame holds the state after this item.
-        private static string ServerRootOf(TreeRegistryFacts.BagFrame frame, ShellItemDecodeResult dec, string segment)
+        // ShellBags treats a network location without a share ("\\server" or a bare name) as a clean network container:
+        // it has no file system path yet, but a clean start for one. ResolveShellBagPathState decides that; a bare name
+        // there need only be a valid name, so this route checks the server itself before returning it as "\\server":
+        // it must be a host name or canonical IPv4 address (PathNameRules.IsHostName), else rejected is set and the list
+        // gets no Path. Called after Append, so frame holds the state after this item.
+        private static string ServerRootOf(TreeRegistryFacts.BagFrame frame, ShellItemDecodeResult dec, string segment, out bool rejected)
         {
+            rejected = false;
             if (segment == null || frame.PathTainted || frame.FsPath != null || !frame.CanStartFsPath ||
                 !dec.FileSystemEligible || dec.Truncated || dec.HasControlChar) return null;
             string server = segment.StartsWith("\\\\", StringComparison.Ordinal) ? segment.Substring(2) : segment;
-            if (server.Length == 0) return null;
-            if (server == "." || server == ".." || server.IndexOf('\\') >= 0 || server.IndexOf('/') >= 0 ||
-                server.IndexOf(':') >= 0 || server.IndexOf('\uFFFD') >= 0) return null;
+            if (!PathNameRules.IsHostName(server))
+            {
+                rejected = true;
+                return null;
+            }
             return "\\\\" + server;
         }
 

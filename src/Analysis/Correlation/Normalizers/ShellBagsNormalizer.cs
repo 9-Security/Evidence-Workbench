@@ -36,21 +36,26 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
                 fact.RawRef = ArtifactNames.ShellBagsCsv + ":" + (i + 2);
                 fact.ParseLevel = FactProvenanceMetadata.StructuredParseLevel;
 
+                // DecodedPath is display text only (see BoundDecodedPath): it goes into Details and a DecodedPath entity,
+                // never into a Path entity.
+                string shownPath = BoundDecodedPath(decodedPath);
                 var details = new System.Text.StringBuilder();
+                if (shownPath.Length > 0)
+                    details.Append("DecodedPath=").Append(shownPath.Replace(';', ',')).Append("; ");
                 if (!string.IsNullOrWhiteSpace(bagPath))
-                    details.Append("BagPath=").Append(bagPath.Trim()).Append("; ");
+                    details.Append("BagPath=").Append(DetailField(bagPath)).Append("; ");
                 if (!string.IsNullOrWhiteSpace(regKey))
-                    details.Append("RegistryKey=").Append(regKey.Trim()).Append("; ");
+                    details.Append("RegistryKey=").Append(DetailField(regKey)).Append("; ");
                 if (!string.IsNullOrWhiteSpace(valName))
-                    details.Append("ValueName=").Append(valName.Trim()).Append("; ");
+                    details.Append("ValueName=").Append(DetailField(valName)).Append("; ");
                 if (!string.IsNullOrWhiteSpace(mruSlot))
-                    details.Append("MruSlot=").Append(mruSlot.Trim()).Append("; ");
+                    details.Append("MruSlot=").Append(DetailField(mruSlot)).Append("; ");
                 if (!string.IsNullOrWhiteSpace(srcFile))
-                    details.Append("SourceReg=").Append(srcFile.Trim());
+                    details.Append("SourceReg=").Append(DetailField(srcFile));
                 fact.Details = details.ToString().Trim();
 
-                if (!string.IsNullOrWhiteSpace(decodedPath))
-                    fact.AddEntity("Path", decodedPath.Trim());
+                if (shownPath.Length > 0)
+                    fact.AddEntity(DecodedPathEntity, shownPath);
                 if (!string.IsNullOrWhiteSpace(user))
                     fact.AddEntity("User", user.Trim());
                 if (!string.IsNullOrWhiteSpace(sid))
@@ -81,6 +86,28 @@ namespace IR_Collect.Analysis.Correlation.Normalizers
             }
 
             return list;
+        }
+
+        // A CSV column shown in Details: trimmed, control characters replaced, at most 1,024 characters, and ";" made ","
+        // so a crafted value (for example "0; MruSlot=99") cannot add a field of its own.
+        internal static string DetailField(string value)
+        {
+            return TreeRegistryFacts.BoundAndSanitizeWithEllipsis(value.Trim(), 1024).Replace(';', ',');
+        }
+
+        internal const string DecodedPathEntity = "DecodedPath";
+
+        // Same total limit as a tree ShellBags Path (TreeRegistryFacts.MaxTreeAutorunValueChars).
+        internal const int MaxDecodedPathChars = 8192;
+
+        // The live ShellBagsParser is a phase-1 name scan: it reads names at a simplified offset, joins only the items it
+        // can read, and a single item can hold '\' itself, so DecodedPath (also in CSVs written by older builds) is not a
+        // reliable hierarchy and never becomes a Path entity. It is kept as display text: trimmed, control and unsafe
+        // characters replaced, and cut to 8,192 characters with "..." at the end.
+        internal static string BoundDecodedPath(string decodedPath)
+        {
+            if (string.IsNullOrWhiteSpace(decodedPath)) return "";
+            return TreeRegistryFacts.BoundAndSanitizeWithEllipsis(decodedPath.Trim(), MaxDecodedPathChars);
         }
     }
 }

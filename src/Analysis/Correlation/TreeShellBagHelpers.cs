@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using IR_Collect.Utils;
 using IR_Collect.Utils.Regf;
 using IR_Collect.Utils.ShellItems;
 
@@ -266,9 +267,11 @@ namespace IR_Collect.Analysis.Correlation
 
             if (frame.FsPath != null)
             {
+                // The name joins a file system Path, so it must be a valid Windows name: no ':' (alternate data
+                // stream look), wildcard, reserved device name or trailing dot or space.
                 if (!dec.FileSystemEligible || dec.Truncated ||
                     dec.Kind == ShellItemKind.Volume || dec.Kind == ShellItemKind.NetworkLocation ||
-                    !IsCleanPathSegment(dec.Segment, dec.HasControlChar))
+                    !IsStrictFsSegment(dec.Segment, dec.HasControlChar))
                 {
                     childPathTainted = true;
                     return;
@@ -360,20 +363,33 @@ namespace IR_Collect.Analysis.Correlation
             int sep = body.IndexOf('\\');
             if (sep <= 0 || sep >= body.Length - 1 || body.IndexOf('\\', sep + 1) >= 0) return false;
 
+            // The server must be a host name or canonical IPv4 address, so device and long-path prefixes ("\\?\C:",
+            // "\\.\pipe") and "server:port" never become a UNC root; the share follows the strict name rules.
             string server = body.Substring(0, sep);
             string share = body.Substring(sep + 1);
-            if (!IsCleanPathSegment(server, false) || !IsCleanPathSegment(share, false)) return false;
+            if (!PathNameRules.IsHostName(server) || !PathNameRules.IsStrictSegment(share)) return false;
 
             cleanUnc = @"\\" + server + "\\" + share;
             return true;
         }
 
+        // A network location without a share lets a later item start a path. "\\server" must name a host (as in a UNC
+        // root); a bare name such as a workgroup or "Microsoft Windows Network" only has to be a strict name (no ':' or
+        // '?', so "evil:80" or "?" never pass), because a ShellBags Path never contains it: only a later UNC root, checked
+        // on its own, gives one. LNK's TreeLnkIdList.ServerRootOf shows a bare container as "\\name" and checks that
+        // name with PathNameRules.IsHostName itself.
         private static bool IsCleanNetworkContainer(string segment, bool hasControlChar)
         {
             if (hasControlChar || string.IsNullOrEmpty(segment) || ShellItemHelpers.ContainsUnsafeChar(segment))
                 return false;
-            string target = segment.StartsWith(@"\\", StringComparison.Ordinal) ? segment.Substring(2) : segment;
-            return IsCleanPathSegment(target, false);
+            if (segment.StartsWith(@"\\", StringComparison.Ordinal))
+                return PathNameRules.IsHostName(segment.Substring(2));
+            return PathNameRules.IsStrictSegment(segment);
+        }
+
+        private static bool IsStrictFsSegment(string segment, bool hasControlChar)
+        {
+            return !hasControlChar && PathNameRules.IsStrictSegment(segment);
         }
 
         private static bool IsCleanPathSegment(string segment, bool hasControlChar)

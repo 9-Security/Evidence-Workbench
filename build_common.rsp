@@ -205,6 +205,7 @@ src\Utils\EventLogSelector.cs
 src\Utils\EventLogSource.cs
 src\Utils\AtomicFile.cs
 src\Utils\ShellBagsParser.cs
+src\Utils\PathNameRules.cs
 src\AssemblyInfo.cs
 src\ArtifactNames.cs
 src\ConfigManager.cs
@@ -290,6 +291,7 @@ src\Tests\TreeUserActivityR2TestHelpers.cs
 src\Tests\TreeUserActivityIntakeAndUserAssistSelfTests.cs
 src\Tests\TreeUserActivityShellItemSelfTests.cs
 src\Tests\TreeUserActivityShellBagsAndCacheSelfTests.cs
+src\Tests\TreeShellBagPathRulesSelfTests.cs
 src\Tests\TreeUserActivityReplayAndCacheSelfTests.cs
 src\Tests\TreeUserActivityR2DecoderSelfTests.cs
 src\Tests\TreeUserActivityR2BagAndSecuritySelfTests.cs

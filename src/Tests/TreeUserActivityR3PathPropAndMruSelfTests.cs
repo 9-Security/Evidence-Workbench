@@ -27,10 +27,10 @@ namespace IR_Collect.Tests
         private static bool VerifyR3TotalPathLengthLimit(string root, StringBuilder log)
         {
             // Build a valid nested hierarchy under My Computer -> C:\:
-            //   Level 1..8: eight 1,000-char valid BEEF0004 segments -> FsPath length = 3 + 1000 + 7*1001 = 8010
-            //   Level 9: 181-char valid segment -> FsPath length = 8010 + 1 + 181 = 8192 (exact boundary: HAS Path!)
-            //   Level 10: "OverLimit" -> FsPath would be 8202 > 8192 (first fact over limit: NO Path, bounded ShellPath)
-            //   Level 11: "ChildBelowOver" -> descendant of tainted parent: NO Path, bounded ShellPath
+            //   Level 1..31: 255-char valid BEEF0004 segments (the Windows name limit) -> FsPath length = 3 + 255 + 30*256 = 7938
+            //   Level 32: 253-char valid segment -> FsPath length = 7938 + 1 + 253 = 8192 (exact boundary: HAS Path!)
+            //   Level 33: "OverLimit" -> FsPath would be 8202 > 8192 (first fact over limit: NO Path, bounded ShellPath)
+            //   Level 34: "ChildBelowOver" -> descendant of tainted parent: NO Path, bounded ShellPath
             var uc = new SyntheticRegfBuilder();
             SyntheticRegfKey bag = uc.Root.EnsurePath(@"Local Settings\Software\Microsoft\Windows\Shell\BagMRU");
             bag.AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildRootFolderItem(new Guid("20D04FE0-3AEA-1069-A2D8-08002B30309D"))));
@@ -39,63 +39,64 @@ namespace IR_Collect.Tests
             SyntheticRegfKey cur = kComp.AddSubkey("0");
 
             var expectedPath = new StringBuilder(@"C:\");
-            string bpPrefix = @"0\0";
-            for (int level = 1; level <= 8; level++)
+            string bpLast255 = @"0\0";
+            for (int level = 1; level <= 31; level++)
             {
-                string seg = "L" + level + "_" + new string((char)('a' + level - 1), 997);
+                string prefix = "L" + level + "_";
+                string seg = prefix + new string((char)('a' + (level - 1) % 26), 255 - prefix.Length);
                 cur.AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "SEG" + level + "~1", seg, 9)));
                 cur = cur.AddSubkey("0");
                 if (level > 1) expectedPath.Append('\\');
                 expectedPath.Append(seg);
-                bpPrefix += @"\0";
+                bpLast255 += @"\0";
             }
 
-            // Level 9: brings FsPath to exact 8,192 chars (DisplayPath with "My Computer\" is 8,204 -> cut with "...").
-            string seg9 = "L9_" + new string('i', 178);
-            cur.AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "SEG9~1", seg9, 9)));
+            // Level 32: brings FsPath to exact 8,192 chars (DisplayPath with "My Computer\" is 8,204 -> cut with "...").
+            string segBoundary = "L32_" + new string('i', 249);
+            cur.AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "SEG32~1", segBoundary, 9)));
             cur = cur.AddSubkey("0");
-            expectedPath.Append('\\').Append(seg9);
-            string bpLevel9 = bpPrefix + @"\0";
+            expectedPath.Append('\\').Append(segBoundary);
+            string bpBoundary = bpLast255 + @"\0";
 
-            // Level 10: first fact over 8,192 chars.
+            // Level 33: first fact over 8,192 chars.
             cur.AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "OVERLIM", "OverLimit", 9)));
             cur = cur.AddSubkey("0");
-            string bpLevel10 = bpLevel9 + @"\0";
+            string bpOverLimit = bpBoundary + @"\0";
 
-            // Level 11: child below the first over-limit fact.
+            // Level 34: child below the first over-limit fact.
             cur.AddValue(SyntheticRegfValue.Binary("0", TreeUserActivityTestHelpers.BuildFileEntryItem(0x31, "BELOWOV", "ChildBelowOver", 9)));
-            string bpLevel11 = bpLevel10 + @"\0";
+            string bpBelowOver = bpOverLimit + @"\0";
 
             List<Fact> bags = BuildShellBagFactsForTest(root, uc, "r3_pathlen_UsrClass.dat");
 
-            Fact f8 = FindBagFactByBagPath(bags, bpPrefix);
-            Fact f9 = FindBagFactByBagPath(bags, bpLevel9);
-            Fact f10 = FindBagFactByBagPath(bags, bpLevel10);
-            Fact f11 = FindBagFactByBagPath(bags, bpLevel11);
+            Fact fLast255 = FindBagFactByBagPath(bags, bpLast255);
+            Fact fBoundary = FindBagFactByBagPath(bags, bpBoundary);
+            Fact fOverLimit = FindBagFactByBagPath(bags, bpOverLimit);
+            Fact fBelowOver = FindBagFactByBagPath(bags, bpBelowOver);
 
-            string p8 = TaskEntity(f8, "Path");
-            string p9 = TaskEntity(f9, "Path");
-            string p10 = TaskEntity(f10, "Path");
-            string p11 = TaskEntity(f11, "Path");
-            string sp9 = ExtractBagDetail(f9, "ShellPath");
-            string sp10 = ExtractBagDetail(f10, "ShellPath");
-            string sp11 = ExtractBagDetail(f11, "ShellPath");
+            string pLast255 = TaskEntity(fLast255, "Path");
+            string pBoundary = TaskEntity(fBoundary, "Path");
+            string pOverLimit = TaskEntity(fOverLimit, "Path");
+            string pBelowOver = TaskEntity(fBelowOver, "Path");
+            string spBoundary = ExtractBagDetail(fBoundary, "ShellPath");
+            string spOverLimit = ExtractBagDetail(fOverLimit, "ShellPath");
+            string spBelowOver = ExtractBagDetail(fBelowOver, "ShellPath");
 
             bool ok = expectedPath.Length == 8192 &&
-                f8 != null && p8 != null && p8.Length == 8010 &&
-                f9 != null && p9 == expectedPath.ToString() && p9.Length == 8192 && !p9.EndsWith("...", StringComparison.Ordinal) &&
-                sp9 != null && sp9.Length == 8192 && sp9.EndsWith("...", StringComparison.Ordinal) &&
-                f10 != null && p10 == null &&
-                sp10 != null && sp10.Length == 8192 && sp10.EndsWith("...", StringComparison.Ordinal) &&
-                f11 != null && p11 == null &&
-                sp11 != null && sp11.Length == 8192 && sp11.EndsWith("...", StringComparison.Ordinal);
+                fLast255 != null && pLast255 != null && pLast255.Length == 7938 &&
+                fBoundary != null && pBoundary == expectedPath.ToString() && pBoundary.Length == 8192 && !pBoundary.EndsWith("...", StringComparison.Ordinal) &&
+                spBoundary != null && spBoundary.Length == 8192 && spBoundary.EndsWith("...", StringComparison.Ordinal) &&
+                fOverLimit != null && pOverLimit == null &&
+                spOverLimit != null && spOverLimit.Length == 8192 && spOverLimit.EndsWith("...", StringComparison.Ordinal) &&
+                fBelowOver != null && pBelowOver == null &&
+                spBelowOver != null && spBelowOver.Length == 8192 && spBelowOver.EndsWith("...", StringComparison.Ordinal);
             if (!ok)
                 return LogFailCheck(log, "R3TotalPathLength",
-                    "p8Len=" + (p8 != null ? p8.Length : -1) +
-                    ", p9Len=" + (p9 != null ? p9.Length : -1) +
-                    ", p10=" + (p10 ?? "<null>") +
-                    ", p11=" + (p11 ?? "<null>") +
-                    ", sp10Len=" + (sp10 != null ? sp10.Length : -1));
+                    "pLast255Len=" + (pLast255 != null ? pLast255.Length : -1) +
+                    ", pBoundaryLen=" + (pBoundary != null ? pBoundary.Length : -1) +
+                    ", pOverLimit=" + (pOverLimit ?? "<null>") +
+                    ", pBelowOver=" + (pBelowOver ?? "<null>") +
+                    ", spOverLimitLen=" + (spOverLimit != null ? spOverLimit.Length : -1));
             return true;
         }
 

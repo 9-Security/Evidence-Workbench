@@ -490,6 +490,9 @@ namespace IR_Collect.Utils
             public string ParserNote;
         }
 
+        internal const string UndecodedItemAfterNameNote =
+            "Shell item list has an undecoded, truncated or incomplete item after a decoded name; DecodedPath left empty so the names are not joined into a parent/child path.";
+
         internal static DecodeResult DecodeShellItemBlob(byte[] data)
         {
             var res = new DecodeResult();
@@ -501,6 +504,12 @@ namespace IR_Collect.Utils
 
             var parts = new List<string>();
             var notes = new List<string>();
+            // An item without a readable name after a decoded name would make the join claim a parent/child link
+            // that is not in the evidence ("Windows" + <skipped> + "Tasks" -> "Windows\Tasks"), so such a list gets no
+            // DecodedPath. Undecoded root items before the first name only shorten the path.
+            bool gapAfterName = false;
+            bool terminated = false;
+            bool truncated = false;
             int pos = 0;
             while (pos + 2 < data.Length)
             {
@@ -508,12 +517,15 @@ namespace IR_Collect.Utils
                 if (size <= 2)
                 {
                     pos += 2;
-                    if (size == 0) break;
+                    if (size == 0) { terminated = true; break; }
+                    if (parts.Count > 0) gapAfterName = true;
                     continue;
                 }
                 if (pos + size > data.Length)
                 {
                     notes.Add("Truncated shell item (declared size exceeds buffer); partial decode.");
+                    if (parts.Count > 0) gapAfterName = true;
+                    truncated = true;
                     break;
                 }
                 int end = pos + size;
@@ -523,12 +535,20 @@ namespace IR_Collect.Utils
                 TryDecodeOneItem(data, pos, end, type, out seg, out n);
                 if (!string.IsNullOrEmpty(seg))
                     parts.Add(seg);
+                else if (parts.Count > 0)
+                    gapAfterName = true;
                 if (!string.IsNullOrEmpty(n))
                     notes.Add(n);
                 pos = end;
             }
 
-            if (parts.Count > 0)
+            // One or two bytes left that are not a zero terminator: an incomplete item header after the last name.
+            if (!terminated && !truncated && parts.Count > 0 && pos < data.Length &&
+                (data.Length - pos == 1 || data[pos] != 0 || data[pos + 1] != 0))
+                gapAfterName = true;
+            if (gapAfterName)
+                notes.Add(UndecodedItemAfterNameNote);
+            else if (parts.Count > 0)
                 res.Path = string.Join("\\", parts.ToArray());
             if (notes.Count > 0)
                 res.ParserNote = string.Join(" ", notes.ToArray());

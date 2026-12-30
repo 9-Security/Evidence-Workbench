@@ -7,6 +7,7 @@
 
 ## [Unreleased]
 
+- **ShellBags 路徑檢查**：ShellBags 的 `Path` 改用與捷徑相同的嚴格名稱規則：UNC 伺服器須為主機名稱或標準 IPv4（`\\?\C:`、`\\.\pipe\x`、`\\evil:80\share`、`\\2130706433\s` 與只有 `\\?`、`\\evil:80` 的網路位置不再產生 `Path`），資料夾與檔案名稱不得含 `:`（如 `report.txt:payload`）、萬用字元或保留字元、DOS 裝置名稱或以空白、句點結尾；裝置名稱另含 `CONIN$`、`CONOUT$`（捷徑同樣適用）；現場收集 `shellbags.csv` 的 `DecodedPath`（第一階段名稱掃描）不再產生 `Path` entity，改為 `Details` 的 `DecodedPath=` 與 `DecodedPath` entity（截至 8,192 字元，舊版產生的 CSV 亦同），名稱之後有無法解碼、被截斷或不完整的項目時留空（不再把不相鄰的名稱接成路徑）；tree ShellBags 的 `ShellPath` 文字不變。Fact Store 規則版本升至 25。
 - **暫存資料夾權限**：解壓、分析、登錄 Hive 複本與 ESE 暫存資料夾在支援持久權限的磁碟區（NTFS/ReFS）會驗證私人 DACL，僅允許目前使用者、SYSTEM 與 Administrators 存取。FAT/exFAT 無法保護複本，程式會警告。若 TEMP 或上層資料夾的權限可能讓其他帳戶替換暫存路徑，程式會警告並繼續執行。這是已知限制。為獲得完整保護，請將 TEMP 設為私人資料夾，例如使用者預設的暫存資料夾。
 - **案卷載入**：解壓失敗或名稱衝突時保留既有的 Case_* 資料夾。
 - **暫存資料夾清理**：收集封裝後的暫存資料夾、Fact Store 快取與記憶體分析輸出目錄改用 handle 刪除。遇到重新解析點時停止清理並警告，保留連結。
