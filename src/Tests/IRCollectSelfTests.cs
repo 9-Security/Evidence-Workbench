@@ -468,6 +468,9 @@ namespace IR_Collect.Tests
             failed += RunOne("TreeUserActivity_ShellItemMalformedNeverThrows", TreeUserActivity_ShellItemMalformedNeverThrows, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_ShellItemCdBurnAndNames", TreeUserActivity_ShellItemCdBurnAndNames, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_BagMruWalkAndLimits", TreeUserActivity_BagMruWalkAndLimits, sb) ? 0 : 1;
+            failed += RunOne("TreeShellBags_strict_fs_segments", TreeShellBags_strict_fs_segments, sb) ? 0 : 1;
+            failed += RunOne("TreeShellBags_strict_unc_roots", TreeShellBags_strict_unc_roots, sb) ? 0 : 1;
+            failed += RunOne("TreeShellBags_live_decoded_path_rules", TreeShellBags_live_decoded_path_rules, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_OneOpenReplayAndCache", TreeUserActivity_OneOpenReplayAndCache, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_R2_ShellItemReviewAndNewLayouts", TreeUserActivity_R2_ShellItemReviewAndNewLayouts, sb) ? 0 : 1;
             failed += RunOne("TreeUserActivity_R2_UserAssistGuid1980AndSanitize", TreeUserActivity_R2_UserAssistGuid1980AndSanitize, sb) ? 0 : 1;
@@ -8077,7 +8080,9 @@ namespace IR_Collect.Tests
                 Fact f = facts[0];
                 if (!string.Equals(f.Action, "FolderBrowsed", StringComparison.Ordinal)) return false;
                 if (!string.Equals(f.Source, ShellBagsNormalizer.SourceName, StringComparison.Ordinal)) return false;
-                bool hasPath = f.EntityRefs != null && f.EntityRefs.Any(e => e != null && e.Type == "Path" && e.Value == "TestPath");
+                // The live DecodedPath is display text only: kept as a DecodedPath entity and in Details, never as Path.
+                bool hasPath = f.EntityRefs != null && f.EntityRefs.Any(e => e != null && e.Type == "DecodedPath" && e.Value == "TestPath") &&
+                    !f.EntityRefs.Any(e => e != null && e.Type == "Path") && f.Details.StartsWith("DecodedPath=TestPath; ", StringComparison.Ordinal);
                 bool hasUser = f.EntityRefs != null && f.EntityRefs.Any(e => e != null && e.Type == "User" && e.Value == "S-1-5-21-1");
                 bool hasSid = f.EntityRefs != null && f.EntityRefs.Any(e => e != null && e.Type == "Sid" && e.Value == "S-1-5-21-1");
                 return hasPath && hasUser && hasSid && FactTimeMetadata.HasUsableTime(f.Time);

@@ -140,7 +140,8 @@ namespace IR_Collect.Tests
                 @"\\a..b\public", @"\\...\public", @"\\.a\s", @"\\a.\s", @"\\2130706433\public", @"\\0x7f000001\s",
                 @"\\127.1\s", @"\\010.0.0.1\s", @"\\1.2.3.256\s", @"\\" + new string('h', 64) + @"\s",
                 @"C:\Users\Alice\NUL.txt", @"C:\Temp\CON", @"C:\Reports\COM1.log", @"C:\x\lpt9", @"C:\x\nul .txt", @"\\srv\aux",
-                "C:\\Reports\\COM\u00B9.txt", "C:\\Temp\\LPT\u00B2", "C:\\Users\\Alice\\com\u00B3.log"
+                "C:\\Reports\\COM\u00B9.txt", "C:\\Temp\\LPT\u00B2", "C:\\Users\\Alice\\com\u00B3.log",
+                @"C:\x\CONIN$", @"C:\x\conout$.log", @"\\srv\CONOUT$"
             }) bad.Add(new KeyValuePair<string, TreeLnkIdListValidator.Route>(p, R));
             foreach (string p in new[] { @"\\srv\share", @"\\?", @"\\a:b", @"\\" })
                 bad.Add(new KeyValuePair<string, TreeLnkIdListValidator.Route>(p, TreeLnkIdListValidator.Route.ServerRoot));
@@ -167,6 +168,7 @@ namespace IR_Collect.Tests
                 new KeyValuePair<string, TreeLnkIdListValidator.Route>(@"C:\x\CONFIG.SYS", R),
                 new KeyValuePair<string, TreeLnkIdListValidator.Route>(@"C:\x\COM10.txt", R),
                 new KeyValuePair<string, TreeLnkIdListValidator.Route>(@"C:\x\nullable.txt", R),
+                new KeyValuePair<string, TreeLnkIdListValidator.Route>(@"C:\x\CONIN$x.txt", R),
                 new KeyValuePair<string, TreeLnkIdListValidator.Route>(@"\\file_srv-01.corp.example", TreeLnkIdListValidator.Route.ServerRoot),
                 new KeyValuePair<string, TreeLnkIdListValidator.Route>("https://example.test/a?b=1#c", TreeLnkIdListValidator.Route.Uri),
                 new KeyValuePair<string, TreeLnkIdListValidator.Route>("ms-settings:network", TreeLnkIdListValidator.Route.Uri),
