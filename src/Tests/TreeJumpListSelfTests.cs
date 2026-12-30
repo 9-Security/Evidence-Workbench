@@ -521,6 +521,60 @@ namespace IR_Collect.Tests
                 compound.Warnings.Any(warning => warning.Contains("directory chain references an invalid sector"));
         }
 
+        private static bool JumpPropertyStoreEdges()
+        {
+            // The last entry's field is not zero but fewer than 8 bytes follow: no store can be there, so it is read as before.
+            var tail = TreeJumpListParser.Parse(LargeJumpContainer(PropertyStoreRecords(new[] { 0, 0, -9 })), true);
+            if (tail.Entries.Count != 3 || tail.Issues.Count != 0) throw new Exception("short tail: " + tail.Note);
+            // A duplicate entry number whose property store is unreadable: the duplicate is dropped and the rest stop.
+            var records = PropertyStoreRecords(new[] { 0, 4200, 0 });
+            int second = 32 + 130 + 2 * PropertyStorePath(0).Length + 4;
+            WriteCfbUInt32(records, second + 88, 1);
+            WriteCfbUInt32(records, second + 130 + 2 * PropertyStorePath(1).Length, 1000000);
+            var dup = TreeJumpListParser.Parse(LargeJumpContainer(records), true);
+            return dup.Entries.Count == 1 && dup.Entries[0].Fields["Path"] == PropertyStorePath(0) &&
+                dup.Issues["duplicate entry number"] == 1 &&
+                dup.Issues["unreadable property store"] == 1 && dup.Issues["truncated entries"] == 1;
+        }
+
+        // The mini FAT (sector 3) sits in a final sector of 64 bytes; DestList lives in the mini stream (sector 2).
+        // Only stream data may end in a partial sector, so the mini FAT is not read and DestList cannot be rebuilt.
+        private static bool JumpPartialMiniFatSector()
+        {
+            var records = new byte[32 + 130 + 8 + 4];
+            WriteCfbUInt32(records, 0, 4);
+            WriteCfbUInt32(records, 4, 1);
+            WriteCfbUInt32(records, 32 + 88, 1);
+            WriteCfbUInt16(records, 32 + 128, 4);
+            Encoding.Unicode.GetBytes(@"E:\m").CopyTo(records, 32 + 130);
+            var file = new byte[512 + 3 * 512 + 64];
+            new byte[] { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 }.CopyTo(file, 0);
+            WriteCfbUInt16(file, 0x18, 0x3E);
+            WriteCfbUInt16(file, 0x1A, 3);
+            WriteCfbUInt16(file, 0x1C, 0xFFFE);
+            WriteCfbUInt16(file, 0x1E, 9);
+            WriteCfbUInt16(file, 0x20, 6);
+            WriteCfbUInt32(file, 0x2C, 1);
+            WriteCfbUInt32(file, 0x30, 1);
+            WriteCfbUInt32(file, 0x38, 4096);
+            WriteCfbUInt32(file, 0x3C, 3);
+            WriteCfbUInt32(file, 0x40, 1);
+            WriteCfbUInt32(file, 0x44, 0xFFFFFFFE);
+            for (int i = 0; i < 109; i++) WriteCfbUInt32(file, 0x4C + 4 * i, i == 0 ? 0u : 0xFFFFFFFFu);
+            for (int i = 0; i < 128; i++)
+                WriteCfbUInt32(file, 512 + 4 * i, i == 0 ? 0xFFFFFFFDu : i <= 3 ? 0xFFFFFFFEu : 0xFFFFFFFFu);
+            WriteCfbDirectoryEntry(file, 1024, "Root Entry", 5, 2, 512);
+            WriteCfbUInt32(file, 1024 + 76, 1);
+            WriteCfbDirectoryEntry(file, 1152, "DestList", 2, 0, (ulong)records.Length);
+            records.CopyTo(file, 1536);
+            // Mini chain 0 -> 1 -> 2: if the partial mini FAT were read, DestList would be rebuilt whole.
+            for (int i = 0; i < 16; i++) WriteCfbUInt32(file, 2048 + 4 * i, i < 2 ? (uint)(i + 1) : i == 2 ? 0xFFFFFFFEu : 0xFFFFFFFFu);
+            var compound = Collectors.OleCompoundFileReader.Read(file);
+            var dest = compound.Streams.FirstOrDefault(stream => stream.Name == "DestList");
+            return !compound.IsComplete && (dest == null || dest.Data.Length < records.Length) &&
+                compound.Warnings.Any(warning => warning.Contains("mini FAT chain references an invalid sector"));
+        }
+
         private static bool JumpTreeIntake()
         {
             var custom = DestinationLink().Concat(DestinationLink()).ToArray();
