@@ -19,7 +19,17 @@ namespace IR_Collect.Collectors
         OverBudget,
         LowSpace,
         Locked,
-        Failed
+        Failed,
+        /// <summary>Only from <see cref="NoFollowSourceCopy.CopyExact"/>: the destination name is already taken; nothing was written.</summary>
+        NameTaken,
+        /// <summary>Only from <see cref="NoFollowSourceCopy.CopyExact"/>: the new copy failed the caller's destination check.</summary>
+        OutsideFolder
+    }
+
+    /// <summary>The exact destination name of a copy already exists.</summary>
+    internal sealed class CopyNameTakenException : IOException
+    {
+        internal CopyNameTakenException(string message) : base(message) { }
     }
 
     /// <summary>
@@ -30,7 +40,7 @@ namespace IR_Collect.Collectors
     /// links, oversize, sparse, over-budget, vanished sources and a full output volume are counted per collection step
     /// and reported in collection_coverage.json; copies of files with more than one hard link are counted in the detail.
     /// </summary>
-    internal static class NoFollowSourceCopy
+    internal static partial class NoFollowSourceCopy
     {
         internal const long JumpListMaxBytes = 64L * 1024 * 1024;
         internal const long PrefetchMaxBytes = 64L * 1024 * 1024;

@@ -20,8 +20,12 @@ namespace IR_Collect.Analysis.Correlation
         internal string Reason = "";
     }
 
+    /// <summary>Which collector step wrote a manifest: the rows describe copied shortcuts or copied Jump List files.</summary>
+    internal enum LiveManifestKind { Shortcuts, JumpLists }
+
     /// <summary>
-    /// Bounded streaming reader and validator for the live collector's shortcut manifest. The collection is
+    /// Bounded streaming reader and validator for the live collector's shortcut manifest (lnk_files.csv) and Jump List
+    /// manifest (jump_list_files.csv), which share one format. The collection is
     /// attacker-controlled at analysis time, so a row is trusted only when it agrees with the copy it describes.
     /// </summary>
     internal sealed class LiveLnkManifest
@@ -58,6 +62,14 @@ namespace IR_Collect.Analysis.Correlation
         /// <param name="copySizes">Copied file name → length of each shortcut copy the evidence list accepted.</param>
         /// <param name="rootFinal">NT final path of the evidence folder; the manifest must resolve under it.</param>
         internal static LiveLnkManifest Read(string path, string rootFinal, long evidenceSize, string evidenceSha256, IDictionary<string, long> copySizes)
+        {
+            return Read(path, rootFinal, evidenceSize, evidenceSha256, copySizes, LiveManifestKind.Shortcuts);
+        }
+
+        /// <param name="kind">Shortcuts: original paths end in .lnk. JumpLists: original paths are Jump List files in
+        /// their AutomaticDestinations or CustomDestinations folder.</param>
+        internal static LiveLnkManifest Read(string path, string rootFinal, long evidenceSize, string evidenceSha256,
+            IDictionary<string, long> copySizes, LiveManifestKind kind)
         {
             var manifest = new LiveLnkManifest();
             if (evidenceSize > MaxBytes)
@@ -101,7 +113,7 @@ namespace IR_Collect.Analysis.Correlation
             try
             {
                 using (var reader = new StreamReader(new MemoryStream(bytes, false), new UTF8Encoding(false), true))
-                    manifest.Parse(reader, copySizes);
+                    manifest.Parse(reader, copySizes, kind);
             }
             catch (Exception ex)
             {
@@ -119,7 +131,7 @@ namespace IR_Collect.Analysis.Correlation
                 return string.Equals(BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", ""), expected, StringComparison.OrdinalIgnoreCase);
         }
 
-        private void Parse(TextReader reader, IDictionary<string, long> copySizes)
+        private void Parse(TextReader reader, IDictionary<string, long> copySizes, LiveManifestKind kind)
         {
             bool overlong;
             string header = ReadRecord(reader, out overlong);
@@ -168,7 +180,7 @@ namespace IR_Collect.Analysis.Correlation
             foreach (string name in DuplicateNames) Rows.Remove(name);
             foreach (LiveLnkManifestRow row in Rows.Values)
             {
-                Validate(row, copySizes[row.CopiedName]);
+                Validate(row, copySizes[row.CopiedName], kind);
                 if (!row.Trusted)
                 {
                     UntrustedRows++;
@@ -179,7 +191,7 @@ namespace IR_Collect.Analysis.Correlation
             }
         }
 
-        private static void Validate(LiveLnkManifestRow row, long copySize)
+        private static void Validate(LiveLnkManifestRow row, long copySize, LiveManifestKind kind)
         {
             long size;
             if (!long.TryParse(row.Size, NumberStyles.None, CultureInfo.InvariantCulture, out size) || size != copySize)
@@ -190,10 +202,23 @@ namespace IR_Collect.Analysis.Correlation
             string name = parts[parts.Length - 1], parent = parts.Length >= 3 ? parts[parts.Length - 2] : "";
             foreach (string part in parts)
                 if (part == "." || part == "..") { row.Reason = "its original path is not an absolute drive path"; return; }
-            if (parent.Length == 0 || !name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            if (kind == LiveManifestKind.JumpLists)
+            {
+                if (!IsJumpListOriginal(parent, name))
+                { row.Reason = "its original path is not a Jump List file in its destinations folder"; return; }
+            }
+            else if (parent.Length == 0 || !name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
             { row.Reason = "its original path is not a shortcut in a folder"; return; }
+            if (!InClaimedProfile(parts, row.RawUser, kind))
+            { row.Reason = "its original path is not in the claimed user's profile folder"; return; }
+            int minKeep = IR_Collect.Collectors.UserActivityCollector.CopyNamePrefixLength(row.RawUser,
+                kind == LiveManifestKind.JumpLists ? parent : null);
+            int keep;
+            if (row.NameClippedTo.Length != 0 &&
+                int.TryParse(row.NameClippedTo, NumberStyles.None, CultureInfo.InvariantCulture, out keep) && keep < minKeep)
+            { row.Reason = "its copied name was clipped into the user prefix"; return; }
             if (!IR_Collect.Collectors.UserActivityCollector.CopyNameMatches(row.CopiedName,
-                IR_Collect.Collectors.UserActivityCollector.BuildCopyName(row.RawUser, parent, name), row.NameClippedTo))
+                IR_Collect.Collectors.UserActivityCollector.BuildCopyName(row.RawUser, parent, name), row.NameClippedTo, minKeep))
             { row.Reason = "its copied name does not match the user and original path"; return; }
             if (!ParseTime(row.Created, out row.CreatedUtc) || !ParseTime(row.Modified, out row.ModifiedUtc) ||
                 !ParseTime(row.Accessed, out row.AccessedUtc))
@@ -202,6 +227,49 @@ namespace IR_Collect.Analysis.Correlation
             row.OriginalPath = CleanText(original);
             row.OriginalParent = parent;
             row.Trusted = true;
+        }
+
+        private static readonly string[] RecentTail = { "AppData", "Roaming", "Microsoft", "Windows", "Recent" };
+
+        /// <summary>
+        /// The collector names the user after the profile folder's leaf (UserProfileHelper: the last component of the
+        /// ProfileList ProfileImagePath) and copies only from that profile's Recent folder (shortcuts and Jump Lists)
+        /// or Desktop folder (shortcuts). So the claimed user must be the folder just above AppData\Roaming\Microsoft\
+        /// Windows\Recent (or above Desktop for a shortcut) in the original path. Jump Lists must sit exactly in
+        /// Recent\AutomaticDestinations or Recent\CustomDestinations; shortcuts may be in subfolders.
+        /// </summary>
+        internal static bool InClaimedProfile(string[] parts, string user, LiveManifestKind kind)
+        {
+            if (string.IsNullOrEmpty(user) || parts == null) return false;
+            int n = parts.Length;
+            if (kind == LiveManifestKind.JumpLists)
+                return n >= 9 && IsProfileAt(parts, n - 8, user, RecentTail);
+            // parts[0] is the drive; the profile leaf is at 1..n-3 and the file is last.
+            for (int i = 1; i + 1 < n - 1; i++)
+            {
+                if (!string.Equals(parts[i], user, StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsProfileAt(parts, i, user, RecentTail) && i + RecentTail.Length < n - 1) return true;
+                if (string.Equals(parts[i + 1], "Desktop", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsProfileAt(string[] parts, int at, string user, string[] tail)
+        {
+            if (at < 1 || at + tail.Length >= parts.Length) return false;
+            if (!string.Equals(parts[at], user, StringComparison.OrdinalIgnoreCase)) return false;
+            for (int i = 0; i < tail.Length; i++)
+                if (!string.Equals(parts[at + 1 + i], tail[i], StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+
+        /// <summary>An AutomaticDestinations file in AutomaticDestinations, or a CustomDestinations file in CustomDestinations.</summary>
+        internal static bool IsJumpListOriginal(string parent, string name)
+        {
+            return (string.Equals(parent, "AutomaticDestinations", StringComparison.OrdinalIgnoreCase) &&
+                    name.EndsWith(".automaticDestinations-ms", StringComparison.OrdinalIgnoreCase) && name.Length > 25) ||
+                (string.Equals(parent, "CustomDestinations", StringComparison.OrdinalIgnoreCase) &&
+                    name.EndsWith(".customDestinations-ms", StringComparison.OrdinalIgnoreCase) && name.Length > 22);
         }
 
         /// <summary>Empty is allowed (the collector could not read that time); otherwise exact "o" format in UTC.</summary>

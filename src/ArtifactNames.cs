@@ -54,6 +54,10 @@ namespace IR_Collect
         /// <summary>Manifest of the copied shortcuts: copied name, user, original path and source file times (UTC).</summary>
         public const string LnkFilesCsv = "lnk_files.csv";
         public const string JumpListsCsv = "jump_lists.csv";
+        /// <summary>Folder of Jump List files (AutomaticDestinations / CustomDestinations) copied from the profiles.</summary>
+        public const string JumpListsFolder = "JumpLists";
+        /// <summary>Manifest of the copied Jump List files: copied name, user, original path and source file times (UTC).</summary>
+        public const string JumpListFilesCsv = "jump_list_files.csv";
         public const string FileIntegrityCsv = "file_integrity.csv";
         public const string CollectionCoverageJson = "collection_coverage.json";
         /// <summary>External memory acquisition output folder (collection-only).</summary>

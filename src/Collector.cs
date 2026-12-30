@@ -689,9 +689,13 @@ namespace IR_Collect
             bool failed = ContainsFailedStep(failedSteps, "Jump Lists");
 
             AddFileCoverage(outputDir, ArtifactNames.JumpListsCsv, "jump_lists.csv", present, missing);
-            int jumpListCount = CountPattern(Path.Combine(outputDir, "JumpLists"), "*");
+            // Optional: older collectors did not write the Jump List copy manifest, so its absence is not a gap.
+            if (File.Exists(Path.Combine(outputDir, ArtifactNames.JumpListFilesCsv))) present.Add(ArtifactNames.JumpListFilesCsv);
+            int jumpListCount = CountPattern(Path.Combine(outputDir, ArtifactNames.JumpListsFolder), "*");
             if (jumpListCount > 0) present.Add("JumpLists/* (" + jumpListCount + ")");
             else missing.Add("JumpLists/*");
+            // Files over the copy cap and a refused JumpLists folder make the step partial.
+            missing.AddRange(IR_Collect.Collectors.JumpListsCollector.ConsumeCoverageGaps());
 
             return CreateCoverageStep("Jump Lists", failed, present, missing, "jump list CSV plus copied destination files");
         }

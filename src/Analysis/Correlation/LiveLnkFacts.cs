@@ -90,7 +90,8 @@ namespace IR_Collect.Analysis.Correlation
             return files;
         }
 
-        private static string Under(string rootKey, string rel)
+        /// <summary>Full path of an evidence-list relative path under the case root; null for "." / ".." parts or an escape.</summary>
+        internal static string Under(string rootKey, string rel)
         {
             if (rel.Split('/').Any(p => p == ".." || p == ".")) return null;
             try
@@ -357,28 +358,47 @@ namespace IR_Collect.Analysis.Correlation
         /// </summary>
         private static byte[] ReadVerified(Candidate f, string rootFinal, out bool transient, out bool refused)
         {
+            bool opened;
+            DateTime modified;
+            byte[] bytes = ReadVerifiedFile(f.FullPath, f.Size, f.Sha256, MaxFileBytes, rootFinal, out transient, out refused, out opened, out modified);
+            if (opened) { f.Opened = true; f.ReadModifiedUtc = modified; }
+            return bytes;
+        }
+
+        /// <summary>
+        /// Reads an evidence file of at most <paramref name="maxBytes"/> whose length and SHA-256 still match the
+        /// evidence list (<paramref name="size"/>, <paramref name="sha256"/>); null otherwise. Opened without following
+        /// reparse points and only under the evidence folder (<paramref name="refused"/> otherwise); see
+        /// <see cref="ReadVerified"/> for <paramref name="transient"/>. <paramref name="modifiedUtc"/> is the handle's
+        /// last-write time when <paramref name="opened"/>.
+        /// </summary>
+        internal static byte[] ReadVerifiedFile(string fullPath, long size, string sha256, long maxBytes, string rootFinal,
+            out bool transient, out bool refused, out bool opened, out DateTime modifiedUtc)
+        {
             transient = false;
             refused = false;
-            if (f.Size < 0 || f.Size > MaxFileBytes) return null;
+            opened = false;
+            modifiedUtc = DateTime.MinValue;
+            if (size < 0 || size > maxBytes) return null;
             transient = true;
             string problem;
-            FileStream stream = OpenInsideEvidence(f.FullPath, rootFinal, out problem);
+            FileStream stream = OpenInsideEvidence(fullPath, rootFinal, out problem);
             if (stream == null) { refused = true; return null; }
-            f.Opened = true;
+            opened = true;
             try
             {
                 using (stream)
                 {
-                    f.ReadModifiedUtc = HandleModifiedUtc(stream.SafeFileHandle);
-                    var bytes = new byte[f.Size + 1];
+                    modifiedUtc = HandleModifiedUtc(stream.SafeFileHandle);
+                    var bytes = new byte[size + 1];
                     int count = 0, read;
                     while (count < bytes.Length && (read = stream.Read(bytes, count, bytes.Length - count)) > 0) count += read;
-                    if (count != f.Size) return null;
+                    if (count != size) return null;
                     Array.Resize(ref bytes, count);
                     using (SHA256 sha = SHA256.Create())
                     {
                         string hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "");
-                        if (!string.Equals(hash, f.Sha256, StringComparison.OrdinalIgnoreCase)) return null;
+                        if (!string.Equals(hash, sha256 ?? "", StringComparison.OrdinalIgnoreCase)) return null;
                     }
                     transient = false;
                     return bytes;

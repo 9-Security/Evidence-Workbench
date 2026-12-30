@@ -25,158 +25,11 @@ namespace IR_Collect.Collectors
         internal bool TextLimitReached;
     }
 
-    public static class JumpListsCollector
+    public static partial class JumpListsCollector
     {
         private const int MaxExtractedPaths = 4096;
         /// <summary>Text positions checked per file. Each one can copy 1,024 characters, so repeated prefixes need a limit of their own.</summary>
         private const int MaxTextPositions = 65536;
-
-        public static void Collect(string outputDir)
-        {
-            Console.WriteLine("[*] Collecting Jump Lists...");
-            var entries = new List<JumpListEntry>();
-            int errorCount = 0;
-            // Each source is copied first (no-follow) and then parsed from the acquired copy, so the CSV and the
-            // raw files come from the same bytes and the source is opened only once.
-            string destDir = Path.Combine(outputDir, "JumpLists");
-            
-            try
-            {
-                Directory.CreateDirectory(destDir);
-                foreach (UserProfileInfo profile in UserProfileHelper.GetUserProfiles())
-                {
-                    string recentBase = Path.Combine(profile.ProfilePath, "AppData\\Roaming\\Microsoft\\Windows\\Recent");
-                    try
-                    {
-                        using (NoFollowSourceCopy.ForUser(profile.ProfilePath, NoFollowSourceCopy.JumpListUserBudget))
-                        {
-                            CollectFromPath(Path.Combine(recentBase, "AutomaticDestinations"), destDir, entries, "Automatic", profile.UserName, ref errorCount);
-                            CollectFromPath(Path.Combine(recentBase, "CustomDestinations"), destDir, entries, "Custom", profile.UserName, ref errorCount);
-                        }
-                    }
-                    catch (Exception ex) { errorCount++; Logger.Warning("JumpLists user dir: " + ex.Message); }
-                }
-            }
-            catch (Exception ex)
-            {
-                errorCount++;
-                Logger.Error("Jump Lists Collect", ex);
-                Console.WriteLine("Jump Lists Error: " + ex.Message);
-            }
-
-            // Write CSV
-            try
-            {
-                string csvPath = Path.Combine(outputDir, ArtifactNames.JumpListsCsv);
-                using (StreamWriter sw = new StreamWriter(csvPath, false, new UTF8Encoding(false)))
-                {
-                    sw.WriteLine("Time,Source,AppId,Path,User,Details");
-                    foreach (var e in entries.OrderByDescending(x => x.Time))
-                    {
-                        string time = e.Time.Year > 1980 ? e.Time.ToString("yyyy-MM-dd HH:mm:ss") : "";
-                        sw.WriteLine(string.Join(",", new string[] {
-                            IR_Collect.Utils.CsvUtils.EscapeField(time),
-                            IR_Collect.Utils.CsvUtils.EscapeField(e.Source),
-                            IR_Collect.Utils.CsvUtils.EscapeField(e.AppId),
-                            IR_Collect.Utils.CsvUtils.EscapeField(e.Path),
-                            IR_Collect.Utils.CsvUtils.EscapeField(e.User),
-                            IR_Collect.Utils.CsvUtils.EscapeField(e.Details)
-                        }));
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                errorCount++;
-                Console.WriteLine("Jump Lists CSV Write Error: " + ex.Message);
-            }
-
-            if (errorCount > 0)
-                throw new InvalidOperationException("Jump Lists collection incomplete: " + errorCount + " error(s).");
-        }
-
-        private static void CollectFromPath(string dir, string destDir, List<JumpListEntry> entries, string type, string userName, ref int errorCount)
-        {
-            if (!SystemCollector.AcceptLocalFolder(dir) || !Directory.Exists(dir)) return;
-            
-            try
-            {
-                string[] files = Directory.GetFiles(dir, "*.automaticDestinations-ms");
-                if (type == "Custom")
-                {
-                    files = Directory.GetFiles(dir, "*.customDestinations-ms");
-                }
-
-                foreach (string file in files)
-                {
-                    string appId = Path.GetFileNameWithoutExtension(file);
-                    ParseJumpListFile(file, destDir, appId, type, userName, entries, ref errorCount);
-                }
-            }
-            catch (Exception ex) { errorCount++; Logger.Warning("CollectFromPath: " + ex.Message); }
-        }
-
-        private static void ParseJumpListFile(string filePath, string destDir, string appId, string type, string user, List<JumpListEntry> entries, ref int errorCount)
-        {
-            try
-            {
-                // Jump list files live in the user profile and are attacker-writable; cap the parse so a
-                // crafted multi-hundred-MB file cannot OOM the collection. Real jump lists are far smaller.
-                const long MaxJumpListBytes = 16L * 1024 * 1024;
-                // Copied without following links: a planted symlink must not make the collector read another
-                // file or connect to a remote share. Links, oversize and vanished files are coverage gaps.
-                string written, error;
-                SourceCopyOutcome outcome = NoFollowSourceCopy.Copy(filePath, Path.Combine(destDir, Path.GetFileName(filePath)),
-                    NoFollowSourceCopy.JumpListMaxBytes, NoFollowSourceCopy.JumpListStepBudget, true, out written, out error);
-                if (outcome == SourceCopyOutcome.Locked || outcome == SourceCopyOutcome.Failed)
-                    throw new IOException("Jump list source not copied (" + error + "): " + filePath);
-                if (outcome != SourceCopyOutcome.Copied) return;
-                // The copy carries the source's times.
-                DateTime fileTime = File.GetLastWriteTime(written);
-                long len = new FileInfo(written).Length;
-                if (len <= 0) return;
-                if (len > MaxJumpListBytes)
-                {
-                    Logger.Warning("ParseJumpListFile: copied but not parsed, oversized jump list (" + (len / 1024 / 1024) + " MB): " + filePath);
-                    return;
-                }
-                byte[] data = File.ReadAllBytes(written);
-                JumpListPathExtractionResult extraction = ExtractJumpListPathsWithDiagnostics(data);
-                string details = BuildCollectorDetails(Path.GetFileName(filePath), extraction);
-
-                if (extraction.Paths.Count > 0)
-                    {
-                        foreach (var path in extraction.Paths)
-                        {
-                            entries.Add(new JumpListEntry
-                            {
-                                Time = fileTime,
-                                Source = "JumpList_" + type,
-                                AppId = appId,
-                                Path = path,
-                                User = user,
-                                Details = details,
-                                FilePath = filePath
-                            });
-                        }
-                    }
-                    else
-                    {
-                        // At least record the file exists
-                        entries.Add(new JumpListEntry
-                        {
-                            Time = fileTime,
-                            Source = "JumpList_" + type,
-                            AppId = appId,
-                            Path = "",
-                            User = user,
-                            Details = details,
-                            FilePath = filePath
-                        });
-                    }
-            }
-            catch (Exception ex) { errorCount++; Logger.Warning("ParseJumpListFile: " + ex.Message); }
-        }
 
         /// <summary>
         /// Extract target paths from a jump-list file's bytes exactly as collection does: OLE-CFB
@@ -520,10 +373,15 @@ namespace IR_Collect.Collectors
             extraction.Warnings.Add(warning);
         }
 
-        private static string BuildCollectorDetails(string fileName, JumpListPathExtractionResult extraction)
+        private static string BuildCollectorDetails(string fileName, string copiedName, JumpListPathExtractionResult extraction)
         {
             var details = new StringBuilder();
-            details.Append("File: ").Append(fileName ?? "");
+            // Both names are percent-encoded (JumpListNormalizer.EncodeDetailValue), so a ';' or '=' in a file name cannot
+            // add a field. The analysis parses the named copy itself and leaves out the rows it covers.
+            details.Append(IR_Collect.Analysis.Correlation.Normalizers.JumpListNormalizer.FileDetailMarker)
+                .Append(IR_Collect.Analysis.Correlation.Normalizers.JumpListNormalizer.EncodeDetailValue(fileName ?? ""));
+            details.Append(IR_Collect.Analysis.Correlation.Normalizers.JumpListNormalizer.CopyDetailMarker)
+                .Append(IR_Collect.Analysis.Correlation.Normalizers.JumpListNormalizer.EncodeDetailValue(copiedName));
             details.Append("; Parser=").Append(extraction != null ? extraction.ParserMode : "Unknown");
             if (extraction != null && extraction.FallbackUsed)
                 details.Append("; Fallback=true");

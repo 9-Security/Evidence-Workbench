@@ -432,7 +432,7 @@ namespace IR_Collect.Tests
                     LiveManifestLine("alice_Recent_t2.lnk", "alice", dir + "t2.lnk", t, "12:00:00", t, sizes["alice_Recent_t2.lnk"]),
                     LiveManifestLine("alice_Recent_t3.lnk", "alice", dir + "t3.lnk", t, t, "2024-03-01T10:00:00.0000000+08:00", sizes["alice_Recent_t3.lnk"]),
                     LiveManifestLine("alice_Recent_t4.lnk", "alice", dir + "t4.lnk", "", t, t, sizes["alice_Recent_t4.lnk"]),
-                    LiveManifestLine("bo\u200Bb_Recent_u.lnk", "bo\u200Bb", @"C:\Users\bob\Recent\u.lnk", t, t, t, sizes["bo\u200Bb_Recent_u.lnk"]),
+                    LiveManifestLine("bo\u200Bb_Recent_u.lnk", "bo\u200Bb", "C:\\Users\\bo\u200Bb\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\u.lnk", t, t, t, sizes["bo\u200Bb_Recent_u.lnk"]),
                     LiveManifestLine(@"..\..\evil.lnk", "alice", dir + "evil.lnk", t, t, t, "1"),
                     LiveManifestLine("LnkFiles/../alice_Recent_a.lnk", "alice", dir + "a.lnk", t, t, t, sizes["alice_Recent_a.lnk"]),
                     LiveManifestLine("alice_Recent_lon.lnk", "alice", dir + "longname.lnk", t, t, t, sizes["alice_Recent_lon.lnk"], "16"),
@@ -456,7 +456,8 @@ namespace IR_Collect.Tests
                 if (t4 == null || LiveLnkEntity(t4, "LnkCreated") != null || LiveLnkEntity(t4, "LnkModified") != t ||
                     t4.ParserNote.IndexOf("could not read are unknown", StringComparison.Ordinal) < 0)
                     return LogFailCheck(log, "LiveLnk_validate_empty_time", t4 == null ? "missing" : t4.ParserNote);
-                Fact bob = byOriginal(@"C:\Users\bob\Recent\u.lnk");
+                // The user is the profile folder's name, so the folder in the original path carries the same character.
+                Fact bob = byOriginal("C:\\Users\\bo\uFFFDb\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\u.lnk");
                 if (bob == null || LiveLnkEntity(bob, "User") != "bo\uFFFDb") return LogFailCheck(log, "LiveLnk_validate_sanitized_user");
                 var expectReasons = new Dictionary<string, string>
                 {
