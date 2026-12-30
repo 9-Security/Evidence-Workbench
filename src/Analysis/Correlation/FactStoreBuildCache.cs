@@ -76,7 +76,7 @@ namespace IR_Collect.Analysis.Correlation
     public static class FactStoreBuildCoordinator
     {
         public const string CacheSchema = "fact_store_build_cache_v1";
-        internal const int WindowsRulesRevision = 25;
+        internal const int WindowsRulesRevision = 26;
         private const string CacheFileName = "fact_store_build_cache_v1.json.gz";
         private const long MaxCompressedCacheBytes = 1024L * 1024L * 1024L;
         private const long MaxDecompressedCacheBytes = 4L * 1024L * 1024L * 1024L;
@@ -224,6 +224,7 @@ namespace IR_Collect.Analysis.Correlation
             AddTreeRegistryLogInputs(c, records);
             AddTreeSrumInputs(c, records);
             AddLiveLnkInputs(c, records);
+            AddLiveJumpListInputs(c, records);
             foreach (var kvp in FactStore.GetEventLogFilteredCsvPaths(c))
             {
                 AddInput(c, records, kvp.Value, Normalizers.EventLogNormalizer.SourcePrefix + ":" + kvp.Key);
@@ -335,6 +336,27 @@ namespace IR_Collect.Analysis.Correlation
                 MtimeUtc = "",
                 Sha256 = token,
                 NormalizerName = LiveLnkFacts.SelectionNormalizer,
+                FullPath = ""
+            };
+        }
+
+        // Live Jump Lists (JumpLists\*.automaticDestinations-ms / *.customDestinations-ms and jump_list_files.csv),
+        // fingerprinted from the evidence list like the live shortcuts: no file is read or hashed here.
+        private static void AddLiveJumpListInputs(
+            CaseData c,
+            Dictionary<string, FactStoreInputFingerprint> records)
+        {
+            int count;
+            string token = LiveJumpListFacts.SelectionFingerprint(c, out count);
+            if (token == null) return;
+            string relative = "evidence/" + ArtifactNames.JumpListsFolder;
+            records[relative + "|" + LiveJumpListFacts.SelectionNormalizer] = new FactStoreInputFingerprint
+            {
+                RelativePath = relative,
+                Size = count,
+                MtimeUtc = "",
+                Sha256 = token,
+                NormalizerName = LiveJumpListFacts.SelectionNormalizer,
                 FullPath = ""
             };
         }
@@ -786,7 +808,11 @@ namespace IR_Collect.Analysis.Correlation
 
         private static bool IsJumpListWarning(string warning)
         {
-            return warning.StartsWith(TreeJumpListFacts.SkipsWarningPrefix, StringComparison.OrdinalIgnoreCase);
+            return warning.StartsWith(TreeJumpListFacts.SkipsWarningPrefix, StringComparison.OrdinalIgnoreCase) ||
+                warning.StartsWith(LiveJumpListFacts.WarningPrefix, StringComparison.OrdinalIgnoreCase) ||
+                warning.StartsWith(LiveJumpListFacts.ManifestWarningPrefix, StringComparison.OrdinalIgnoreCase) ||
+                warning.StartsWith(LiveJumpListFacts.SkipsWarningPrefix, StringComparison.OrdinalIgnoreCase) ||
+                warning.StartsWith(LiveJumpListFacts.CsvWarningPrefix, StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsLnkWarning(string warning)
@@ -852,7 +878,8 @@ namespace IR_Collect.Analysis.Correlation
         {
             string name = Path.GetFileName((input.RelativePath ?? "").Replace('/', Path.DirectorySeparatorChar)) ?? "";
             return name.EndsWith(".automaticDestinations-ms", StringComparison.OrdinalIgnoreCase) ||
-                name.EndsWith(".customDestinations-ms", StringComparison.OrdinalIgnoreCase);
+                name.EndsWith(".customDestinations-ms", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(input.NormalizerName, LiveJumpListFacts.SelectionNormalizer, StringComparison.Ordinal);
         }
 
         private static bool IsLnkInput(FactStoreInputFingerprint input)

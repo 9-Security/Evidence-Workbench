@@ -76,11 +76,11 @@ namespace IR_Collect.Collectors
 
         internal sealed class LnkCopyStats
         {
-            internal int Copied, Oversize, Refused, Failed, OverCap, NoName, HardLinked, LeftBehind, ManifestFull, Stopped;
+            internal int Copied, Oversize, Refused, Failed, OverCap, NoName, PrefixLost, HardLinked, LeftBehind, ManifestFull, Stopped;
             internal bool Redirected, ManifestBroken, ManifestRowFailed, ManifestCloseFailed;
             /// <summary>After a failed manifest row: whether the copy being made was removed through its handle.</summary>
             internal bool FailedRowCopyRemoved;
-            internal int Lost { get { return Oversize + Refused + Failed + OverCap + NoName + ManifestFull + Stopped; } }
+            internal int Lost { get { return Oversize + Refused + Failed + OverCap + NoName + PrefixLost + ManifestFull + Stopped; } }
 
             internal List<string> Gaps()
             {
@@ -92,6 +92,7 @@ namespace IR_Collect.Collectors
                 if (Failed > 0) parts.Add(Failed + " copy failures");
                 if (OverCap > 0) parts.Add(OverCap + " over the " + MaxLnkCopies.ToString("N0", CultureInfo.InvariantCulture) + "-copy cap");
                 if (NoName > 0) parts.Add(NoName + " without a destination name short enough");
+                if (PrefixLost > 0) parts.Add(PrefixLost + " whose destination name could not keep the user prefix (output path too long)");
                 if (ManifestFull > 0) parts.Add(ManifestFull + " that would make " + ArtifactNames.LnkFilesCsv + " exceed " +
                     (MaxLnkManifestBytes / 1048576) + " MiB or a " + MaxLnkManifestRecordChars.ToString("N0", CultureInfo.InvariantCulture) + "-character row");
                 if (Stopped > 0) parts.Add(Stopped + " after copying stopped");
@@ -172,46 +173,13 @@ namespace IR_Collect.Collectors
 
             private void Open(string outputDir)
             {
-                string outputFinal;
-                using (SafeFileHandle output = OpenFolder(outputDir, 7))
-                {
-                    HandleInfo outputInfo;
-                    if (output.IsInvalid || !GetFileInformationByHandle(output, out outputInfo) || (outputInfo.Attributes & 0x400) != 0)
-                        throw new IOException("The collection output folder could not be opened as a regular folder.");
-                    outputFinal = FinalPath(output);
-                    OutputIdentity = outputInfo.Volume + ":" + outputInfo.IndexHigh + ":" + outputInfo.IndexLow;
-                }
-                if (outputFinal == null) throw new IOException("The final path of the collection output folder is unavailable.");
-
-                string dest = Path.Combine(outputDir, ArtifactNames.LnkFilesFolder);
-                // CreateDirectory fails on any existing entry (folder, file or reparse point): it is never reused.
-                if (!CreateDirectoryNative(dest, IntPtr.Zero))
-                    throw new IOException("The " + ArtifactNames.LnkFilesFolder + " folder already exists or could not be created (Win32 error " +
-                        Marshal.GetLastWin32Error() + "); it is not reused.");
-                // Held without delete sharing, so the folder cannot be renamed or replaced while copies are written.
-                destHandle = OpenFolder(dest, 3);
-                HandleInfo info;
-                if (destHandle.IsInvalid || !GetFileInformationByHandle(destHandle, out info) ||
-                    (info.Attributes & 0x400) != 0 || (info.Attributes & 0x10) == 0)
-                    throw new IOException("The new " + ArtifactNames.LnkFilesFolder + " folder is not a regular folder.");
-                destFinal = FinalPath(destHandle);
-                if (destFinal == null || !destFinal.StartsWith(outputFinal + "\\", StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("The new " + ArtifactNames.LnkFilesFolder + " folder resolves outside the output folder.");
-                destDir = Path.GetFullPath(dest);
+                OwnedOutputFolder folder = OwnedOutputFolder.Create(outputDir, ArtifactNames.LnkFilesFolder);
+                destHandle = folder.Handle;
+                OutputIdentity = folder.OutputIdentity;
+                destFinal = folder.FinalPath;
+                destDir = folder.FullPath;
                 names = new LnkNameAllocator(LnkNameAllocator.BudgetFor(destDir));
-
-                var stream = new FileStream(Path.Combine(outputDir, ArtifactNames.LnkFilesCsv), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-                try
-                {
-                    if (!string.Equals(ParentOf(FinalPath(stream.SafeFileHandle)), outputFinal, StringComparison.OrdinalIgnoreCase))
-                        throw new IOException(ArtifactNames.LnkFilesCsv + " resolves outside the output folder.");
-                    manifest = new StreamWriter(stream, new UTF8Encoding(false));
-                }
-                catch
-                {
-                    stream.Dispose();
-                    throw;
-                }
+                manifest = new StreamWriter(folder.CreateManifest(ArtifactNames.LnkFilesCsv), new UTF8Encoding(false));
                 manifest.WriteLine(LnkManifestHeader);
                 manifest.Flush();
                 manifestBytes = Encoding.UTF8.GetByteCount(LnkManifestHeader) + 2;
@@ -231,11 +199,13 @@ namespace IR_Collect.Collectors
                 string parent = "";
                 try { parent = Path.GetFileName(Path.GetDirectoryName(file)) ?? ""; } catch (Exception) { parent = ""; }
                 string baseName = BuildCopyName(User, parent, Path.GetFileName(file));
+                int minKeep = CopyNamePrefixLength(User, null);
                 for (int attempt = 0; attempt < 4; attempt++)
                 {
                     int clippedTo;
-                    string name = names.Reserve(baseName, out clippedTo);
-                    if (name == null) { stats.NoName++; return; }
+                    bool prefixLost;
+                    string name = names.Reserve(baseName, minKeep, out clippedTo, out prefixLost);
+                    if (name == null) { if (prefixLost) stats.PrefixLost++; else stats.NoName++; return; }
                     string row = string.Join(",", new[] {
                         CsvUtils.EscapeField(name), CsvUtils.EscapeField(User), CsvUtils.EscapeField(file),
                         CsvUtils.EscapeField(FileTimeText(info.Creation)), CsvUtils.EscapeField(FileTimeText(info.Write)),
@@ -394,6 +364,79 @@ namespace IR_Collect.Collectors
         }
 
         /// <summary>
+        /// A copy folder this step creates under the collection output (never an existing folder, file or reparse point)
+        /// and holds open without delete sharing, so it cannot be renamed or replaced while copies are written. Used by
+        /// the shortcut (LnkFiles) and Jump List (JumpLists) copies.
+        /// </summary>
+        internal sealed class OwnedOutputFolder
+        {
+            internal SafeFileHandle Handle;
+            internal string FullPath, FinalPath, OutputFinal, OutputIdentity;
+
+            internal static OwnedOutputFolder Create(string outputDir, string folderName)
+            {
+                var folder = new OwnedOutputFolder();
+                using (SafeFileHandle output = OpenFolder(outputDir, 7))
+                {
+                    HandleInfo outputInfo;
+                    if (output.IsInvalid || !GetFileInformationByHandle(output, out outputInfo) || (outputInfo.Attributes & 0x400) != 0)
+                        throw new IOException("The collection output folder could not be opened as a regular folder.");
+                    folder.OutputFinal = UserActivityCollector.FinalPath(output);
+                    folder.OutputIdentity = outputInfo.Volume + ":" + outputInfo.IndexHigh + ":" + outputInfo.IndexLow;
+                }
+                if (folder.OutputFinal == null) throw new IOException("The final path of the collection output folder is unavailable.");
+
+                string dest = Path.Combine(outputDir, folderName);
+                // CreateDirectory fails on any existing entry (folder, file or reparse point): it is never reused.
+                if (!CreateDirectoryNative(dest, IntPtr.Zero))
+                    throw new IOException("The " + folderName + " folder already exists or could not be created (Win32 error " +
+                        Marshal.GetLastWin32Error() + "); it is not reused.");
+                // Held without delete sharing, so the folder cannot be renamed or replaced while copies are written.
+                folder.Handle = OpenFolder(dest, 3);
+                try
+                {
+                    HandleInfo info;
+                    if (folder.Handle.IsInvalid || !GetFileInformationByHandle(folder.Handle, out info) ||
+                        (info.Attributes & 0x400) != 0 || (info.Attributes & 0x10) == 0)
+                        throw new IOException("The new " + folderName + " folder is not a regular folder.");
+                    folder.FinalPath = UserActivityCollector.FinalPath(folder.Handle);
+                    if (folder.FinalPath == null || !folder.FinalPath.StartsWith(folder.OutputFinal + "\\", StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("The new " + folderName + " folder resolves outside the output folder.");
+                    folder.FullPath = Path.GetFullPath(dest);
+                    return folder;
+                }
+                catch
+                {
+                    folder.Handle.Dispose();
+                    throw;
+                }
+            }
+
+            /// <summary>Creates a new manifest file in the output folder (never an existing one) whose final path is directly in it.</summary>
+            internal FileStream CreateManifest(string fileName)
+            {
+                var stream = new FileStream(Path.Combine(Path.GetDirectoryName(FullPath), fileName), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                try
+                {
+                    if (!string.Equals(ParentOf(UserActivityCollector.FinalPath(stream.SafeFileHandle)), OutputFinal, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException(fileName + " resolves outside the output folder.");
+                    return stream;
+                }
+                catch
+                {
+                    stream.Dispose();
+                    throw;
+                }
+            }
+
+            /// <summary>True when the open file's final path is directly in this folder.</summary>
+            internal bool Contains(SafeFileHandle file)
+            {
+                return string.Equals(ParentOf(UserActivityCollector.FinalPath(file)), FinalPath, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        /// <summary>
         /// Unique copy names in O(1) amortized time per name: a counter per clipped stem, and every name is kept
         /// within the budget, so the full destination path stays under 260 characters including the _N suffix.
         /// </summary>
@@ -415,15 +458,27 @@ namespace IR_Collect.Collectors
             /// <param name="clippedTo">Stem characters kept when the name was clipped, -1 when it was not.</param>
             internal string Reserve(string name, out int clippedTo)
             {
+                bool prefixLost;
+                return Reserve(name, 1, out clippedTo, out prefixLost);
+            }
+
+            /// <param name="minKeep">Fewest stem characters a clipped name may keep (<see cref="CopyNamePrefixLength"/>):
+            /// a name, or a collision name, that would have to be clipped shorter is not given.</param>
+            /// <param name="prefixLost">True when null was returned because the name could not keep <paramref name="minKeep"/> characters.</param>
+            internal string Reserve(string name, int minKeep, out int clippedTo, out bool prefixLost)
+            {
                 clippedTo = -1;
+                prefixLost = false;
                 string stem, ext;
                 SplitCopyName(name ?? "", out stem, out ext);
-                if (Budget - ext.Length - SuffixReserve < 1) return null;
+                if (Budget - ext.Length - SuffixReserve < 1) { prefixLost = minKeep > 1; return null; }
                 string firstStem = ClipCopyStem(stem, Budget - ext.Length);
+                if (firstStem.Length < stem.Length && firstStem.Length < minKeep) { prefixLost = true; return null; }
                 if (used.Add(firstStem + ext)) { clippedTo = ClippedLength(stem, firstStem); return firstStem + ext; }
                 // A candidate key_N decomposes uniquely at its last "_digits", so a taken candidate was taken by a
                 // first name; each first name blocks at most one probe, which keeps the total work linear.
                 string key = ClipCopyStem(stem, Budget - ext.Length - SuffixReserve);
+                if (key.Length < stem.Length && key.Length < minKeep) { prefixLost = true; return null; }
                 int n;
                 if (!next.TryGetValue(key, out n)) n = 2;
                 for (; n <= 99999; n++)
@@ -449,10 +504,22 @@ namespace IR_Collect.Collectors
             return SanitizeNamePart(user) + "_" + SanitizeNamePart(parent) + "_" + SanitizeNamePart(fileName).Replace(' ', '_');
         }
 
+        /// <summary>
+        /// Length of the copy-name prefix that names the user ("user_"), and with <paramref name="parent"/> also the
+        /// folder ("user_AutomaticDestinations_"). Analysis does not trust a clipped name that kept less than this.
+        /// </summary>
+        internal static int CopyNamePrefixLength(string user, string parent)
+        {
+            int length = SanitizeNamePart(user).Length + 1;
+            if (parent != null) length += SanitizeNamePart(parent).Length + 1;
+            return length;
+        }
+
         internal static void SplitCopyName(string name, out string stem, out string ext)
         {
             ext = Path.GetExtension(name);
-            if (ext.Length > 16) ext = "";
+            // 32 keeps the Jump List extensions (.automaticDestinations-ms is 25 characters) whole; shortcuts end in .lnk.
+            if (ext.Length > 32) ext = "";
             stem = name.Substring(0, name.Length - ext.Length);
         }
 
@@ -468,6 +535,13 @@ namespace IR_Collect.Collectors
         /// </summary>
         internal static bool CopyNameMatches(string copied, string baseName, string clippedTo)
         {
+            return CopyNameMatches(copied, baseName, clippedTo, 1);
+        }
+
+        /// <param name="minKeep">Fewest stem characters a clipped name may keep (the user prefix, see
+        /// <see cref="CopyNamePrefixLength"/>); a shorter clip could make one user's copy look like another's.</param>
+        internal static bool CopyNameMatches(string copied, string baseName, string clippedTo, int minKeep)
+        {
             if (copied == null || baseName == null) return false;
             string stem, ext;
             SplitCopyName(baseName, out stem, out ext);
@@ -475,7 +549,8 @@ namespace IR_Collect.Collectors
             if (!string.IsNullOrEmpty(clippedTo))
             {
                 int keep;
-                if (!int.TryParse(clippedTo, NumberStyles.None, CultureInfo.InvariantCulture, out keep) || keep < 1 || keep >= stem.Length) return false;
+                if (!int.TryParse(clippedTo, NumberStyles.None, CultureInfo.InvariantCulture, out keep) || keep < Math.Max(1, minKeep) ||
+                    keep >= stem.Length) return false;
                 prefix = ClipCopyStem(stem, keep);
                 if (prefix.Length != keep) return false;
             }
@@ -558,7 +633,7 @@ namespace IR_Collect.Collectors
             return CreateFileNative(path, 0x80, share, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
         }
 
-        private static string FinalPath(SafeFileHandle handle)
+        internal static string FinalPath(SafeFileHandle handle)
         {
             var buffer = new StringBuilder(32768);
             uint length = IR_Collect.MFT.NativeMethods.GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 2);

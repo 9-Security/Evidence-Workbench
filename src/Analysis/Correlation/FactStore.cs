@@ -229,6 +229,8 @@ namespace IR_Collect.Analysis.Correlation
 
             // Prefetch (.pf) execution evidence: a directory of raw .pf, parsed in-place.
             string prefetchDir = Path.Combine(basePath, "Prefetch");
+            // Copies in JumpLists\ parsed into facts; their jump_lists.csv rows are not used again (null: copies not used).
+            LiveJumpListCopies parsedJumpListCopies = null;
             if (c.WindowsTree != null)
             {
                 store.Facts.AddRange(Normalizers.PrefetchNormalizer.ToFacts(c.WindowsTree.PrefetchFiles));
@@ -291,6 +293,8 @@ namespace IR_Collect.Analysis.Correlation
                 }
                 // Shortcuts the live collector copied into LnkFiles\ (with lnk_files.csv when the collector wrote it).
                 LiveLnkFacts.Load(c, store);
+                // Jump List files the live collector copied into JumpLists\ (only with jump_list_files.csv).
+                parsedJumpListCopies = LiveJumpListFacts.Load(c, store);
             }
 
             string memoryAcquisitionPath = ResolvePath(c, basePath, ArtifactNames.MemoryAcquisitionJson);
@@ -345,8 +349,12 @@ namespace IR_Collect.Analysis.Correlation
             string jumpListsPath = ResolvePath(c, basePath, ArtifactNames.JumpListsCsv);
             if (!string.IsNullOrEmpty(jumpListsPath))
             {
-                var jumpFacts = Normalizers.JumpListNormalizer.ToFacts(jumpListsPath);
+                int replacedRows, keptRows;
+                var jumpFacts = Normalizers.JumpListNormalizer.ToFacts(jumpListsPath,
+                    parsedJumpListCopies != null ? parsedJumpListCopies.Decide : (Func<Normalizers.JumpListCsvRow, Normalizers.CopyRowDecision>)null,
+                    out replacedRows, out keptRows);
                 store.Facts.AddRange(jumpFacts);
+                if (parsedJumpListCopies != null) parsedJumpListCopies.ReportCsv(c, replacedRows, keptRows);
             }
 
             string wmiPath = ResolvePath(c, basePath, ArtifactNames.WmiPersistenceCsv);

@@ -11,11 +11,21 @@ namespace IR_Collect.Collectors
     {
         public static void CollectRecentFiles(string outputDir)
         {
+            CollectRecentFiles(outputDir, BuildRecentRoots(UserProfileHelper.GetUserProfiles()));
+        }
+
+        /// <summary>
+        /// Recent and Desktop of each profile. Without profiles, the current user's Recent and Desktop folders, named
+        /// after the leaf of the current profile folder like the profiles are (not Environment.UserName, which can
+        /// differ from the folder name, for example after a rename or for a domain profile).
+        /// </summary>
+        internal static List<RecentScanRoot> BuildRecentRoots(List<UserProfileInfo> profiles)
+        {
             var roots = new List<RecentScanRoot>();
-            List<UserProfileInfo> profiles = UserProfileHelper.GetUserProfiles();
-            if (profiles.Count == 0)
+            if (profiles == null || profiles.Count == 0)
             {
-                string user = Environment.UserName;
+                UserProfileInfo current = UserProfileHelper.CurrentProfileFallback();
+                string user = current != null ? current.UserName : "";
                 roots.Add(new RecentScanRoot { User = user, RecentOnly = true, Folder = Environment.GetFolderPath(Environment.SpecialFolder.Recent, Environment.SpecialFolderOption.DoNotVerify) });
                 roots.Add(new RecentScanRoot { User = user, RecentOnly = false, Folder = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify) });
             }
@@ -27,7 +37,7 @@ namespace IR_Collect.Collectors
                     roots.Add(new RecentScanRoot { User = profile.UserName, RecentOnly = false, Folder = Path.Combine(profile.ProfilePath, "Desktop") });
                 }
             }
-            CollectRecentFiles(outputDir, roots);
+            return roots;
         }
 
         /// <summary>
@@ -411,6 +421,31 @@ namespace IR_Collect.Collectors
                     _cachedProfiles = LoadProfiles();
                 return new List<UserProfileInfo>(_cachedProfiles);
             }
+        }
+
+        /// <summary>
+        /// The current user's profile, named after the leaf of its folder like <see cref="GetUserProfiles"/> names
+        /// profiles; null when the folder is unknown. Used only when no profile could be enumerated.
+        /// </summary>
+        internal static UserProfileInfo CurrentProfileFallback()
+        {
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+            if (string.IsNullOrEmpty(profile)) return null;
+            string leaf = Path.GetFileName(profile.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrEmpty(leaf)) return null;
+            return new UserProfileInfo { Sid = "", UserName = leaf, ProfilePath = profile };
+        }
+
+        /// <summary>The profiles, or the current profile (<see cref="CurrentProfileFallback"/>) when there are none.</summary>
+        internal static List<UserProfileInfo> ProfilesOrCurrent(List<UserProfileInfo> profiles)
+        {
+            var list = profiles != null ? new List<UserProfileInfo>(profiles) : new List<UserProfileInfo>();
+            if (list.Count == 0)
+            {
+                UserProfileInfo current = CurrentProfileFallback();
+                if (current != null) list.Add(current);
+            }
+            return list;
         }
 
         public static string GetUserNameForPath(string path)

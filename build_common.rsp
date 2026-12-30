@@ -91,6 +91,7 @@ src\Analysis\Correlation\CsvHelper.cs
 src\Analysis\Correlation\FactStore.cs
 src\Analysis\Correlation\FactStoreBuildCache.cs
 src\Analysis\Correlation\LiveLnkFacts.cs
+src\Analysis\Correlation\LiveJumpListFacts.cs
 src\Analysis\Correlation\LiveLnkManifest.cs
 src\Analysis\Correlation\DiffBuilder.cs
 src\Analysis\Correlation\SharedEntityPivot.cs
@@ -159,11 +160,13 @@ src\Collectors\RegistryCollector.cs
 src\Collectors\RegistryActivityCollector.cs
 src\Collectors\OleCompoundFileReader.cs
 src\Collectors\JumpListsCollector.cs
+src\Collectors\JumpListsCollector.Copies.cs
 src\Collectors\ActivityTimelineBuilder.cs
 src\Collectors\SoftwareCollector.cs
 src\Collectors\IntegrityCollector.cs
 src\Collectors\PrefetchCollector.cs
 src\Collectors\NoFollowSourceCopy.cs
+src\Collectors\NoFollowSourceCopy.Exact.cs
 src\Collectors\MemoryAcquisitionCollector.cs
 src\Collectors\MemoryAnalysisCollector.cs
 src\Utils\Logger.cs
@@ -367,3 +370,8 @@ src\Tests\ArchiveLongPathSiblingR3SelfTests.cs
 src\Analysis\GuidedHunt.MediaTools.cs
 src\Tests\MediaToolsSelfTests.cs
 src\Tests\LiveLnkSelfTests.cs
+src\Tests\LiveJumpListSelfTests.cs
+src\Tests\LiveJumpListHardeningSelfTests.cs
+src\Tests\LiveJumpListRound2SelfTests.cs
+src\Tests\LiveJumpListRound3SelfTests.cs
+src\Tests\LiveJumpListRound4SelfTests.cs
