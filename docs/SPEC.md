@@ -1,8 +1,8 @@
 # 9SEC Evidence Workbench 開發規格手冊 (Development Specification)
 
 **專案名稱**: 9SEC Evidence Workbench
-**版本**: v0.32.0
-**最後更新時間**: 2026-12-26
+**版本**: v0.33.0
+**最後更新時間**: 2026-12-31
 **開發者**: Antigravity (collaborating with User)
 
 ---
@@ -23,6 +23,7 @@
 
 | 版本 | 日期 | 變更類型 | 變更內容摘要 |
 | :--- | :--- | :--- | :--- |
+| **v0.33.0** | 2026-12-31 | **Live shortcuts and Jump Lists as facts, USB records, protected output** | 現場收集的捷徑（`lnk_files.csv`）與 Jump List（`jump_list_files.csv`）以 tree 解析器產生 facts，`GH-USB-001` 也適用於現場收集；離線 `SYSTEM`／`SOFTWARE` 新增 `UsbDevice`、`EMDMgmt` 與 SetupAPI `DeviceInstallStarted` facts，`GH-USB-001` 加上 ReadyBoost、裝置與首次安裝時間；舊格式 Amcache；捷徑殼層項目清單 `IdListPath`；收集輸出建立時即套用受保護 DACL，來源複製不跟隨連結（GHSA-c276-mp3g-c3hp）；暫存資料夾私人 DACL 與 handle 刪除；修正 Windows 10/11 Jump List 條目遺失。Fact Store 規則版本 27。CSV 欄位不變，新增 `lnk_files.csv`、`jump_list_files.csv`。 |
 | **v0.32.0** | 2026-12-26 | **Offline Windows evidence without elevation** | 內建唯讀登錄檔讀取器（含記憶體內交易記錄重播）讓資料夾與 ZIP 不需系統管理員即可讀出 Run／服務、UserAssist、ShellBags、SAM、Amcache 與 ShimCache；另新增捷徑、Jump List、排程工作、USN Journal（含較舊的關鍵紀錄）與 SRUM -550 復原；`GH-USB-001` 與 `GH-ANTIFOR-001`；以 handle 固定的暫存資料夾刪除；選用的 `windows_host` 摘要。CSV 欄位不變。 |
 | **v0.31.1** | 2026-12-19 | **Bounded Jump List text scan** | 特製或損壞的 Jump List 檔案不再使收集停滯：路徑掃描改為線性時間，每檔最多檢查 65,536 個位置，超過時於 `Details` 註明。欄位與 schema 不變。 |
 | **v0.31.0** | 2026-12-19 | **Evidence left unchanged and new Windows leads** | Amcache 與 ShimCache 改由登錄檔的暫存複本讀取，不再寫入證據；收集不開啟證據指定的網路路徑，簽章檢查只用快取憑證；新增 `loaded_modules.csv`、`NetworkConnection` facts 與 4 條 Windows 規則；收集鎖定中的 Amcache；載入時由 EVTX 補回重要事件；修正 Velociraptor 長檔名、Windows 7 ShimCache、Timeline JSON 控制字元與暫存資料夾殘留。既有欄位與 schema 不變。 |

@@ -7,20 +7,43 @@
 
 ## [Unreleased]
 
-- **Windows 10/11 Jump List 條目**：DestList 條目路徑後面的 4 位元組是其後屬性資料（`1SPS`）的長度，現在會跳過這段資料。以前遇到第一筆帶屬性資料的條目後，後面的條目都被當成截斷而遺失（實機測試：160 筆只讀到 40 筆、11 筆只讀到 5 筆），tree、KAPE／Velociraptor 等收集與現場收集的 Jump List 都受影響。沒有 `1SPS` 簽章時照舊直接讀下一筆；屬性資料長度不合理時，保留該筆條目，之後的條目停止讀取並記為 `truncated entries`。另外，Windows 寫入 Jump List 時最後一個 sector 可能沒有補滿，以前若 DestList 結束在這個 sector，整個檔案會被當成損壞容器（實機測試：一個 160 筆的檔案因此退回位元組掃描）；現在只讀檔案實際有的位元組，不足時才警告。Fact Store 規則版本升至 27。
-- **現場收集的 Jump List**：Jump List 複本改名為 `<使用者>_AutomaticDestinations_<檔名>`／`<使用者>_CustomDestinations_<檔名>`（兩位使用者的同名 AppID 檔不再互相覆蓋），並寫入 `jump_list_files.csv`（使用者、原始路徑、來源時間；`JumpLists\` 必須是新建資料夾，既有資料夾或 junction 會被拒絕；每次最多 10,000 個複本，使用者平分）與 `jump_lists.csv` 的 `Copy=`（檔名以百分比編碼）；分析有此清單的收集時改以 tree Jump List 解析器直接解析清單可信的複本（複本名稱截短不得切入使用者前綴、原始路徑須在該使用者設定檔的 Recent 資料夾）（DestList 時間、項目編號、主機、網路共用、磁碟區序號與類型、參數、`IdListPath`、自訂目的地），`GH-USB-001` 也能看到現場 Jump List 的卸除式磁碟紀錄；只有複本完整解析（解析器未回報任何問題）、至少產生一個 fact，且使用者／類型／檔名／路徑都對得上的 `jump_lists.csv` 列才不再重複成為 fact，其餘列保留並在警告中計數；清單不可用時整個收集改用 `jump_lists.csv`，舊版收集照舊使用 `jump_lists.csv`。收集端：每份複本以同一個 handle 建立、確認直接位於 `JumpLists\`、寫入並讀回內容與時間，任何失敗都透過該 handle 刪除（刪不掉時列入 coverage 的 could not be removed）；Automatic 與 Custom 資料夾分別列舉；保留不到使用者前綴的名稱不複製（捷徑亦同）；各使用者依檔名順序輪流複製 Automatic／Custom，無法複製的檔案把名額讓給下一輪；列舉不到設定檔時以目前設定檔資料夾名稱為使用者。捷徑清單 `lnk_files.csv` 的驗證同樣加上截短下限與設定檔資料夾檢查。清單只是與收集器輸出的一致性檢查，完整性仰賴載入時的 evidence digest 與 MyIRTeam 監管鏈紀錄。Fact Store 規則版本升至 26。
-- **ShellBags 路徑檢查**：ShellBags 的 `Path` 改用與捷徑相同的嚴格名稱規則：UNC 伺服器須為主機名稱或標準 IPv4（`\\?\C:`、`\\.\pipe\x`、`\\evil:80\share`、`\\2130706433\s` 與只有 `\\?`、`\\evil:80` 的網路位置不再產生 `Path`），資料夾與檔案名稱不得含 `:`（如 `report.txt:payload`）、萬用字元或保留字元、DOS 裝置名稱或以空白、句點結尾；裝置名稱另含 `CONIN$`、`CONOUT$`（捷徑同樣適用）；現場收集 `shellbags.csv` 的 `DecodedPath`（第一階段名稱掃描）不再產生 `Path` entity，改為 `Details` 的 `DecodedPath=` 與 `DecodedPath` entity（截至 8,192 字元，舊版產生的 CSV 亦同），名稱之後有無法解碼、被截斷或不完整的項目時留空（不再把不相鄰的名稱接成路徑）；tree ShellBags 的 `ShellPath` 文字不變。Fact Store 規則版本升至 25。
-- **暫存資料夾權限**：解壓、分析、登錄 Hive 複本與 ESE 暫存資料夾在支援持久權限的磁碟區（NTFS/ReFS）會驗證私人 DACL，僅允許目前使用者、SYSTEM 與 Administrators 存取。FAT/exFAT 無法保護複本，程式會警告。若 TEMP 或上層資料夾的權限可能讓其他帳戶替換暫存路徑，程式會警告並繼續執行。這是已知限制。為獲得完整保護，請將 TEMP 設為私人資料夾，例如使用者預設的暫存資料夾。
-- **案卷載入**：解壓失敗或名稱衝突時保留既有的 Case_* 資料夾。
-- **暫存資料夾清理**：收集封裝後的暫存資料夾、Fact Store 快取與記憶體分析輸出目錄改用 handle 刪除。遇到重新解析點時停止清理並警告，保留連結。
-- **舊格式 Amcache**：支援解析 Windows 8 / Server 2012 / Windows 10 1709 以前的舊格式 Amcache（`Root\File`、`Root\Programs` 數字編號值，並保留命名值回退）；檔案列以機碼 LastWrite 填入 `FirstObservedTime` 且 `ExecutedTime` 留空，程式列以機碼名稱作為 `ProgramId`、以 `a`（Unix 秒）填入 `InstallDate`（解除 v0.32.0 對應限制）。
-- **USB 儲存裝置與 ReadyBoost 紀錄**：由離線 `SYSTEM`／`SOFTWARE` 登錄檔解析 `Enum\USBSTOR`、`Enum\USB`、`MountedDevices`、`EMDMgmt` 與 `Windows Portable Devices`，新增 `UsbDevice` 與 `EMDMgmt` facts，並將 Fact Store 規則版本升至 21。磁碟代號與標籤只在裝置類別與執行個體都相符時才配對；USB 相關 facts 另有 2,000 筆／2 MiB 的上限（其中保留 200 筆給 `SOFTWARE` 紀錄），不會擠掉其他登錄檔的 facts。
-- **現場收集的捷徑**：現場收集不再掃描自己的輸出資料夾（輸出放在 Desktop 下時曾重複複製自己的 `LnkFiles`）；捷徑複本改名為 `<使用者>_<上層資料夾>_<檔名>`，重名加 `_2`、`_3`，不再覆寫；新增 `lnk_files.csv` 記錄複本名稱、使用者、原始路徑、複製前的來源檔 UTC 時間與名稱截短長度（`NameClippedTo`）。複製時來源不跟隨連結、時間取自同一個 handle、超過 1 MiB 不複製、每次最多 10,000 份、完整路徑保持 260 字元以內；`LnkFiles` 必須新建（已存在時此步驟失敗），複本與清單以 `CreateNew` 寫入；未複製的捷徑列入 Recent Files 的 collection coverage；輸出資料夾也以磁碟區序號＋檔案 ID 排除（SUBST／對應磁碟機別名）。分析現場收集時只讀取證據清單內的 `LnkFiles\*.lnk` 與 `lnk_files.csv`，解析捷徑產生與資料夾／ZIP 相同格式的 `RecentFiles` facts（`LiveLnk_<n>`，依固定順序最多 5,000 個），因此 `GH-USB-001` 也適用於現場收集；`lnk_files.csv` 的內容須與證據清單的 SHA-256 相符，並以有上限的串流方式讀取，列的名稱（依截短長度精確比對）、大小、原始路徑與 UTC 時間都相符才採用，捷徑與清單都以不跟隨重新解析點的方式開啟並確認位於證據資料夾內；讀取失敗、開啟被拒或檔案在載入後被更動時，該次 Fact Store 建置不會快取；清單上限為 32 MiB，收集端與分析端共用，收集端在超過前停止複製，清單寫入失敗時刪除該複本並停止複製，否則時間留空並在 parser note 說明原因，清單未列出的複本另有警告；沒有 `lnk_files.csv` 的舊收集只取複本的修改時間、不填使用者，並略過內容相同的重複複本。Fact Store 快取以證據清單的雜湊建立捷徑輸入指紋，不再重新雜湊這些檔案。Fact Store 規則版本升至 23。
-- **`GH-USB-001` 裝置關聯**：捷徑磁碟區的序號若有相同的 ReadyBoost（`EMDMgmt`）紀錄，摘要會加上 `readyboost=` 時間（說明中指出這代表抽取式快閃媒體，回報為固定磁碟的多半是 USB 隨身碟）；ReadyBoost 紀錄帶有裝置序號且只對應到一個 `SYSTEM` USB 儲存裝置時，再加上 `device=` 名稱與序號，不以磁碟代號配對。另列出 `SYSTEM` 記錄的 USB 儲存裝置數量與最新三個裝置的最後連線時間（含收集用的隨身碟）。只有登錄檔紀錄、沒有捷徑時不會觸發規則；使用到的 facts ID 接在捷徑之後，仍以 200 筆為限。
-- **SetupAPI 裝置安裝紀錄**：資料夾與 ZIP 會讀取 `Windows\INF\setupapi.dev.log` 與輪替的 `setupapi.dev.*.log`（最多 16 個檔案，保留目前的紀錄與最舊的輪替檔；單檔超過 64 MiB 略過並警告，且不會擠掉同名的可用副本），逐行解析 `USBSTOR` 裝置安裝區段，新增 `SetupApi`／`DeviceInstallStarted` facts（裝置類別、廠商、產品、序號與 `UsbDevice` 一致，另含安裝結果）。區段開始時間是主機本地時間，依同一份 `SYSTEM` 登錄檔的時區規則（含日光節約時間）換算為 UTC，不使用分析電腦的時區；沒有可用的時區規則時保留本地時間、不給 UTC 時間。超過上限時優先保留每個裝置最早的安裝區段。`GH-USB-001` 列出的 `SYSTEM` USB 裝置若有相同類別與序號的安裝紀錄，會加上 `first=` 最早安裝時間；有檔案或區段被略過時註明清單可能不完整，類別或序號超過 1,024 字元時不比對；只有安裝紀錄時不會觸發規則。Fact Store 規則版本升至 22。
-- **收集輸出權限與來源複製**：即時收集的 `IR_Output_<ID>` 資料夾建立時即套用受保護 DACL（以提高權限執行，即權杖完整性等級為 High 或 System 且已啟用 Administrators 群組時，只有 SYSTEM 與 Administrators；其他情況另加目前使用者），名稱已存在時拒絕；收集期間一直持有該資料夾的 handle，資料夾與其實際上層無法被改名或刪除後換成 junction；本機輸出路徑經過連結、junction、掛載點或 subst 磁碟機（handle 取得的實際路徑與要求的路徑不同），或有結尾為點或空格、裝置名稱的資料夾名稱時，在任何收集器執行前拒絕並刪除新建的空資料夾，請從實際的資料夾路徑執行；收集結束刪除資料夾前比對其身分。在本機 NTFS 上以提高權限收集時，子資料夾與檔案都繼承這份權限，標準使用者（包括同一帳戶未提高權限的程序）無法預先放入 junction 讓收集器寫到其他位置，也無法讀取已收集的檔案；UAC 關閉或使用內建 Administrator 帳戶時無法區分。FAT/exFAT 與網路分享上的輸出會在主控台與 `collection_coverage.json`（新增 `output_access_protection`、`output_access_warning`）註明未受保護或無法確認，上層資料夾可被其他帳戶替換時為 `replaceable_parent`（GUI 在收集前詢問是否繼續）。ZIP 在私人 staging 資料夾內建立，從不共用寫入或刪除的 handle 計算 SHA-256 後再以同一個 handle 移名發布並確認是同一個檔案；名稱被檔案或資料夾占用時改用 `<ID>_1.zip` 等名稱，無法發布時保留 staging 中的 ZIP，移名後無法確認身分時回報已發布的路徑；`.sha256` 同樣以 handle 發布，失敗時只警告，ZIP 與雜湊照常保留。即時收集的 Amcache 與 SRUM 工作複本在提高權限時放在輸出資料夾旁新建並持有 handle 的 `<輸出資料夾名稱>.work-<GUID>`（同一 DACL；未受保護時改用 `%SystemRoot%\Temp` 中經過相同檢查並持有 handle 的私人資料夾），不會進入 ZIP，刪除前確認身分；無法移除時只警告，不影響打包。網路上的輸出一律為 `unconfirmed`；指回本機的 UNC 路徑或對應磁碟機拒絕。瀏覽器資料庫、Jump List、Prefetch 與 SRUM 備援複製改為不跟隨連結開啟來源（Windows 10 1607 之前改為以 handle 相對方式逐層開啟），保留來源的建立、修改與存取時間，並設單檔上限（Jump List／Prefetch 64 MiB、瀏覽器 1 GiB、SRUM 4 GiB）、每步驟總量（瀏覽器 8 GiB、Jump List 與 Prefetch 各 1 GiB）與步驟內每位使用者上限（瀏覽器 2 GiB、Jump List 256 MiB），輸出磁碟區保留 512 MiB（串流時每 16 MiB 再檢查），稀疏檔不複製、Chromium 每個瀏覽器最多 100 個設定檔；被拒絕的連結、超過上限、空間不足或消失的檔案記在該步驟的 coverage（步驟為 `partial`），讀寫共用開啟、複製期間變更（重試一次後保留）與多個 hard link 的檔案另記在 detail。目的檔名稱衝突時加後綴、不覆寫（多個使用者的同名 Jump List 不再互相覆蓋），Jump List 改從取得的複本解析。以提高權限收集後，輸出、ZIP 與 `.sha256` 只有提高權限的系統管理員或 SYSTEM 能開啟，請以提高權限的命令提示字元複製出來。
-- **最近修改檔案的 Hash**：`filesystem_7days.csv` 計算 SHA-256 時改以不跟隨連結的方式開檔（使用者設定檔中的連結不會再讓收集器開啟其他檔案或網路路徑；經連結的檔案 `SHA256` 留空）。
-- **捷徑的殼層項目清單**：捷徑、現場收集的捷徑與 Jump List 內的連結會以 ShellBags 的解碼器解析 LinkTargetIDList（最多 64 個項目、4,096 字元，損壞的清單不影響其餘欄位），新增 `IdListPath` 與 `IdListKinds`；LinkInfo 沒有路徑且清單完整解碼、路徑乾淨時（ZIP 內的項目、完整且無控制字元的網址、只有伺服器名稱的網路位置 `\\server`、控制台、應用程式等；名稱為 `.`、`..` 或含控制字元的項目一律不採用，且每個候選路徑都須通過最後的嚴格檢查：拒絕 `\\?\`、`\\.\` 等裝置路徑、含 `:` 或 `?`、空標籤或非標準 IPv4 寫法（如 `\\2130706433`）的伺服器名稱、DOS 裝置名稱（`NUL.txt`、`CON`、`COM1.log`）、含保留字元或以空白、句點結尾的名稱，以及有亂碼、被截斷或位於 ZIP 內的網址）`Path` 改取自殼層項目清單並在 `ParserNote` 註明；名稱本身像路徑、共用資料夾或網址的項目只保留 `IdListPath` 與註記，不產生 `Path`，自動 Jump List 若有 DestList 路徑仍以其為 `Path`。共用解碼器另將 `The Internet` 根資料夾命名，且不再把搜尋結果等 0x1F 屬性檢視項目誤讀為資料夾 GUID（ShellBags 同樣適用）。Fact Store 規則版本升至 24。
+## [0.33.0] — 2026-12-31
+
+> 本版主題：**現場收集的捷徑與 Jump List 也成為證據，USB 裝置紀錄更完整，收集輸出只有系統管理員能讀**。現場收集的捷徑與 Jump List 現在和資料夾、ZIP 一樣解析成 facts，`GH-USB-001` 因此也適用於現場收集；離線登錄檔新增 USB 儲存裝置、ReadyBoost 與 SetupAPI 安裝紀錄；以提高權限收集時，輸出資料夾、ZIP 與雜湊從建立起就只有 SYSTEM 與 Administrators 能存取。Fact Store 規則版本升至 27，既有快取會重建。
+
+### Security / Hardening
+- **收集輸出權限**（GHSA-c276-mp3g-c3hp）：`IR_Output_<ID>` 建立時即套用受保護 DACL（提高權限時只有 SYSTEM 與 Administrators，其他情況另加目前使用者），收集期間持有資料夾 handle；輸出路徑經過連結、junction、掛載點或 subst 時在任何收集器執行前拒絕。ZIP 在私人 staging 資料夾建立，以同一個 handle 計算 SHA-256 並移名發布。FAT/exFAT 與網路分享上的輸出在主控台與 `collection_coverage.json`（`output_access_protection`、`output_access_warning`）註明未受保護。以提高權限收集後，輸出只有提高權限的系統管理員或 SYSTEM 能開啟。
+- **來源複製不跟隨連結**：瀏覽器資料庫、Jump List、Prefetch、SRUM 備援複製與 `filesystem_7days.csv` 的 SHA-256 改以不跟隨連結的方式開啟來源，保留來源時間，並設單檔、每步驟與每位使用者上限；被拒絕或超過上限的檔案記在該步驟的 coverage。目的檔名稱衝突時加後綴、不覆寫。
+- **暫存資料夾權限**：解壓、分析、登錄檔複本與 ESE 暫存資料夾在 NTFS/ReFS 上驗證私人 DACL；FAT/exFAT 會警告。TEMP 或上層資料夾可被其他帳戶替換時警告並繼續（見 Known Limitations）。
+- **暫存資料夾清理**：收集封裝後的暫存資料夾、Fact Store 快取與記憶體分析輸出改用 handle 刪除，遇到重新解析點時停止並保留連結。
+- **路徑名稱檢查**：ShellBags 與捷徑殼層項目清單的 `Path` 採用同一套嚴格規則（拒絕裝置路徑、非標準 IPv4、含 `:` 的名稱、DOS 裝置名稱、保留字元等）；現場 `shellbags.csv` 的 `DecodedPath` 改為 `DecodedPath` entity，不再產生 `Path`。
+
+### Added
+- **現場收集的捷徑成為 facts**：捷徑複本改名為 `<使用者>_<上層資料夾>_<檔名>` 並寫入 `lnk_files.csv`；分析時只讀取證據清單內、內容與雜湊相符的複本，產生與資料夾／ZIP 相同的 `RecentFiles` facts（最多 5,000 個）。現場收集不再掃描自己的輸出資料夾。
+- **現場收集的 Jump List 以 tree 解析器解析**：複本改名為 `<使用者>_AutomaticDestinations_<檔名>`／`<使用者>_CustomDestinations_<檔名>`（不同使用者的同名檔不再互相覆蓋）並寫入 `jump_list_files.csv`；分析時直接解析清單可信的複本（DestList 時間、項目編號、網路共用、磁碟區序號、`IdListPath`、自訂目的地），只有完整解析且內容對得上的 `jump_lists.csv` 列才不再重複成為 fact。
+- **USB 儲存裝置與 ReadyBoost**：由離線 `SYSTEM`／`SOFTWARE` 解析 `Enum\USBSTOR`、`Enum\USB`、`MountedDevices`、`EMDMgmt` 與 `Windows Portable Devices`，新增 `UsbDevice` 與 `EMDMgmt` facts（上限 2,000 筆／2 MiB）。
+- **SetupAPI 裝置安裝紀錄**：讀取 `setupapi.dev.log` 與輪替檔（最多 16 個），新增 `SetupApi`／`DeviceInstallStarted` facts，時間依同一份 `SYSTEM` 的時區規則換算為 UTC。
+- **`GH-USB-001` 裝置關聯**：捷徑磁碟區序號若有相同的 ReadyBoost 紀錄，加上 `readyboost=` 時間；唯一對應到一個 USB 儲存裝置時加上 `device=`；列出 `SYSTEM` 記錄的 USB 裝置數量、最新三個的最後連線時間與 `first=` 最早安裝時間。現場收集的捷徑與 Jump List 也會觸發這條規則。
+- **舊格式 Amcache**：支援 Windows 8 / Server 2012 / Windows 10 1709 以前的 `Root\File`、`Root\Programs`（解除 v0.32.0 的對應限制）。
+- **捷徑的殼層項目清單**：捷徑與 Jump List 內的連結以 ShellBags 解碼器解析 LinkTargetIDList，新增 `IdListPath` 與 `IdListKinds`；LinkInfo 沒有路徑時，乾淨的清單路徑才成為 `Path`。
+
+### Fixed
+- **Windows 10/11 Jump List 條目遺失**：DestList 條目後面的序列化屬性資料（`1SPS`）現在會跳過；以前遇到第一筆帶屬性資料的條目後，後面的條目都被當成截斷（實機：160 筆只讀到 40 筆）。tree、KAPE／Velociraptor 與現場收集都受影響。
+- **Jump List 最後一個 sector 未補滿**：Windows 寫入的 Jump List 最後一個 sector 可能沒有補滿，以前 DestList 結束在其中時整個檔案退回位元組掃描；現在只讀實際存在的位元組。
+- **案卷載入**：解壓失敗或名稱衝突時保留既有的 `Case_*` 資料夾。
+
+### Known Limitations
+- **TEMP 權限**：TEMP 或其上層資料夾可被其他帳戶替換時只警告、不中止；請把 TEMP 設為私人資料夾。
+- **提高權限的輸出**：只有提高權限的系統管理員或 SYSTEM 能開啟；UAC 關閉或使用內建 Administrator 帳戶時無法區分。FAT/exFAT 與網路分享上的輸出無法保護。
+- **收集 ZIP 的路徑分隔符**：ZIP 內的路徑使用反斜線（`.NET Framework` 的 `ZipFile.CreateFromDirectory` 行為），不符合 ZIP 規格；Windows 工具與本程式的分析正常，Linux 的 `unzip` 會把它當成檔名的一部分。先前版本同樣如此。預計在支援 Linux 分析工作站的版本修正。
+- **暫存資料夾刪除**：handle 刪除尚未在 Windows 7 實機測試。
+- **USN Journal**：最多 200,000 筆 facts，在 32 位元 Windows 7 上記憶體用量較高。
+- **外接媒體規則**：只有登錄檔或 SetupAPI 紀錄、沒有捷徑或 Jump List 的裝置不會觸發規則（收集用的隨身碟會記錄在每台主機上）；SetupAPI 的 USBSTOR 安裝區段只以單元測試驗證，手邊的真實資料沒有這類區段。
+- **反鑑識規則**：指令比對近似 cmd 與 PowerShell 的引號規則，不展開變數、不解碼 `-EncodedCommand`。
+- **SAM**：只讀內建群組。
+- **Amcache 備援**：`reg load` 備援只以測試替身驗證。
+- **其他工具的資料夾**：Velociraptor 以 `.idx` 記錄的稀疏檔案不會重建；舊格式登錄檔交易記錄不重播。
+- **偵測涵蓋**：沒有線索不代表沒有異常。
 
 ## [0.32.0] — 2026-12-26
 
