@@ -33,6 +33,8 @@ namespace IR_Collect
                 message += "\n\nHash file: " + collectionResult.HashFileWarning;
             if (collectionResult != null && !string.IsNullOrEmpty(collectionResult.WorkingCopyWarning))
                 message += "\n\nWorking copies: " + collectionResult.WorkingCopyWarning;
+            if (collectionResult != null && !string.IsNullOrEmpty(collectionResult.PackagingWarning))
+                message += "\n\nPackaging: " + collectionResult.PackagingWarning;
             return message;
         }
 
@@ -74,6 +76,12 @@ namespace IR_Collect
                 else if (loadAttempted)
                     collectionMessage += "\n\nThe ZIP was created, but the case did not load into the platform.";
                 return collectionMessage;
+            }
+            if (collectionResult != null && !string.IsNullOrEmpty(collectionResult.PackagingWarning))
+            {
+                if (caseLoaded) return "Collection completed with packaging warnings. Case loaded into platform.";
+                if (loadAttempted) return "Collection completed with packaging warnings, but the case did not load into the platform.";
+                return "Collection completed with packaging warnings.";
             }
             if (caseLoaded) return "Collection Complete! Case loaded into platform.";
             if (loadAttempted) return "Collection complete, but the case did not load into the platform.";
@@ -220,7 +228,8 @@ namespace IR_Collect
                             caseLoaded = LoadCase(fullPath);
                         string collectionMessage = BuildCollectionCompletionMessage(caseLoaded, loadAttempted, collectionResult);
                         MessageBoxIcon completionIcon = MessageBoxIcon.Information;
-                        if (collectionResult != null && (collectionResult.HasErrors || collectionResult.HasCoverageGaps))
+                        if (collectionResult != null && (collectionResult.HasErrors || collectionResult.HasCoverageGaps ||
+                            !string.IsNullOrEmpty(collectionResult.PackagingWarning)))
                         {
                             completionIcon = MessageBoxIcon.Warning;
                         }

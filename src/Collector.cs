@@ -25,6 +25,8 @@ namespace IR_Collect
             public string HashFileWarning { get; set; }
             /// <summary>Set when the elevated working copies next to the output could not be removed (fixed text; the folder is logged).</summary>
             public string WorkingCopyWarning { get; set; }
+            /// <summary>Set when items of the output folder were not packed (see collection_packaging_skipped.txt in the ZIP); the folder is kept.</summary>
+            public string PackagingWarning { get; set; }
 
             public bool HasErrors
             {
@@ -333,16 +335,13 @@ namespace IR_Collect
                     failedSteps.Add("SHA256");
                 }
 
-                bool hasCoverageFailures = CoverageReportHasFailedSteps(coverageReport);
-                bool hasCoverageGaps = CoverageReportHasGaps(coverageReport);
-                if (failedSteps.Count > 0 || hasCoverageFailures)
-                    Console.WriteLine("Collection completed with errors. Output: " + zipPath);
-                else if (hasCoverageGaps)
-                    Console.WriteLine("Collection completed with coverage gaps. Output: " + zipPath);
-                else
-                    Console.WriteLine("Collection Complete. Output: " + zipPath);
+                string packagingWarning = BuildPackagingWarning(pack.Skipped.Count);
+                Console.WriteLine(CompletionLine(failedSteps.Count > 0 || CoverageReportHasFailedSteps(coverageReport),
+                    CoverageReportHasGaps(coverageReport), packagingWarning.Length != 0) + " Output: " + zipPath);
 
-                bool deleteOutputDir = true;
+                bool deleteOutputDir = packagingWarning.Length == 0;
+                if (!deleteOutputDir)
+                    Console.WriteLine("[!] " + packagingWarning + " Output folder: " + outputDir);
                 try
                 {
                     string v = cfg.Get("DeleteOutputDirAfterZip");
@@ -374,7 +373,8 @@ namespace IR_Collect
                     CoverageReport = coverageReport,
                     Sha256 = sha256 ?? "",
                     HashFileWarning = hashFileWarning,
-                    WorkingCopyWarning = workingCopyWarning
+                    WorkingCopyWarning = workingCopyWarning,
+                    PackagingWarning = packagingWarning
                 };
             }
             finally
@@ -382,6 +382,22 @@ namespace IR_Collect
                 PrivateDirectory.EndLiveWork();
                 outputProtection.Dispose();
             }
+        }
+
+        /// <summary>The final console status; packaging warnings are reported only when nothing worse applies.</summary>
+        internal static string CompletionLine(bool errors, bool coverageGaps, bool packagingWarnings)
+        {
+            if (errors) return "Collection completed with errors.";
+            if (coverageGaps) return "Collection completed with coverage gaps.";
+            return packagingWarnings ? "Collection completed with packaging warnings." : "Collection Complete.";
+        }
+
+        /// <summary>Empty when every item was packed; otherwise the warning (fixed text, no paths).</summary>
+        internal static string BuildPackagingWarning(int skippedCount)
+        {
+            if (skippedCount <= 0) return "";
+            return skippedCount + " item(s) of the output folder were not packed (links, junctions, unreadable placeholders " +
+                "or names Windows rewrites); see " + CollectionZipWriter.SkippedListName + " in the ZIP. The output folder was kept.";
         }
 
         /// <summary>
@@ -1104,12 +1120,16 @@ namespace IR_Collect
             internal string Sha256 = "";
             /// <summary>Set when the .sha256 sidecar could not be published (the ZIP and Sha256 are still valid).</summary>
             internal string HashFileWarning = "";
+            /// <summary>Items of the collection folder that were not read (see <see cref="CollectionZipWriter"/>); they are
+            /// listed in the ZIP as <see cref="CollectionZipWriter.SkippedListName"/>.</summary>
+            internal System.Collections.Generic.List<CollectionZipSkip> Skipped = new System.Collections.Generic.List<CollectionZipSkip>();
         }
 
         private const int MaxZipNameAttempts = 1000;
 
         /// <summary>
-        /// Packs <paramref name="sourceDir"/> into a new ZIP. ZipFile writes the archive itself, so it is built in a new
+        /// Packs <paramref name="sourceDir"/> into a new ZIP (entry names use '/'; see <see cref="CollectionZipWriter"/>).
+        /// The archive is written by path, so it is built in a new
         /// private staging folder next to the target (held open), given the private DACL there, hashed from a handle that
         /// shares read only, and published by renaming that same handle without replacing anything: when the name is
         /// taken, the next free <c>name_N.zip</c> is used. The <c>.sha256</c> sidecar is written in the staging folder
@@ -1134,11 +1154,11 @@ namespace IR_Collect
                 CompressionLevel level = GetConfiguredCompressionLevel();
                 var sw = Stopwatch.StartNew();
                 Console.WriteLine("[i] Packaging (compression: " + level + "; choose Optimal in Advanced -> Settings for smallest output)...");
-                ZipFile.CreateFromDirectory(sourceDir, stagedZip, level, false);
+                var result = new PackResult();
+                result.Skipped = CollectionZipWriter.Write(sourceDir, stagedZip, level);
                 ProtectStagedZip(staging, stagingDir, stagedZip, ref keepStaged);
                 try { zipHandle = PrivateOutputFile.OpenForPublish(stagedZip); }
                 catch (Exception) { keepStaged = true; throw; }
-                var result = new PackResult();
                 result.Sha256 = HashHandle(zipHandle);
                 SafeFileHandle shaHandle = string.IsNullOrEmpty(result.Sha256) ? null :
                     StageHashFile(Path.Combine(stagingDir, Path.GetFileName(target) + ".sha256"), result.Sha256, result);
@@ -1286,7 +1306,7 @@ namespace IR_Collect
             }
             else if (stagedZip != null && !keepStaged && staging != null && staging.Handle != null)
             {
-                // ZipFile failed before a handle existed: the partial file is in the held private folder.
+                // The ZIP writer failed before a handle existed: the partial file is in the held private folder.
                 AtomicFile.TryDelete(stagedZip);
             }
             if (staging == null) return;

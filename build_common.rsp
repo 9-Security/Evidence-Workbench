@@ -22,6 +22,7 @@ src\MainFormSettings.cs
 src\MainFormVisualization.cs
 src\MainFormTimeline.cs
 src\Collector.cs
+src\CollectionZipWriter.cs
 src\SignatureHelper.cs
 src\MFT\NativeMethods.cs
 src\MFT\MftDumper.cs
@@ -183,6 +184,8 @@ src\Tests\PrivateDirectorySelfTests.cs
 src\Tests\CollectionOutputAclSelfTests.cs
 src\Tests\CollectionOutputPathSelfTests.cs
 src\Tests\NoFollowCopySelfTests.cs
+src\Tests\CollectionZipSelfTests.cs
+src\Tests\CollectionZipSkipSelfTests.cs
 src\Tests\JsonTextSelfTests.cs
 src\Utils\AmcacheParser.cs
 src\Utils\ShimCacheParser.cs

@@ -125,6 +125,7 @@ namespace IR_Collect
                         if (result == null)
                             throw new InvalidOperationException("Collection returned no result.");
                         string zipPath = result != null ? result.ZipPath : null;
+                        if (!string.IsNullOrEmpty(result.PackagingWarning)) Console.WriteLine("[!] Packaging: " + result.PackagingWarning);
                         if (result != null && result.HasErrors)
                         {
                             Console.WriteLine("[!] Collection completed with errors.");
@@ -154,7 +155,8 @@ namespace IR_Collect
                             FreeConsole();
                             Environment.Exit(GetCollectionExitCode(result));
                         }
-                        Console.WriteLine("[+] Collection Complete.");
+                        Console.WriteLine(string.IsNullOrEmpty(result.PackagingWarning)
+                            ? "[+] Collection Complete." : "[!] Collection completed with packaging warnings.");
                         if (!string.IsNullOrEmpty(zipPath)) Console.WriteLine("[+] Output: " + zipPath);
                     }
                     catch (Exception ex)

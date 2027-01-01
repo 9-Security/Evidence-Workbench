@@ -1651,7 +1651,8 @@ namespace IR_Collect.Analysis
                 foreach (var entry in archive.Entries)
                 {
                     if (string.IsNullOrEmpty(entry.FullName)) continue;
-                    string normalizedEntry = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                    // Collection ZIPs separate folders with '/' (new collections) or '\' (older ones); both are folders here.
+                    string normalizedEntry = entry.FullName.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar);
                     if (Path.IsPathRooted(normalizedEntry))
                     {
                         result.RejectedEntries++;
