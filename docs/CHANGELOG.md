@@ -9,6 +9,7 @@
 
 ### Added
 - **.NET 10 分析建置骨架**：新增 `build/net10` 專案（`net10.0`，不含 GUI 與現場收集）與 CI 工作 `net10-build`，目前只確認能編譯並執行 `-version`／`-h`，尚不能用於分析；正式版仍是 .NET Framework 建置。
+- **.NET 10 分析建置的 Linux 平台層**：私人 TEMP 資料夾、暫存樹刪除與原子替換在 Linux 上改用 POSIX 呼叫（`mkdir` 0700、`statx`、`openat`／`unlinkat`，連結只刪除本身、不跟隨；`fsync` 後 `rename`），Windows 行為不變；新增平台自我測試專案 `build/net10/EvidW.Analysis.Tests.csproj`，CI 在 Linux 與 Windows 執行，並試跑範例案例的 `-analyze`（僅供參考）。Linux 上仍不能完成分析。
 
 ### Fixed
 - **收集 ZIP 的路徑分隔符**：新的收集 ZIP 以 `/` 分隔資料夾（ZIP 規格），Linux 的 `unzip` 與 Python `zipfile` 會還原資料夾，解除 v0.33.0 的已知限制；空資料夾、檔案時間與 UTF-8 檔名照舊，項目依名稱排序。收集資料夾內的連結、junction、未知的重新解析點、讀不到的資料預留位置，以及會被 Windows 改寫的名稱（結尾為點或空白、以裝置名稱開頭如 `NUL.EXE-xxxx.pf`）在列出資料夾時即不讀取，改為略過並警告，清單寫入 ZIP 內的 `collection_packaging_skipped.txt`；此時收集顯示「completed with packaging warnings」並保留輸出資料夾（列出後才換成連結的項目仍可能被跟隨，提高權限時由私人輸出資料夾防止）。舊的反斜線 ZIP 仍可分析。

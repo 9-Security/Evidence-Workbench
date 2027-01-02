@@ -16,7 +16,7 @@ namespace IR_Collect.Utils
         }
     }
 
-    internal static class HandleTreeDelete
+    internal static partial class HandleTreeDelete
     {
         // DELETE, LIST_DIRECTORY, READ_ATTRIBUTES, WRITE_ATTRIBUTES, SYNCHRONIZE
         private const uint Access = 0x10000 | 1 | 0x80 | 0x100 | 0x100000;
@@ -78,6 +78,9 @@ namespace IR_Collect.Utils
         /// <summary>Missing roots are ignored. On failure earlier deletions stand and the root remains.</summary>
         internal static int DeleteTree(string root)
         {
+#if ANALYSIS_ONLY
+            if (!OperatingSystem.IsWindows()) return DeleteTreePosix(root);
+#endif
             return DeleteTree(root, null, 0, 0, false);
         }
 

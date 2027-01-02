@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Platform self-tests of the .NET 10 analysis-only build: the same compile set as EvidW.Analysis.csproj (see
+    Directory.Build.props) plus INCLUDE_TESTS and src/Tests/PlatformSelfTests.cs. Run it with
+    "dotnet bin/tests/Release/net10.0/9SEC_EvidW_test.dll -test"; it writes the same result file as the Framework
+    -test (TEMP/9SEC_EvidW_TestResult.txt, PASS/FAIL lines, SUMMARY line). See docs/REGRESSION_RUN.md.
+  -->
+
+  <PropertyGroup>
+    <AssemblyName>9SEC_EvidW_test</AssemblyName>
+    <DefineConstants>$(DefineConstants);INCLUDE_TESTS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Tests\PlatformSelfTests.cs" />
+  </ItemGroup>
+
+</Project>

@@ -104,6 +104,9 @@ namespace IR_Collect.Utils
 
         internal static string Create(string path)
         {
+#if ANALYSIS_ONLY
+            if (!OperatingSystem.IsWindows()) return CreatePosix(path);
+#endif
             using (Outcome outcome = Create(path, TempWording, true, false, false))
                 return outcome.Warning;
         }
