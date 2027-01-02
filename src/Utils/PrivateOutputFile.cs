@@ -128,7 +128,12 @@ namespace IR_Collect.Utils
 #if INCLUDE_TESTS
             if (FailProtectForTest) throw new UnauthorizedAccessException("forced ZIP permission failure");
 #endif
+#if ANALYSIS_ONLY
+            // .NET (Core) has no static File.SetAccessControl; FileSystemAclExtensions is its equivalent.
+            new FileInfo(path).SetAccessControl(CreateFileSecurity());
+#else
             File.SetAccessControl(path, CreateFileSecurity());
+#endif
         }
 
         /// <summary>

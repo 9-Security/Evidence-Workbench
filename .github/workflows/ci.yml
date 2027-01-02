@@ -37,3 +37,59 @@ jobs:
           name: self-test-result
           path: ${{ runner.temp }}\9SEC_EvidW_TestResult.txt
           if-no-files-found: warn
+
+  # .NET 10 analysis-only build skeleton (build/net10). It must compile on Linux; analysis itself is
+  # not expected to work off Windows yet. See docs/REGRESSION_RUN.md.
+  net10-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_CLI_UI_LANGUAGE: en
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore (locked)
+        run: dotnet restore build/net10/EvidW.Analysis.csproj --locked-mode
+
+      - name: Build
+        run: |
+          dotnet build build/net10/EvidW.Analysis.csproj -c Release --no-restore 2>&1 | tee "$RUNNER_TEMP/net10-build.log"
+          # CA1416 (platform compatibility) findings are expected and not fixed yet: list them, do not fail.
+          # grep exits 1 when nothing matches (fine) and 2 on an error (fail the step).
+          { grep -E 'warning CA1416' "$RUNNER_TEMP/net10-build.log" || [ $? -eq 1 ]; } > "$RUNNER_TEMP/ca1416-raw.txt"
+          sed -E 's/ \[[^]]*\]$//' "$RUNNER_TEMP/ca1416-raw.txt" | sort -u > "$RUNNER_TEMP/ca1416.txt"
+          echo "CA1416 warnings (unique): $(wc -l < "$RUNNER_TEMP/ca1416.txt")"
+          echo "CA1416 top files:"
+          sed -E 's/\([0-9]+,[0-9]+\).*//' "$RUNNER_TEMP/ca1416.txt" | sed -E 's#.*[/\\]src[/\\]#src/#' | sort | uniq -c | sort -rn > "$RUNNER_TEMP/ca1416-files.txt"
+          sed -n '1,15p' "$RUNNER_TEMP/ca1416-files.txt"
+
+      - name: Smoke test
+        run: |
+          app="build/net10/bin/Release/net10.0/9SEC_EvidW.dll"
+          dotnet "$app" -version | tee "$RUNNER_TEMP/version.txt"
+          grep -q '^output_schemas: ' "$RUNNER_TEMP/version.txt"
+          dotnet "$app" -h | tee "$RUNNER_TEMP/help.txt"
+          grep -q -- ' -analyze <evidence-path' "$RUNNER_TEMP/help.txt"
+          if grep -q -E 'Launch GUI| -c \[EvidenceID\]' "$RUNNER_TEMP/help.txt"; then echo "help lists the GUI or -c"; exit 1; fi
+          # Live collection and the GUI are refused in this build with exit code 64.
+          for mode in "" "-c" "--collect"; do
+            rc=0
+            if [ -z "$mode" ]; then dotnet "$app" || rc=$?; else dotnet "$app" "$mode" || rc=$?; fi
+            if [ "$rc" -ne 64 ]; then echo "expected exit 64 for '$mode', got $rc"; exit 1; fi
+          done

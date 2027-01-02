@@ -58,6 +58,31 @@ build_review.bat
 del /q "%TEMP%\9SEC_EvidW_review.exe"
 ```
 
+## .NET 10 analysis build (developer skeleton)
+
+`build/net10/EvidW.Analysis.csproj` compiles the shared sources for `net10.0` with `ANALYSIS_ONLY`
+defined, without the GUI (`src/MainForm*.cs`, `src/ProgramGui.cs`) and without the self-tests. It is
+a first step towards running analysis on Linux and is **not usable for analysis yet**: `-analyze`,
+`-correlate`, `-graph` and `-diff` are expected to fail off Windows. The release build is still
+`build.bat`. Needs the .NET 10 SDK:
+
+```sh
+dotnet restore build/net10/EvidW.Analysis.csproj --locked-mode
+dotnet build build/net10/EvidW.Analysis.csproj -c Release --no-restore
+dotnet build/net10/bin/Release/net10.0/9SEC_EvidW.dll -version
+```
+
+- `-version` and `-h` print the same text as the Windows build; `-h` leaves out the GUI and `-c`.
+- No arguments (GUI) and `-c` / `--collect` print a short refusal and exit with code **64**.
+- The build shows CA1416 (Windows-only API) warnings on purpose; they mark the code later steps
+  must port. Do not suppress them.
+- Package versions are exact in the project and pinned with content hashes in
+  `build/net10/packages.lock.json`; `build/net10/nuget.config` allows nuget.org only. After
+  changing a `PackageReference`, restore without `--locked-mode` once and commit the new lock file.
+- CI job `net10-build` builds it on ubuntu-latest and windows-latest and runs these smoke checks.
+- New source files go into `build_common.rsp`; the project picks up `src/**/*.cs` by itself.
+  Keep WinForms and other GUI types in `src/MainForm*.cs` or `src/ProgramGui.cs`.
+
 ## Differential parser validation
 
 The optional Eric Zimmerman comparison no longer uses a BAT wrapper:

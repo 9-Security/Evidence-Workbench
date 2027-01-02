@@ -9,6 +9,7 @@ This repository is a Windows IR collector and investigation workspace built as a
 - Avoid new dependencies or network calls unless there is an explicit configured endpoint and the task requires it.
 - Keep Win7+ / .NET Framework 4.5+ / C# 5 compatibility unless the task explicitly changes project requirements.
 - Build with `build.bat`.
+- Shared source also compiles in the .NET 10 analysis build (`build/net10`, `ANALYSIS_ONLY`, see `docs/REGRESSION_RUN.md`): keep WinForms types in `src/MainForm*.cs` or `src/ProgramGui.cs`.
 
 ## Settings
 

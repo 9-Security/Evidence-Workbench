@@ -8,6 +8,8 @@
 *.zip.sha256
 /dist/
 /.release-stage/
+/build/net10/bin/
+/build/net10/obj/
 
 # ---- Runtime / user state (may contain API keys, endpoints, or real evidence) ----
 config.ini

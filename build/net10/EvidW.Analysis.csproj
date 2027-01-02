@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Analysis-only build of Evidence Workbench for .NET 10 (cross-platform skeleton).
+    The Windows release build is still the .NET Framework 4.5 csc build (build.bat, build_common.rsp).
+    This project compiles the same shared sources with ANALYSIS_ONLY defined and without the GUI
+    (MainForm*.cs, ProgramGui.cs) and the self-tests (src/Tests). Live collection and the GUI are
+    refused at run time. See docs/REGRESSION_RUN.md.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>9SEC_EvidW</AssemblyName>
+    <RootNamespace>IR_Collect</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);ANALYSIS_ONLY</DefineConstants>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <!-- Only what the compiler needs. Exact versions ([x] ranges); packages.lock.json pins the resolved
+       graph with content hashes, and nuget.config maps every package to nuget.org only. -->
+  <ItemGroup>
+    <PackageReference Include="System.Diagnostics.EventLog" Version="[10.0.16]" />
+    <PackageReference Include="System.Management" Version="[10.0.16]" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="[10.0.16]" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\**\*.cs" Exclude="..\..\src\MainForm*.cs;..\..\src\ProgramGui.cs;..\..\src\Tests\**" />
+  </ItemGroup>
+
+</Project>
