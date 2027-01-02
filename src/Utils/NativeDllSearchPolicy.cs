@@ -26,6 +26,8 @@ namespace IR_Collect.Utils
 
         internal static void TryApplyAtStartup()
         {
+            // kernel32 exists only on Windows; the analysis-only build can run elsewhere.
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
             try
             {
                 IntPtr kernel = GetModuleHandle("kernel32.dll");

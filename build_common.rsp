@@ -11,6 +11,7 @@
 /r:System.IO.Compression.dll
 /r:System.IO.Compression.FileSystem.dll
 src\Program.cs
+src\ProgramGui.cs
 src\BuildInfo.cs
 src\CollectionCoverage.cs
 src\MemoryAcquisitionRecord.cs
@@ -174,6 +175,7 @@ src\Utils\Logger.cs
 src\Utils\MemoryHandoffHelper.cs
 src\Utils\EndpointGovernance.cs
 src\Utils\NativeDllSearchPolicy.cs
+src\Utils\ConsoleHost.cs
 src\Utils\OutboundTlsHelper.cs
 src\Utils\ConfigSecretProtection.cs
 src\Utils\RegistrySidHelper.cs

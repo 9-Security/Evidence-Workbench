@@ -567,9 +567,16 @@ namespace IR_Collect.Collectors
         /// <summary>Creates a copy with a handle that can also delete it, so an incomplete copy is removed through that handle.</summary>
         internal static FileStream CreateCopyStream(string path)
         {
+#if ANALYSIS_ONLY
+            // .NET (Core) has no FileStream constructor that takes FileSystemRights; this is its equivalent.
+            return FileSystemAclExtensions.Create(new FileInfo(path), FileMode.CreateNew,
+                FileSystemRights.Write | FileSystemRights.ReadAttributes | FileSystemRights.Delete | FileSystemRights.Synchronize,
+                FileShare.None, 1, FileOptions.None, null);
+#else
             return new FileStream(path, FileMode.CreateNew,
                 FileSystemRights.Write | FileSystemRights.ReadAttributes | FileSystemRights.Delete | FileSystemRights.Synchronize,
                 FileShare.None, 1, FileOptions.None);
+#endif
         }
 
         /// <summary>Marks the file behind the handle for deletion when the handle closes (FileDispositionInfo).</summary>

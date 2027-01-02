@@ -1,6 +1,5 @@
 using System;
-using System.Windows.Forms;
-using System.Runtime.InteropServices;
+using IR_Collect.Utils;
 #if INCLUDE_TESTS
 using IR_Collect.Tests;
 #endif
@@ -9,10 +8,6 @@ namespace IR_Collect
 {
     static class Program
     {
-        [DllImport("kernel32.dll")]
-        static extern bool AttachConsole(int dwProcessId);
-        private const int ATTACH_PARENT_PROCESS = -1;
-
         internal static int GetCollectionExitCode(Collector.CollectionResult result)
         {
             if (result == null) return 1;
@@ -21,8 +16,18 @@ namespace IR_Collect
             return 0;
         }
 
-        [DllImport("kernel32.dll")]
-        static extern bool FreeConsole();
+#if ANALYSIS_ONLY
+        // Exit code of the analysis-only build (build/net10) when asked for live collection or the GUI.
+        // 64 is EX_USAGE (sysexits.h); it is distinct from 0/1/2 and from the collection codes 2/3/4.
+        internal const int AnalysisOnlyUnavailableExitCode = 64;
+
+        private static void ExitAnalysisOnlyUnavailable()
+        {
+            Console.WriteLine("\n[!] Live collection and the GUI are only in the Windows build.");
+            Console.WriteLine("Use -h or --help for usage.");
+            Environment.Exit(AnalysisOnlyUnavailableExitCode);
+        }
+#endif
 
         [STAThread]
         static void Main(string[] args)
@@ -32,8 +37,8 @@ namespace IR_Collect
             if (args.Length > 0)
             {
                 // CLI Mode
-                AttachConsole(ATTACH_PARENT_PROCESS);
-                
+                ConsoleHost.AttachParent();
+
                 string mode = args[0].ToLower();
                 if (mode == "-version" || mode == "--version")
                 {
@@ -41,7 +46,7 @@ namespace IR_Collect
                     // tool_name/tool_version is stamped into every analysis JSON output.
                     Console.WriteLine(BuildInfo.ToolIdentity);
                     Console.WriteLine("output_schemas: summary_v3, correlation_v1, graph_v1, diff_v1, full_log_v3");
-                    FreeConsole();
+                    ConsoleHost.Detach();
                     Environment.Exit(0);
                 }
                 else if (mode == "-h" || mode == "--help")
@@ -49,8 +54,10 @@ namespace IR_Collect
                     Console.WriteLine("\n" + BuildInfo.ToolName + " - Windows DFIR Artifact Collector & Analyzer");
                     Console.WriteLine("");
                     Console.WriteLine("Usage:");
+#if !ANALYSIS_ONLY
                     Console.WriteLine("  " + BuildInfo.ExecutableName + "                 Launch GUI");
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -c [EvidenceID]  Run collection (CLI). Output: <EvidenceID>.zip in current directory.");
+#endif
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -analyze <evidence-path|-> [out.json]  Analyze a folder or ZIP/TAR/TAR.GZ/TGZ archive -> summary JSON.");
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -correlate <out.json> <pathA> <pathB> [...]  Cross-host correlation over >=2 folders/archives -> correlation JSON.");
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -graph <seedType> <seedValue> <maxDepth> <out.json> <pathA> [...]  Multi-hop investigation graph -> graph JSON.");
@@ -63,11 +70,19 @@ namespace IR_Collect
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -parse <kind> <file> [out]  Parse one artifact (lnk|jumplist); emit JSON (diff-validation harness)");
 #endif
                     Console.WriteLine("");
+#if !ANALYSIS_ONLY
                     Console.WriteLine("Examples:");
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -c              Collect with auto-generated ID");
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -c MyCase-001   Collect with ID MyCase-001");
                     Console.WriteLine("");
+#endif
                 }
+#if ANALYSIS_ONLY
+                else if (mode == "-c" || mode == "--collect")
+                {
+                    ExitAnalysisOnlyUnavailable();
+                }
+#else
                 else if (mode == "-c" || mode == "--collect")
                 {
                     Console.WriteLine("\n[+] Starting IR Collection in CLI Mode...");
@@ -104,7 +119,7 @@ namespace IR_Collect
                             if (!string.Equals((firstAnswer ?? "").Trim(), "YES", StringComparison.OrdinalIgnoreCase))
                             {
                                 Console.WriteLine("[!] Collection cancelled: operator risk acknowledgment was not provided.");
-                                FreeConsole();
+                                ConsoleHost.Detach();
                                 Environment.Exit(3);
                             }
                             if (CollectionImpactPolicy.RequiresSecondConfirmation(cfgCli, runContext))
@@ -114,7 +129,7 @@ namespace IR_Collect
                                 if (!string.Equals((secondAnswer ?? "").Trim(), "FORENSIC-STRICT", StringComparison.Ordinal))
                                 {
                                     Console.WriteLine("[!] Collection cancelled: second ForensicStrict confirmation did not match.");
-                                    FreeConsole();
+                                    ConsoleHost.Detach();
                                     Environment.Exit(3);
                                 }
                             }
@@ -131,7 +146,7 @@ namespace IR_Collect
                             Console.WriteLine("[!] Collection completed with errors.");
                             Console.WriteLine("[!] Failed steps: " + result.BuildFailureSummary());
                             if (!string.IsNullOrEmpty(zipPath)) Console.WriteLine("[+] Output: " + zipPath);
-                            FreeConsole();
+                            ConsoleHost.Detach();
                             Environment.Exit(GetCollectionExitCode(result));
                         }
                         if (result != null && result.HasCoverageGaps)
@@ -152,7 +167,7 @@ namespace IR_Collect
                                     Console.WriteLine("[!] Skipped by profile: " + string.Join(", ", result.CoverageReport.SkippedByProfile.ToArray()));
                             }
                             if (!string.IsNullOrEmpty(zipPath)) Console.WriteLine("[+] Output: " + zipPath);
-                            FreeConsole();
+                            ConsoleHost.Detach();
                             Environment.Exit(GetCollectionExitCode(result));
                         }
                         Console.WriteLine(string.IsNullOrEmpty(result.PackagingWarning)
@@ -163,10 +178,11 @@ namespace IR_Collect
                     {
                         Console.WriteLine("[!] Collection failed: " + ex.Message);
                         if (ex.InnerException != null) Console.WriteLine("[!] Inner: " + ex.InnerException.Message);
-                        FreeConsole();
+                        ConsoleHost.Detach();
                         Environment.Exit(1);
                     }
                 }
+#endif
                 else if (mode == "-analyze")
                 {
                     // -analyze <folder|-> [out.json]. Analysis-layer front door (Phase 3.1): ingest a folder
@@ -184,7 +200,7 @@ namespace IR_Collect
                     {
                         rc = IR_Collect.Analysis.AnalysisCli.Run(folder, outFile, Console.Out);
                     }
-                    FreeConsole();
+                    ConsoleHost.Detach();
                     Environment.Exit(rc);
                 }
                 else if (mode == "-correlate")
@@ -204,7 +220,7 @@ namespace IR_Collect
                         for (int i = 2; i < args.Length; i++) folders.Add(args[i]);
                         rc = IR_Collect.Analysis.CorrelationCli.Run(folders, outFile, null, Console.Out);
                     }
-                    FreeConsole();
+                    ConsoleHost.Detach();
                     Environment.Exit(rc);
                 }
                 else if (mode == "-graph")
@@ -233,7 +249,7 @@ namespace IR_Collect
                         for (int i = 5; i < args.Length; i++) folders.Add(args[i]);
                         rc = IR_Collect.Analysis.GraphCli.Run(seedType, seedValue, maxDepth, outFile, folders, Console.Out);
                     }
-                    FreeConsole();
+                    ConsoleHost.Detach();
                     Environment.Exit(rc);
                 }
                 else if (mode == "-diff")
@@ -252,14 +268,14 @@ namespace IR_Collect
                             args.Length > 3 ? args[3] : null,
                             Console.Out);
                     }
-                    FreeConsole();
+                    ConsoleHost.Detach();
                     Environment.Exit(rc);
                 }
 #if INCLUDE_TESTS
                 else if (mode == "-test" || mode == "--test")
                 {
                     int testExit = IRCollectSelfTests.RunAndWriteResultFile();
-                    FreeConsole();
+                    ConsoleHost.Detach();
                     Environment.Exit(testExit);
                 }
                 else if (mode == "-parse")
@@ -280,7 +296,7 @@ namespace IR_Collect
                     {
                         rc = IR_Collect.Tests.ParserCli.Run(kind, file, Console.Out);
                     }
-                    FreeConsole();
+                    ConsoleHost.Detach();
                     Environment.Exit(rc);
                 }
                 else if (mode == "-dump-mft")
@@ -294,13 +310,13 @@ namespace IR_Collect
                         System.IO.Directory.CreateDirectory(outDir);
                         string path = IR_Collect.MFT.MftDumper.DumpMft(drive, outDir);
                         Console.WriteLine("[+] $MFT dumped to: " + path);
-                        FreeConsole();
+                        ConsoleHost.Detach();
                         Environment.Exit(0);
                     }
                     catch (Exception ex)
                     {
                         Console.WriteLine("[!] $MFT dump failed (run elevated?): " + ex.Message);
-                        FreeConsole();
+                        ConsoleHost.Detach();
                         Environment.Exit(1);
                     }
                 }
@@ -311,13 +327,13 @@ namespace IR_Collect
                     {
                         int n = IR_Collect.Tests.FixtureCorpus.WriteCorpus(outDir);
                         Console.WriteLine("[+] Wrote " + n + " fixture(s) + manifest.json + README.md to " + outDir);
-                        FreeConsole();
+                        ConsoleHost.Detach();
                         Environment.Exit(0);
                     }
                     catch (Exception ex)
                     {
                         Console.WriteLine("[!] Fixture generation failed: " + ex.Message);
-                        FreeConsole();
+                        ConsoleHost.Detach();
                         Environment.Exit(1);
                     }
                 }
@@ -326,19 +342,21 @@ namespace IR_Collect
                 {
                     Console.WriteLine("\n[!] Unknown argument: " + args[0]);
                     Console.WriteLine("Use -h or --help for usage.");
-                    FreeConsole();
+                    ConsoleHost.Detach();
                     Environment.Exit(1);
                 }
 
                 // Detach console before exiting so the command prompt returns
-                FreeConsole(); 
+                ConsoleHost.Detach();
             }
             else
             {
+#if ANALYSIS_ONLY
+                ExitAnalysisOnlyUnavailable();
+#else
                 // GUI Mode
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm());
+                ProgramGui.Run();
+#endif
             }
         }
     }
