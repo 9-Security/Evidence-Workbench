@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **收集 ZIP 的路徑分隔符**：新的收集 ZIP 以 `/` 分隔資料夾（ZIP 規格），Linux 的 `unzip` 與 Python `zipfile` 會還原資料夾，解除 v0.33.0 的已知限制；空資料夾、檔案時間與 UTF-8 檔名照舊，項目依名稱排序。收集資料夾內的連結、junction、未知的重新解析點、讀不到的資料預留位置，以及會被 Windows 改寫的名稱（結尾為點或空白、以裝置名稱開頭如 `NUL.EXE-xxxx.pf`）在列出資料夾時即不讀取，改為略過並警告，清單寫入 ZIP 內的 `collection_packaging_skipped.txt`；此時收集顯示「completed with packaging warnings」並保留輸出資料夾（列出後才換成連結的項目仍可能被跟隨，提高權限時由私人輸出資料夾防止）。舊的反斜線 ZIP 仍可分析。
+
 ## [0.33.0] — 2026-12-31
 
 > 本版主題：**現場收集的捷徑與 Jump List 也成為證據，USB 裝置紀錄更完整，收集輸出只有系統管理員能讀**。現場收集的捷徑與 Jump List 現在和資料夾、ZIP 一樣解析成 facts，`GH-USB-001` 因此也適用於現場收集；離線登錄檔新增 USB 儲存裝置、ReadyBoost 與 SetupAPI 安裝紀錄；以提高權限收集時，輸出資料夾、ZIP 與雜湊從建立起就只有 SYSTEM 與 Administrators 能存取。Fact Store 規則版本升至 27，既有快取會重建。
