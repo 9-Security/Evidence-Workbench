@@ -1,0 +1,44 @@
+<Project>
+
+  <!--
+    Common settings of the .NET 10 analysis-only build, imported by MSBuild into every project in this folder:
+    EvidW.Analysis.csproj (the app) and EvidW.Analysis.Tests.csproj (its platform self-tests). Both compile the same
+    shared sources with ANALYSIS_ONLY defined and without the GUI (MainForm*.cs, ProgramGui.cs) and the Framework
+    self-tests (src/Tests). The Windows release build is still the .NET Framework 4.5 csc build (build.bat,
+    build_common.rsp). See docs/REGRESSION_RUN.md.
+  -->
+
+  <!-- Both projects live in this folder: the test project keeps its restore output, build output and lock file apart.
+       These must be set here, before the SDK reads them. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'EvidW.Analysis.Tests'">
+    <BaseIntermediateOutputPath>obj\tests\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\tests\</BaseOutputPath>
+    <NuGetLockFilePath>packages.tests.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>IR_Collect</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);ANALYSIS_ONLY</DefineConstants>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <!-- Only what the compiler needs. Exact versions ([x] ranges); the lock files pin the resolved graph with content
+       hashes, and nuget.config maps every package to nuget.org only. -->
+  <ItemGroup>
+    <PackageReference Include="System.Diagnostics.EventLog" Version="[10.0.16]" />
+    <PackageReference Include="System.Management" Version="[10.0.16]" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="[10.0.16]" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\src\**\*.cs"
+             Exclude="$(MSBuildThisFileDirectory)..\..\src\MainForm*.cs;$(MSBuildThisFileDirectory)..\..\src\ProgramGui.cs;$(MSBuildThisFileDirectory)..\..\src\Tests\**" />
+  </ItemGroup>
+
+</Project>

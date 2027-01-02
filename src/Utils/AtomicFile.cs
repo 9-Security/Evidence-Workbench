@@ -89,8 +89,22 @@ namespace IR_Collect.Utils
             destination = Path.GetFullPath(destination);
             string tempDirectory = Path.GetDirectoryName(temp);
             string destinationDirectory = Path.GetDirectoryName(destination);
-            if (!string.Equals(tempDirectory, destinationDirectory, StringComparison.OrdinalIgnoreCase))
+            StringComparison folderComparison = StringComparison.OrdinalIgnoreCase;
+#if ANALYSIS_ONLY
+            // Linux names are case-sensitive: folders that differ only in case are different folders.
+            if (!OperatingSystem.IsWindows()) folderComparison = StringComparison.Ordinal;
+#endif
+            if (!string.Equals(tempDirectory, destinationDirectory, folderComparison))
                 throw new IOException("Atomic output staging file must be in the destination directory.");
+
+#if ANALYSIS_ONLY
+            if (!OperatingSystem.IsWindows())
+            {
+                // fsync the staging file, then rename(2) over the destination (creates or replaces atomically).
+                PosixPlatform.ReplaceFile(temp, destination);
+                return;
+            }
+#endif
 
             if (!File.Exists(destination))
             {

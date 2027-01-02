@@ -66,6 +66,8 @@ namespace IR_Collect
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -h, --help       Show this help");
 #if INCLUDE_TESTS
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -test            Run built-in self-tests (writes %TEMP%\\" + BuildInfo.SelfTestResultFileName + ")");
+#endif
+#if INCLUDE_TESTS && !ANALYSIS_ONLY
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -make-fixtures [dir]  Regenerate the parser fixture corpus (default: tests\\fixtures)");
                     Console.WriteLine("  " + BuildInfo.ExecutableName + " -parse <kind> <file> [out]  Parse one artifact (lnk|jumplist); emit JSON (diff-validation harness)");
 #endif
@@ -271,7 +273,16 @@ namespace IR_Collect
                     ConsoleHost.Detach();
                     Environment.Exit(rc);
                 }
-#if INCLUDE_TESTS
+#if INCLUDE_TESTS && ANALYSIS_ONLY
+                else if (mode == "-test" || mode == "--test")
+                {
+                    // build/net10/EvidW.Analysis.Tests.csproj: platform-layer self-tests only (same result file format).
+                    int testExit = PlatformSelfTests.RunAndWriteResultFile();
+                    ConsoleHost.Detach();
+                    Environment.Exit(testExit);
+                }
+#endif
+#if INCLUDE_TESTS && !ANALYSIS_ONLY
                 else if (mode == "-test" || mode == "--test")
                 {
                     int testExit = IRCollectSelfTests.RunAndWriteResultFile();

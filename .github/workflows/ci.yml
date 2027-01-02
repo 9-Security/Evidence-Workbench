@@ -38,8 +38,8 @@ jobs:
           path: ${{ runner.temp }}\9SEC_EvidW_TestResult.txt
           if-no-files-found: warn
 
-  # .NET 10 analysis-only build skeleton (build/net10). It must compile on Linux; analysis itself is
-  # not expected to work off Windows yet. See docs/REGRESSION_RUN.md.
+  # .NET 10 analysis-only build (build/net10). It must compile on Linux and pass the platform self-tests;
+  # -analyze itself is not expected to finish off Windows yet (acceptance step). See docs/REGRESSION_RUN.md.
   net10-build:
     strategy:
       fail-fast: false
@@ -93,3 +93,62 @@ jobs:
             if [ -z "$mode" ]; then dotnet "$app" || rc=$?; else dotnet "$app" "$mode" || rc=$?; fi
             if [ "$rc" -ne 64 ]; then echo "expected exit 64 for '$mode', got $rc"; exit 1; fi
           done
+
+      # Platform self-tests (private TEMP folder, tree delete, atomic replace): POSIX cases run on Linux,
+      # the basics run on both legs. Path.GetTempPath reads TMPDIR on Linux and TMP/TEMP on Windows.
+      - name: Restore platform self-tests (locked)
+        run: dotnet restore build/net10/EvidW.Analysis.Tests.csproj --locked-mode
+
+      - name: Build platform self-tests
+        run: dotnet build build/net10/EvidW.Analysis.Tests.csproj -c Release --no-restore
+
+      - name: Platform self-tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          result="$RUNNER_TEMP/9SEC_EvidW_TestResult.txt"
+          rm -f "$result"
+          rc=0
+          dotnet build/net10/bin/tests/Release/net10.0/9SEC_EvidW_test.dll -test > "$RUNNER_TEMP/platform-test-console.txt" 2>&1 || rc=$?
+          echo "exit code: $rc"
+          if [ ! -f "$result" ]; then echo "no result file"; cat "$RUNNER_TEMP/platform-test-console.txt"; exit 1; fi
+          cat "$result"
+          if [ "$rc" -ne 0 ]; then cat "$RUNNER_TEMP/platform-test-console.txt"; exit "$rc"; fi
+          # On Linux the POSIX cases must have run, not been skipped.
+          if [ "$RUNNER_OS" = "Linux" ] && ! grep -q '^PASS: Platform_posix_statx_and_open_flags$' "$result"; then
+            echo "POSIX platform tests did not run"; exit 1
+          fi
+
+      # Acceptance: how far -analyze gets on this OS. Informational for now (continue-on-error): path
+      # separators, the safe file opener, time zones and encodings are later Linux steps.
+      - name: Acceptance - analyze the sample case (informational)
+        continue-on-error: true
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          out="$RUNNER_TEMP/wkstn07.json"
+          rc=0
+          dotnet build/net10/bin/Release/net10.0/9SEC_EvidW.dll -analyze docs/sample-case/WKSTN-07 "$out" > "$RUNNER_TEMP/wkstn07-console.txt" 2>&1 || rc=$?
+          echo "exit code: $rc"
+          sed -n '1,60p' "$RUNNER_TEMP/wkstn07-console.txt"
+          if [ -f "$out" ]; then
+            echo "JSON: $(wc -c < "$out") bytes"
+            jq -c '{fact_count, artifacts_count, fact_source_counts, guided_hunt_matches: (.guided_hunt.rule_matches // [] | length), parser_notes: (.parser_notes // [] | length), load_warnings}' "$out" || true
+          fi
+          exit "$rc"
+
+      - name: Upload platform test and acceptance output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: net10-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/9SEC_EvidW_TestResult.txt
+            ${{ runner.temp }}/platform-test-console.txt
+            ${{ runner.temp }}/wkstn07.json
+            ${{ runner.temp }}/wkstn07-console.txt
+          if-no-files-found: warn

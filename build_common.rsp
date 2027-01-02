@@ -183,6 +183,7 @@ src\Utils\X500NameReader.cs
 src\Utils\CsvUtils.cs
 src\Utils\JsonText.cs
 src\Tests\PrivateDirectorySelfTests.cs
+src\Tests\PlatformSelfTests.cs
 src\Tests\CollectionOutputAclSelfTests.cs
 src\Tests\CollectionOutputPathSelfTests.cs
 src\Tests\NoFollowCopySelfTests.cs
@@ -195,12 +196,15 @@ src\Utils\PrefetchParser.cs
 src\Utils\SrumExporter.cs
 src\Utils\EseReader.cs
 src\Utils\HandleTreeDelete.cs
+src\Utils\HandleTreeDelete.Posix.cs
+src\Utils\PosixPlatform.cs
 src\Utils\TreeSrumRecovery.cs
 src\Utils\TreeSrumRecovery.Selection.cs
 src\Utils\TreeSrumRecovery.Files.cs
 src\Utils\PrivateDirectory.cs
 src\Utils\PrivateDirectory.PathChecks.cs
 src\Utils\PrivateDirectory.LiveWork.cs
+src\Utils\PrivateDirectory.Posix.cs
 src\Utils\PrivateOutputFile.cs
 src\Utils\TreeSrumRecovery.Security.cs
 src\Utils\TreeSrumRecovery.Disk.cs
